@@ -1,0 +1,12 @@
+.env*
+*.pem
+*.bundle
+*.zip
+.cache/
+__pycache__/
+.venv/
+private/
+*.studio.json
+node_modules/
+*.log
+.DS_Store
