@@ -5,8 +5,10 @@ uncertain submission) transmits references or can incur a charge. The provider
 defaults to the project's Settings preference. SpicyAPI quotes are optional:
 use --action quote, then submit with --ceiling to bind to that quote.
 
-Create a reference image from text (SpicyAPI, Seedream 5.5 Text-to-Image):
+Create a reference image (SpicyAPI, Seedream 5.5). From text with Text-to-Image, or
+from existing images with Edit by passing --input once per @image tag, in slot order:
   studio_render.py reference ASSET TAKE --state DIR --prompt "..." [--aspect 3:4]
+  studio_render.py reference C01-W1 v1 --state DIR --input C01-F.png --prompt "Use @image1 for ..."
 
 Without --project the original SpicyAPI packet form still works
 (--manifest, --assets, --files from studio.py unpack).
@@ -19,11 +21,13 @@ from studio_providers import PREFERENCES, PROVIDERS, engine, require
 
 def reference():
     parser = argparse.ArgumentParser(prog='studio_render.py reference',
-                                     description='Create a reference image from text with SpicyAPI.')
+                                     description='Create a reference image with SpicyAPI: text-to-image, or Edit with --input.')
     parser.add_argument('asset')
     parser.add_argument('take')
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--prompt')
+    parser.add_argument('--input', action='append', type=Path, default=[],
+                        help='Reference image for @imageN, repeat in slot order; switches to Seedream Edit')
     parser.add_argument('--aspect', default='3:4', help='3:4 suits character sheets, 16:9 locations')
     parser.add_argument('--resolution', default='2k')
     parser.add_argument('--action', default='check', choices=['check', 'submit', 'retry', 'resume'])

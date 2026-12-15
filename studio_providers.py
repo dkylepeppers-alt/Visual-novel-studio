@@ -22,6 +22,7 @@ from frame_request import digest, require
 RASTER = re.compile(r'data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)')
 FORMATS = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}
 TEXT_TO_IMAGE = 'bytedance/seedream-5.5/text-to-image'
+EDIT = engine.MODEL  # bytedance/seedream-5.5/edit, the scene model
 
 
 @dataclass
@@ -133,10 +134,48 @@ class SpicyAPI(Provider):
                                       frame=frame_id, take=args.take, action=args.action,
                                       timeout=args.timeout, ceiling=args.ceiling))
 
-    def reference(self, asset_id, args):
-        """Create a reference image from text with Seedream 5.5 Text-to-Image.
+    def inputs(self, paths, prompt):
+        """Verify --input images in slot order. The prompt's @imageN tags must match them exactly."""
+        slots = list(range(1, len(paths)+1))
+        require(sorted(set(map(int, re.findall(r'@image(\d+)', prompt)))) == slots,
+                'Tag mismatch: the prompt must use @image1..@image%d for %d input(s)' % (len(paths), len(paths)))
+        refs = []
+        for slot, p in zip(slots, paths):
+            p = Path(p)
+            require(p.is_file() and not p.is_symlink(), 'Missing input '+str(p))
+            raw = p.read_bytes()
+            with Image.open(io.BytesIO(raw)) as im:
+                require(im.format in FORMATS, 'Unsupported input '+p.name)
+                mime = Image.MIME[im.format]
+                im.verify()
+            h = sha256(raw).hexdigest()
+            require(h not in [r.sha256 for r in refs], 'Repeated input '+p.name)
+            refs.append(Reference(p.name, slot, '', h, mime, raw))
+        return refs
 
-        Writes ref-ASSET-TAKE-01.png beside its receipt. Add it in Studio under References.
+    def upload(self, state, refs):
+        """Upload verified inputs once per SHA-256, reusing unexpired entries in uploads.json."""
+        cache_file = state/'uploads.json'
+        cache = engine.read(cache_file) if cache_file.exists() else {}
+        urls = []
+        for r in refs:
+            try:
+                engine.fresh(cache[r.sha256])
+            except (KeyError, ValueError):
+                raw, mime, derived = engine.fit(r.raw, r.mime)
+                cache[r.sha256] = engine.upload(raw, mime)
+                if derived:
+                    cache[r.sha256].update(uploaded_sha256=sha256(raw).hexdigest(), transcoded=derived)
+                engine.save(cache_file, cache)
+            urls.append(cache[r.sha256]['uri'])
+        return urls
+
+    def reference(self, asset_id, args):
+        """Create a reference image with Seedream 5.5.
+
+        From text alone with Text-to-Image, or from --input images in slot order with Edit
+        (a wardrobe reference from its face master, for example). Writes
+        ref-ASSET-TAKE-01.png beside its receipt. Add it in Studio under References.
         """
         path = args.state/('ref-%s-%s.json' % (asset_id, args.take))
         job = engine.read(path) if path.exists() else {}
@@ -149,18 +188,24 @@ class SpicyAPI(Provider):
             require(args.action in ('check', 'submit'), 'Reference generation supports check and submit')
             prompt = (args.prompt or '').strip()
             require(prompt, 'Describe the reference with --prompt')
-            body = dict(model=TEXT_TO_IMAGE, input=dict(prompt=prompt, aspect_ratio=args.aspect,
-                                                         resolution=args.resolution, output_format='png'))
+            refs = self.inputs(getattr(args, 'input', None) or [], prompt)
+            name = EDIT if refs else TEXT_TO_IMAGE
+            fields = dict(prompt=prompt, aspect_ratio=args.aspect, resolution=args.resolution, output_format='png')
             if args.action == 'check':
-                print('Ready', asset_id, args.take, TEXT_TO_IMAGE, args.aspect, args.resolution,
+                print('Ready', asset_id, args.take, name, args.aspect, args.resolution,
+                      *['@image%d %s %s' % (r.slot, r.asset, r.sha256[:12]) for r in refs],
                       '· Nothing was sent. Use --action submit to generate.')
                 return
             from jsonschema import Draft202012Validator
             models = engine.api('models?includeSchema=1&search=seedream')['items']
-            model, = [m for m in models if m['model'] == TEXT_TO_IMAGE and m.get('enabled') is True
+            model, = [m for m in models if m['model'] == name and m.get('enabled') is True
                       and m.get('available') is True]
+            if refs:
+                fields['image_urls'] = self.upload(args.state, refs)
+            body = dict(model=name, input=fields)
             Draft202012Validator(model['inputSchema']).validate(body['input'])
             job = dict(kind='reference', asset=asset_id, take=args.take, body=body, submission=body,
+                       inputs=[dict(slot=r.slot, file=r.asset, sha256=r.sha256) for r in refs],
                        request_sha256=digest(body), idem='vn-'+uuid.uuid4().hex, submitted_at=time.time())
             engine.save(path, job)
         engine.dispatch(job, path, args.timeout)
