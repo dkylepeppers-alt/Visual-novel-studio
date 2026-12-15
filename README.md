@@ -35,7 +35,7 @@ docker build -t vn-studio .
 docker run --rm -p 127.0.0.1:8080:80 vn-studio
 ```
 
-For GitHub Pages, use **Settings → Pages → GitHub Actions** and a static site deployment with the artifact path set to **web/**. The app uses relative paths. Any HTTPS static host serving that directory works. Keep private projects, secrets and backups outside the served directory. Hosting is optional.
+For GitHub Pages, use **Settings → Pages → GitHub Actions** then **Actions → Deploy the Studio app to Pages → Run workflow** on main. The app uses relative paths. Any HTTPS static host serving that directory works. Keep private projects, secrets and backups outside the served directory. Hosting is optional.
 
 ## Scope of this release
 
