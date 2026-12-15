@@ -7,6 +7,15 @@ __pycache__/
 .venv/
 private/
 *.studio.json
+# Render state, provider receipts and downloaded takes
+*.request.json
+*.response.json
+take-*.json
+take-*.png
+take-*.jpg
+take-*.webp
+uploads.json
+.lock
 node_modules/
 *.log
 .DS_Store

@@ -33,23 +33,23 @@ python studio.py snapshot ../private/project.studio.json ../private/story-vault
 
 **Manual** works entirely in the browser. Copy the prompt, attach references in the displayed order in your preferred tool and import the resulting image in Scenes. The queue is a plan. Provider preferences travel with exports. Explicit CLI arguments determine what runs.
 
-**SpicyAPI** is the default CLI backend. Put SPICYAPI_API_KEY in your shell environment. Use your own embedded raster references, sequential @image tags, and a separate state directory per project. Unpack into a fresh directory. The quote step transmits the prompt and uploads uncached images. Check the quote before authorizing any paid submission.
+**CLI rendering** works the same way for every provider. Export the project from Settings, then name a frame and a new take ID. The provider defaults to the project's render preference in Settings; `--provider` overrides it. Use a separate private state directory per project. Receipts and downloaded takes (`take-F001-v1-01.png`) are written there.
 
 ```sh
-python studio.py unpack ../private/project.studio.json ../private/packet
-python studio_render.py F001 v1 --state ../private/state \
-  --manifest ../private/packet/scene-manifest.json \
-  --assets ../private/packet/asset-map.csv --files ../private/packet/cache
+python studio_render.py F001 v1 --project ../private/project.studio.json --state ../private/state
 ```
 
-To submit, repeat the command with `--action submit --ceiling "$MAX_USD"`. Set MAX_USD to the maximum authorized amount first. Use `--action resume` for a known task. Check provider records before using `--action retry` on an uncertain submission. Keep the same state directory, frame and take. Do not submit a new job to retrieve an old result. Import the downloaded image for review.
+That default `check` action runs offline. It validates the prompt, @image tags, slot order and reference hashes, and sends nothing. Add `--action submit` to send the request. That uploads the references and can incur a charge. Then import the downloaded image in Scenes for review. Repeating a submit for the same take is refused; use a new take ID for a new render. After a timeout or lost connection, use `--action resume` for a known SpicyAPI task, or check provider records and use `--action retry`. A retry resends the identical request, and SpicyAPI's idempotency key means a replay is never charged twice.
 
-**NanoGPT and compatible custom services** use a separate direct request with no quote step. Configure NANOGPT_API_KEY for nano, or STUDIO_ENDPOINT and STUDIO_API_KEY for custom. Use a trusted HTTPS endpoint accepting model, prompt, n and input_references as data URLs, returning data[0].url or data[0].b64_json. Check your model's support and cost first. The command below validates locally. Adding `--submit` sends a potentially billable request. Receipt and response files remain beside the private output. Review those before retrying after any failure.
+**SpicyAPI** (`spicy`) is the default. Put SPICYAPI_API_KEY in your shell environment. It renders Seedream 5.5 Edit at 16:9, 3k, PNG and needs at least one reference. Submissions go straight to createTask, and the held amount is printed and saved in the receipt. Spend caps on your SpicyAPI key are the simplest budget guard. Quoting is optional: run `--action quote` to see the exact price first, then `--action submit --ceiling "$MAX_USD"` to bind the task to that quote and maximum. A quote expires after five minutes.
 
-```sh
-python studio_render.py --provider nano --project ../private/project.studio.json \
-  --model "$MODEL" --output ../private/new.png F001
-```
+**NanoGPT** (`nano`) and **custom** OpenAI-compatible services take `--model`. Configure NANOGPT_API_KEY for nano, or STUDIO_ENDPOINT (HTTPS) and STUDIO_API_KEY for custom. The endpoint must accept model, prompt, n and input_references as data URLs and return data[0].url or data[0].b64_json. These have no quote step.
+
+The older SpicyAPI packet form still works without `--project`: `studio.py unpack` the export, then pass `--manifest`, `--assets` and `--files` from the packet.
+
+### Adding a provider
+
+Providers live in [studio_providers.py](studio_providers.py). Subclass `Provider`, implement `run(project, frame_id, args)` and add an instance to `PROVIDERS`. `references()` gives the validated prompt and verified reference bytes in slot order, and `store()` writes a verified output. Map a Settings name in `PREFERENCES` and add it to the Settings list in web/studio.js to make it selectable. A service that speaks the OpenAI-compatible JSON shape above needs only one `OpenAICompatible(...)` line. Services with a different request shape, such as multipart image edits, need their own `run`. Add a mock-transport test in tests/providers.py.
 
 ## Initialize a portable production checkout
 

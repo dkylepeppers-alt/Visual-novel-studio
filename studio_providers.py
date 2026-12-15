@@ -1,0 +1,185 @@
+"""Image providers for Studio renders.
+
+Every provider reads one frame from an exported Studio project (vns/1 JSON),
+checks it the same way, and keeps a private per-take receipt in a state
+directory. Nothing leaves the machine unless the action is submit or retry.
+
+To add a provider, subclass Provider, implement run(), and register an
+instance in PROVIDERS. Reuse references() for validation and receipts() for
+the take record so every provider refuses duplicate submissions the same way.
+"""
+import base64, csv, io, json, os, re, sys, time
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from types import SimpleNamespace
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent/'.agents/skills/visual-novel-illustrator/scripts'))
+import render_scene as engine
+from frame_request import digest, require
+
+RASTER = re.compile(r'data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)')
+FORMATS = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}
+
+
+@dataclass
+class Reference:
+    asset: str
+    slot: int
+    role: str
+    sha256: str
+    mime: str
+    raw: bytes
+
+    @property
+    def data_url(self):
+        return 'data:'+self.mime+';base64,'+base64.b64encode(self.raw).decode()
+
+    def record(self):
+        return dict(asset=self.asset, slot=self.slot, role=self.role, sha256=self.sha256)
+
+
+def find(project, frame_id):
+    matches = [f for f in project['frames'] if f['id'] == frame_id]
+    require(len(matches) == 1, 'Unknown or duplicate frame '+frame_id)
+    return matches[0]
+
+
+def references(project, frame, minimum=0):
+    """Validate a frame and return its prompt and verified references in slot order."""
+    require(frame.get('status') != 'archived' and not frame.get('sync_warning'),
+            'Review frame status and bindings')
+    prompt = frame.get('prompt')
+    require(isinstance(prompt, str) and prompt.strip(), 'Missing prompt')
+    inputs = frame['inputs']
+    slots = list(range(1, len(inputs)+1))
+    require(len(inputs) >= minimum, 'This provider needs at least %d reference(s)' % minimum)
+    require([i['slot'] for i in inputs] == slots, 'Invalid slot order')
+    require(sorted(set(map(int, re.findall(r'@image(\d+)', prompt)))) == slots, 'Tag mismatch')
+    assets = {a['id']: a for a in project['assets']}
+    refs = []
+    for item in inputs:
+        require(not re.search(r'expression|gaze|eyeline', item.get('role', ''), re.I),
+                'Describe expression and gaze in the prompt, not as a reference')
+        asset = assets.get(item['asset'])
+        require(asset, 'Unknown reference '+item['asset'])
+        m = RASTER.fullmatch(asset.get('src') or '')
+        require(m, 'Reference '+item['asset']+' needs an embedded PNG, JPEG or WebP image')
+        raw = base64.b64decode(m[2], validate=True)
+        h = sha256(raw).hexdigest()
+        require(asset.get('sha256', h) == h, 'Reference changed '+item['asset'])
+        with Image.open(io.BytesIO(raw)) as im:
+            require(im.format in FORMATS, 'Unsupported reference '+item['asset'])
+            mime = Image.MIME[im.format]
+            im.verify()
+        refs.append(Reference(item['asset'], item['slot'], item.get('role', ''), h, mime, raw))
+    return prompt, refs
+
+
+def receipt(state, frame_id, take):
+    path = state/('take-'+frame_id+'-'+take+'.json')
+    return path, (engine.read(path) if path.exists() else {})
+
+
+def store(state, frame_id, take, raw):
+    """Write one verified output beside the receipt, never overwriting."""
+    with Image.open(io.BytesIO(raw)) as im:
+        require(im.format in FORMATS, 'Unexpected result type')
+        im.load()
+        size, ext = im.size, FORMATS[im.format]
+    target = state/('take-%s-%s-01.%s' % (frame_id, take, ext))
+    with target.open('xb') as out:
+        out.write(raw)
+    return dict(file=target.name, sha256=sha256(raw).hexdigest(), size=size)
+
+
+class Provider:
+    name = ''
+    actions = ('check', 'submit', 'retry')
+
+    def run(self, project, frame_id, args):
+        raise NotImplementedError
+
+
+class SpicyAPI(Provider):
+    """Seedream 5.5 Edit via SpicyAPI. Direct submission by default; quotes are optional."""
+    name = 'spicy'
+    actions = ('check', 'quote', 'submit', 'retry', 'resume')
+
+    def run(self, project, frame_id, args):
+        files, manifest, assets = args.state/'files', args.state/'manifest.json', args.state/'asset-map.csv'
+        if args.action in ('check', 'quote', 'submit'):
+            frame = find(project, frame_id)
+            _, refs = references(project, frame, minimum=1)
+            files.mkdir(exist_ok=True)
+            for r in refs:
+                path = files/r.sha256
+                if path.exists():
+                    require(sha256(path.read_bytes()).hexdigest() == r.sha256, 'Corrupt cached reference')
+                else:
+                    path.write_bytes(r.raw)
+            engine.save(manifest, [frame])
+            with assets.open('w', newline='', encoding='utf-8') as out:
+                w = csv.writer(out)
+                w.writerow(['id', 'sha256'])
+                w.writerows(sorted({(r.asset, r.sha256) for r in refs}))
+        engine.run(SimpleNamespace(state=args.state, files=files, manifest=manifest, assets=assets,
+                                      frame=frame_id, take=args.take, action=args.action,
+                                      timeout=args.timeout, ceiling=args.ceiling))
+
+
+class OpenAICompatible(Provider):
+    """POST model, prompt, n and input_references; expects data[0].url or data[0].b64_json."""
+
+    def __init__(self, name, key_env, url=None, url_env=None):
+        self.name, self.key_env, self.url, self.url_env = name, key_env, url, url_env
+
+    def body(self, project, frame_id, model):
+        prompt, refs = references(project, find(project, frame_id))
+        body = dict(model=model, prompt=prompt, n=1)
+        if refs:
+            body['input_references'] = [r.data_url for r in refs]
+        return body, refs
+
+    def run(self, project, frame_id, args):
+        require(args.action in self.actions, self.name+' supports '+', '.join(self.actions))
+        path, job = receipt(args.state, frame_id, args.take)
+        require(not job.get('outputs'), 'Take already downloaded. Use a new take ID.')
+        if job.get('request_sha256'):
+            require(args.action == 'retry', 'Uncertain submission. Check provider records, then use --action retry')
+            body, _ = self.body(project, frame_id, job['model'])
+            require(digest(body) == job['request_sha256'], 'Project changed since the uncertain submission')
+        else:
+            require(args.action != 'retry', 'No saved submission')
+            require(args.model, 'Supply --model')
+            body, refs = self.body(project, frame_id, args.model)
+            print(self.name, args.model, frame_id, args.take, len(refs), 'references')
+            if args.action == 'check':
+                print('Nothing was sent. Use --action submit to render.')
+                return
+            job = dict(provider=self.name, frame=frame_id, take=args.take, model=args.model,
+                       refs=[r.record() for r in refs], prompt=body['prompt'],
+                       request_sha256=digest(body), submitted_at=time.time())
+            engine.save(path, job)
+        url = self.url or os.environ.get(self.url_env or '')
+        token = os.environ.get(self.key_env)
+        require(url, 'Set '+str(self.url_env))
+        require(token, 'Set '+self.key_env)
+        result = engine.transfer(url, 'POST', json.dumps(body).encode(),
+                                 {'Authorization': 'Bearer '+token, 'Content-Type': 'application/json'}, 600)
+        path.with_suffix('.response.json').write_bytes(result)
+        item = json.loads(result)['data'][0]
+        raw = base64.b64decode(item['b64_json'], validate=True) if item.get('b64_json') else engine.transfer(item['url'], timeout=600)
+        job.update(outputs=[store(args.state, frame_id, args.take, raw)], review='pending')
+        engine.save(path, job)
+        print('Downloaded for review:', job['outputs'])
+
+
+PROVIDERS = {p.name: p for p in [
+    SpicyAPI(),
+    OpenAICompatible('nano', 'NANOGPT_API_KEY', url='https://nano-gpt.com/api/v1/images'),
+    OpenAICompatible('custom', 'STUDIO_API_KEY', url_env='STUDIO_ENDPOINT'),
+]}
+# The browser's Settings preference names, used when --provider is omitted.
+PREFERENCES = {'SpicyAPI': 'spicy', 'NanoGPT': 'nano', 'Custom': 'custom'}

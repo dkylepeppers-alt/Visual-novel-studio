@@ -1,5 +1,12 @@
-"""Quote, submit or resume one reference-guided scene. Defaults to a quote."""
+"""Check, submit or resume one reference-guided scene.
+
+The default action is an offline check: nothing is uploaded or charged.
+--action submit uploads the references and creates the task directly.
+Quoting is optional: run --action quote first and pass --ceiling on submit
+to bind the task to that quote and an authorized maximum.
+"""
 import argparse
+import contextlib
 import csv
 import fcntl
 import io
@@ -74,7 +81,7 @@ def upload(raw, mime):
     return {'uri': info['uri'], 'expiresAt': info['expiresAt']}
 
 
-def plan(args):
+def plan(args, offline=False):
     from PIL import Image
     from jsonschema import Draft202012Validator
     frame, = [f for f in read(args.manifest) if f['id'] == args.frame]
@@ -104,6 +111,8 @@ def plan(args):
             pending[sha] = (raw, mime)
             trial[sha] = dict(uri='spicy://f/fil_' + sha, expiresAt='9999-01-01T00:00:00Z')
     preview = prepare(frame, assets, trial)
+    if offline:
+        return preview, refs
     records = api('models?includeSchema=1&search=seedream')['items']
     model, = [m for m in records if m['model'] == MODEL and m.get('enabled') is True
               and m.get('available') is True]
@@ -176,12 +185,18 @@ def run(args):
         return collect(job, path, args.timeout)
     if job.get('submission'):
         require(args.action == 'retry', 'Uncertain submission. Reconcile first or retry the same request.')
-        require(args.ceiling, 'Retry requires the authorized ceiling')
-        from decimal import Decimal
-        require(Decimal(job['quote'].get('maxCharge', job['quote']['estimatedCost'])) <=
-                Decimal(args.ceiling), 'Above retry ceiling')
+        if 'quoteId' in job['submission']:
+            require(args.ceiling, 'Retry of a quoted submission requires the authorized ceiling')
+            from decimal import Decimal
+            require(Decimal(job['quote'].get('maxCharge', job['quote']['estimatedCost'])) <=
+                    Decimal(args.ceiling), 'Above retry ceiling')
     else:
-        require(args.action in ('quote', 'submit'), 'No saved submission')
+        require(args.action in ('check', 'quote', 'submit'), 'No saved submission')
+        if args.action == 'check':
+            body, refs = plan(args, offline=True)
+            print('Ready', args.frame, args.take, MODEL, len(refs), 'references.',
+                  'Nothing was uploaded. Use --action submit to render.')
+            return
         body, refs = plan(args)
         if args.action == 'quote':
             q = api('jobs/quote', body)
@@ -191,17 +206,32 @@ def run(args):
             save(path, job)
             print('Quoted USD', q['estimatedCost'], 'expires', q['expiresAt'])
             return
-        require(args.ceiling and job.get('quote'), 'Quote first and set a spending ceiling')
-        require(job['refs'] == refs, 'Reference mapping changed. Re-quote.')
-        bound = bind(body, job, args.ceiling)
-        job.update(submission=bound, idem='vn-' + uuid.uuid4().hex, submitted_at=time.time())
+        if args.ceiling:
+            # Optional quote gate: only when an authorized maximum is supplied.
+            require(job.get('quote'), 'A ceiling binds to a saved quote. Run --action quote first.')
+            require(job['refs'] == refs, 'Reference mapping changed. Re-quote.')
+            bound = bind(body, job, args.ceiling)
+        else:
+            bound = body
+        job.update(frame=args.frame, take=args.take, refs=refs, body=body,
+                   request_sha256=digest(body), submission=bound,
+                   idem='vn-' + uuid.uuid4().hex, submitted_at=time.time())
         save(path, job)
     task = api('jobs/createTask', job['submission'], job['idem'])
     require(task.get('taskId'), 'Submission uncertain')
     job['taskId'] = task['taskId']
+    job['held_cost'] = task.get('estimatedCost')
     save(path, job)
-    print('Task', job['taskId'], flush=True)
+    print('Task', job['taskId'], 'held USD', job['held_cost'], flush=True)
     collect(job, path, args.timeout)
+
+
+@contextlib.contextmanager
+def locked(state):
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 def main():
@@ -209,8 +239,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('frame')
     p.add_argument('take')
-    p.add_argument('--action', choices=['quote','submit','retry','resume'], default='quote')
-    p.add_argument('--ceiling')
+    p.add_argument('--action', choices=['check','quote','submit','retry','resume'], default='check')
+    p.add_argument('--ceiling', help='Optional. Bind the submission to a saved quote and this maximum in USD')
     p.add_argument('--timeout', type=int, default=600)
     p.add_argument('--state', type=Path, required=True)
     p.add_argument('--files', type=Path)
@@ -220,11 +250,9 @@ def main():
     for label in (a.frame, a.take):
         require(re.fullmatch('[A-Za-z0-9_]+', label), 'Use a simple frame or take ID')
     require(a.timeout > 0, 'Positive timeout required')
-    if a.action in ('quote','submit'):
+    if a.action in ('check','quote','submit'):
         require(a.files, 'Supply a verified reference directory')
-    a.state.mkdir(parents=True, exist_ok=True)
-    with (a.state / '.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with locked(a.state):
         run(a)
 
 

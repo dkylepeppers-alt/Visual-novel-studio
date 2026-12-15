@@ -52,6 +52,18 @@ with sync_playwright() as pw:
     with t.expect_download() as d:click('Export project')
     data=json.loads(d.value.path().read_text())
     assert data['frames'][0]['selected']=='v2' and data['queue']==['F02']
+    f1=data['frames'][0]
+    assert f1['master']['src'].startswith('data:image/png;base64,')
+    assert f1['takes'][0]['image']['src'].startswith('data:image/png;base64,')
+    assert 'src' not in f1['takes'][1]['image'] and f1['takes'][1]['image']['sha256']==f1['master']['sha256']
+    assert all(a['src'].startswith('data:') for a in data['assets'])
+    exported=d.value.path().read_bytes()
+    stored=t.evaluate('''new Promise(ok=>{const r=indexedDB.open('vn-studio-v1');r.onsuccess=()=>{
+      const tx=r.result.transaction(['projects','media']);const out={};
+      tx.objectStore('projects').getAll().onsuccess=e=>out.projects=JSON.stringify(e.target.result);
+      tx.objectStore('media').count().onsuccess=e=>out.media=e.target.result;
+      tx.oncomplete=()=>{r.result.close();ok(out)}}})''')
+    assert 'data:image' not in stored['projects'] and stored['media']==4,stored['media']
     for view in ['References','Diagnostics','Settings','Scenes','Reader','Storyboard','History']:
         click(view)
         assert t.evaluate('document.documentElement.scrollWidth <= innerWidth'),view
@@ -65,6 +77,39 @@ with sync_playwright() as pw:
     click('Plan scenes')
     t.wait_for_selector('article')
     expect(t.locator('article')).to_have_count(2)
+    # Fresh origin storage: a version 1 library migrates, and an export imports back with every take.
+    c2=b.new_context(viewport={'width':390,'height':844})
+    m=c2.new_page()
+    m.on('pageerror',lambda e: errors.append(str(e)))
+    m.set_default_timeout(10000)
+    base='http://127.0.0.1:%s/'%server.server_port
+    m.goto(base+'blank.json')
+    legacy=json.loads(exported)
+    legacy.update(key='legacy',rev=3,title='Legacy library')
+    for f in legacy['frames']:
+        for x in [f['master'],*[t['image'] for t in f['takes']]]:
+            if x and 'src' not in x and x.get('sha256')==f1['master']['sha256']:x['src']=f1['master']['src']
+    m.evaluate('''q=>new Promise((ok,fail)=>{const r=indexedDB.open('vn-studio-v1',1);
+      r.onupgradeneeded=()=>r.result.createObjectStore('projects',{keyPath:'key'});
+      r.onsuccess=()=>{const tx=r.result.transaction('projects','readwrite');tx.objectStore('projects').put(q);
+      tx.oncomplete=()=>{r.result.close();ok()};tx.onerror=()=>fail(tx.error)}})''',legacy)
+    m.goto(base)
+    m.get_by_text('Legacy library').wait_for()
+    expect(m.locator('article img.shot')).to_have_count(1)
+    m.get_by_role('button',name='Open story',exact=True).click()
+    m.get_by_role('button',name='History',exact=True).click()
+    expect(m.locator('article img.shot')).to_have_count(2)
+    m.get_by_role('button',name='Library',exact=True).click()
+    m.set_input_files('input[data-file=import]',dict(name='p.studio.json',mimeType='application/json',buffer=exported))
+    m.get_by_role('button',name='History',exact=True).click()
+    expect(m.locator('article img.shot')).to_have_count(2)
+    after=m.evaluate('''new Promise(ok=>{const r=indexedDB.open('vn-studio-v1');r.onsuccess=()=>{
+      const tx=r.result.transaction(['projects','media']);const out={};
+      tx.objectStore('projects').getAll().onsuccess=e=>out.projects=e.target.result;
+      tx.objectStore('media').count().onsuccess=e=>out.media=e.target.result;
+      tx.oncomplete=()=>{r.result.close();ok(out)}}})''')
+    assert len(after['projects'])==2 and after['media']==4,after['media']
+    assert 'data:image' not in json.dumps(after['projects'])
     assert not errors,errors
-    print('PASS mobile, storage, retry, queue, history, stale write, offline')
+    print('PASS mobile, storage, retry, queue, history, stale write, offline, migration, export round trip')
     b.close()

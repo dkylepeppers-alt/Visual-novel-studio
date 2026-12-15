@@ -29,12 +29,20 @@ def drive(file_id):
     return google('www.googleapis.com/drive/v3/files/'+file_id+'?alt=media')
 
 def overlay(frames, rows):
-    values = {r[0]: (r+['','',''])[2:4] for r in rows if r}
-    require(len(values)==len(rows)==len(frames) and set(values)=={x['id'] for x in frames},'Sheet ID conflict')
+    def text(v):
+        # UNFORMATTED_VALUE returns numbers for numeric cells.
+        require(isinstance(v,(str,int,float)) and not isinstance(v,bool),'Expected plain text')
+        return v if isinstance(v,str) else str(v)
+    values = {}
+    for n,r in enumerate(rows,3):
+        require(r and str(r[0]).strip(),'Blank sheet row %d. Remove it or restore the frame ID.' % n)
+        require(r[0] not in values,'Duplicate frame ID %s in sheet row %d' % (r[0],n))
+        values[r[0]] = [text(v) for v in (r+['','',''])[2:4]]
+    ids = {x['id'] for x in frames}
+    require(set(values)==ids,'Sheet and project frames differ. Missing: %s. Unknown: %s.' % (
+        ', '.join(sorted(ids-set(values))) or 'none', ', '.join(sorted(map(str,set(values)-ids))) or 'none'))
     for f in frames:
-        prompt,notes=values[f['id']]
-        require(isinstance(prompt,str) and isinstance(notes,str),'Expected plain text')
-        f.update(prompt=prompt,notes=notes)
+        f['prompt'],f['notes']=values[f['id']]
 
 def pack(args):
     root=args.checkout
@@ -50,7 +58,7 @@ def pack(args):
         require(re.fullmatch(r'[\w-]+',sheet),'Invalid Sheet ID')
         name="'"+tab.replace("'","''")+"'!A3:D"+str(len(frames)+2)
         url='sheets.googleapis.com/v4/spreadsheets/'+sheet+'/values/'+quote(name,safe='')
-        overlay(frames,json.loads(google(url+'?valueRenderOption=UNFORMATTED_VALUE'))['values'])
+        overlay(frames,json.loads(google(url+'?valueRenderOption=UNFORMATTED_VALUE')).get('values',[]))
     images=assets+[f['master'] for f in frames if f.get('master')]
     if args.history:
         images.extend(t['image'] for f in frames for t in f['takes'])

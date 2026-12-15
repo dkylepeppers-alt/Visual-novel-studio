@@ -1,0 +1,119 @@
+"""Provider layer test. Mock transport only, synthetic project, no credentials."""
+import base64, io, json, os, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from PIL import Image
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+import studio_providers as sp
+
+
+def png(color):
+    buf = io.BytesIO()
+    Image.new('RGB', (32, 18), color).save(buf, 'PNG')
+    return buf.getvalue()
+
+
+REF = png('red')
+PROJECT = dict(format='vns/1', title='Test', manuscript='One.', provider='SpicyAPI', queue=[],
+               assets=[dict(id='R1', label='Lead', sha256=sp.sha256(REF).hexdigest(),
+                            src='data:image/png;base64,'+base64.b64encode(REF).decode())],
+               frames=[dict(id='F001', title='One', source_lines=[1, 1], takes=[], master=None, notes='',
+                            inputs=[dict(asset='R1', slot=1, role='Identity')],
+                            prompt='@image1 is Mara. She smiles, eyes on the window.')])
+
+
+class ProviderTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def args(self, **kw):
+        base = dict(state=self.state, take='v1', action='check', model='m', ceiling=None, timeout=2)
+        return SimpleNamespace(**dict(base, **kw))
+
+    def test_cli_check_uses_project_preference_offline(self):
+        path = self.state/'p.studio.json'
+        path.write_text(json.dumps(PROJECT))
+        env = {k: v for k, v in os.environ.items() if not k.endswith('_API_KEY')}
+        out = subprocess.run([sys.executable, root/'studio_render.py', 'F001', 'v1', '--project', path,
+                              '--state', self.state/'s'], capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('Provider spicy', out.stderr)
+        self.assertIn('Nothing was uploaded', out.stdout)
+
+    def test_validation(self):
+        bad = json.loads(json.dumps(PROJECT))
+        bad['frames'][0]['prompt'] = 'No tags'
+        with self.assertRaises(ValueError):
+            sp.references(bad, bad['frames'][0])
+        bad = json.loads(json.dumps(PROJECT))
+        bad['assets'][0]['sha256'] = '0'*64
+        with self.assertRaises(ValueError):
+            sp.references(bad, bad['frames'][0])
+
+    def test_spicy_direct_submit(self):
+        sent = []
+
+        def fake(url, method='GET', payload=None, headers=None, timeout=120):
+            if url.startswith('https://storage.invalid/'):
+                return png('blue') if method == 'GET' else b''
+            name = url.split('?')[0].split('/')[-1]
+            if name == 'createTask':
+                sent.append(json.loads(payload))
+            return json.dumps(dict(data={
+                'models': dict(items=[dict(model=sp.engine.MODEL, enabled=True, available=True, inputSchema={})]),
+                'upload-url': dict(uploadUrl='https://storage.invalid/u', fileId='fil_9'),
+                'commit': dict(uri='spicy://f/fil_9', expiresAt='2099-01-01T00:00:00Z'),
+                'createTask': dict(taskId='t1'),
+                'recordInfo': dict(state='succeeded', output=dict(assets=[dict(url='https://storage.invalid/o')])),
+            }[name])).encode()
+
+        with patch.dict(os.environ, SPICYAPI_API_KEY='x'), patch.object(sp.engine, 'transfer', fake):
+            sp.PROVIDERS['spicy'].run(PROJECT, 'F001', self.args(action='submit'))
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn('quoteId', sent[0])
+        self.assertTrue((self.state/'take-F001-v1-01.png').exists())
+
+    def test_openai_compatible_submit_retry_and_no_duplicate(self):
+        sent = []
+        out = png('green')
+
+        def fake(url, method='GET', payload=None, headers=None, timeout=120):
+            self.assertEqual(headers['Authorization'], 'Bearer k')
+            sent.append(json.loads(payload))
+            if len(sent) == 1:
+                raise TimeoutError()
+            return json.dumps(dict(data=[dict(b64_json=base64.b64encode(out).decode())])).encode()
+
+        custom = sp.PROVIDERS['custom']
+        with patch.dict(os.environ, STUDIO_API_KEY='k', STUDIO_ENDPOINT='https://images.invalid/v1'), \
+                patch.object(sp.engine, 'transfer', fake):
+            custom.run(PROJECT, 'F001', self.args(action='check'))
+            self.assertEqual(sent, [])
+            with self.assertRaises(TimeoutError):
+                custom.run(PROJECT, 'F001', self.args(action='submit'))
+            with self.assertRaises(ValueError):
+                custom.run(PROJECT, 'F001', self.args(action='submit'))
+            changed = json.loads(json.dumps(PROJECT))
+            changed['frames'][0]['prompt'] += ' Rain.'
+            with self.assertRaises(ValueError):
+                custom.run(changed, 'F001', self.args(action='retry'))
+            custom.run(PROJECT, 'F001', self.args(action='retry', model=None))
+            with self.assertRaises(ValueError):
+                custom.run(PROJECT, 'F001', self.args(action='retry'))
+        self.assertEqual(sent[0], sent[1])
+        self.assertEqual(sent[0]['input_references'], [PROJECT['assets'][0]['src']])
+        self.assertEqual((self.state/'take-F001-v1-01.png').read_bytes(), out)
+        receipt = json.loads((self.state/'take-F001-v1.json').read_text())
+        self.assertEqual(receipt['review'], 'pending')
+        self.assertNotIn('input_references', json.dumps(receipt))
+
+
+if __name__ == '__main__':
+    unittest.main()
