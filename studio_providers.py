@@ -8,7 +8,7 @@ To add a provider, subclass Provider, implement run(), and register an
 instance in PROVIDERS. Reuse references() for validation and receipts() for
 the take record so every provider refuses duplicate submissions the same way.
 """
-import base64, csv, io, json, os, re, sys, time
+import base64, csv, io, json, os, re, sys, time, uuid
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -21,6 +21,7 @@ from frame_request import digest, require
 
 RASTER = re.compile(r'data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)')
 FORMATS = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}
+TEXT_TO_IMAGE = 'bytedance/seedream-5.5/text-to-image'
 
 
 @dataclass
@@ -131,6 +132,38 @@ class SpicyAPI(Provider):
         engine.run(SimpleNamespace(state=args.state, files=files, manifest=manifest, assets=assets,
                                       frame=frame_id, take=args.take, action=args.action,
                                       timeout=args.timeout, ceiling=args.ceiling))
+
+    def reference(self, asset_id, args):
+        """Create a reference image from text with Seedream 5.5 Text-to-Image.
+
+        Writes ref-ASSET-TAKE-01.png beside its receipt. Add it in Studio under References.
+        """
+        path = args.state/('ref-%s-%s.json' % (asset_id, args.take))
+        job = engine.read(path) if path.exists() else {}
+        if job.get('taskId'):
+            require(args.action == 'resume', 'Existing task. Use resume.')
+            return engine.collect(job, path, args.timeout)
+        if job.get('submission'):
+            require(args.action == 'retry', 'Uncertain submission. Check provider records, then use --action retry')
+        else:
+            require(args.action in ('check', 'submit'), 'Reference generation supports check and submit')
+            prompt = (args.prompt or '').strip()
+            require(prompt, 'Describe the reference with --prompt')
+            body = dict(model=TEXT_TO_IMAGE, input=dict(prompt=prompt, aspect_ratio=args.aspect,
+                                                         resolution=args.resolution, output_format='png'))
+            if args.action == 'check':
+                print('Ready', asset_id, args.take, TEXT_TO_IMAGE, args.aspect, args.resolution,
+                      '· Nothing was sent. Use --action submit to generate.')
+                return
+            from jsonschema import Draft202012Validator
+            models = engine.api('models?includeSchema=1&search=seedream')['items']
+            model, = [m for m in models if m['model'] == TEXT_TO_IMAGE and m.get('enabled') is True
+                      and m.get('available') is True]
+            Draft202012Validator(model['inputSchema']).validate(body['input'])
+            job = dict(kind='reference', asset=asset_id, take=args.take, body=body, submission=body,
+                       request_sha256=digest(body), idem='vn-'+uuid.uuid4().hex, submitted_at=time.time())
+            engine.save(path, job)
+        engine.dispatch(job, path, args.timeout)
 
 
 class OpenAICompatible(Provider):

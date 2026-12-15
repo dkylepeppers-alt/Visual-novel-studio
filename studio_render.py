@@ -5,6 +5,9 @@ uncertain submission) transmits references or can incur a charge. The provider
 defaults to the project's Settings preference. SpicyAPI quotes are optional:
 use --action quote, then submit with --ceiling to bind to that quote.
 
+Create a reference image from text (SpicyAPI, Seedream 5.5 Text-to-Image):
+  studio_render.py reference ASSET TAKE --state DIR --prompt "..." [--aspect 3:4]
+
 Without --project the original SpicyAPI packet form still works
 (--manifest, --assets, --files from studio.py unpack).
 """
@@ -12,6 +15,26 @@ import argparse, json, os, re, sys
 from pathlib import Path
 
 from studio_providers import PREFERENCES, PROVIDERS, engine, require
+
+
+def reference():
+    parser = argparse.ArgumentParser(prog='studio_render.py reference',
+                                     description='Create a reference image from text with SpicyAPI.')
+    parser.add_argument('asset')
+    parser.add_argument('take')
+    parser.add_argument('--state', type=Path, required=True)
+    parser.add_argument('--prompt')
+    parser.add_argument('--aspect', default='3:4', help='3:4 suits character sheets, 16:9 locations')
+    parser.add_argument('--resolution', default='2k')
+    parser.add_argument('--action', default='check', choices=['check', 'submit', 'retry', 'resume'])
+    parser.add_argument('--timeout', type=int, default=600)
+    a = parser.parse_args(sys.argv[2:])
+    for label in (a.asset, a.take):
+        require(re.fullmatch('[A-Za-z0-9_]+', label), 'Use a simple asset or take ID')
+    require(a.timeout > 0, 'Positive timeout required')
+    print('Provider spicy · reference ·', a.action, file=sys.stderr)
+    with engine.locked(a.state):
+        PROVIDERS['spicy'].reference(a.asset, a)
 
 
 def main():
@@ -43,10 +66,11 @@ def main():
 
 if __name__ == '__main__':
     os.umask(0o077)
-    legacy = not any(x in ('-h', '--help', '--project') or x.startswith('--project=') for x in sys.argv[1:])
+    command = sys.argv[1] if len(sys.argv) > 1 else ''
+    legacy = command != 'reference' and not any(x in ('-h', '--help', '--project') or x.startswith('--project=') for x in sys.argv[1:])
     try:
         # Without --project, keep the original SpicyAPI packet form (--manifest, --assets, --files).
-        engine.main() if legacy else main()
+        reference() if command == 'reference' else engine.main() if legacy else main()
     except (ValueError, TimeoutError) as exc:
         sys.exit(str(exc))
     except Exception as exc:

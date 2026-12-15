@@ -145,6 +145,47 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(set(timeouts), {7})
         self.assertEqual((self.state/'take-F001-v1-01.png').read_bytes(), out)
 
+    def test_spicy_reference_from_text(self):
+        portrait = io.BytesIO()
+        Image.new('RGB', (36, 48), 'gray').save(portrait, 'PNG')
+        sent, polls = [], []
+
+        def fake(url, method='GET', payload=None, headers=None, timeout=120):
+            if url.startswith('https://storage.invalid/'):
+                return portrait.getvalue()
+            name = url.split('?')[0].split('/')[-1]
+            if name == 'createTask':
+                sent.append((headers['Idempotency-Key'], json.loads(payload)))
+            if name == 'recordInfo':
+                polls.append(1)
+                if len(polls) == 1:
+                    raise TimeoutError()
+            return json.dumps(dict(data={
+                'models': dict(items=[dict(model=sp.TEXT_TO_IMAGE, enabled=True, available=True,
+                                           inputSchema={'type': 'object', 'required': ['prompt']})]),
+                'createTask': dict(taskId='t2', estimatedCost='0.035'),
+                'recordInfo': dict(state='succeeded', output=dict(assets=[dict(url='https://storage.invalid/r')])),
+            }[name])).encode()
+
+        spicy = sp.PROVIDERS['spicy']
+        args = lambda action: SimpleNamespace(state=self.state, take='v1', action=action, prompt='Ilse, 40s, grey coat',
+                                              aspect='3:4', resolution='2k', timeout=2)
+        with patch.dict(os.environ, SPICYAPI_API_KEY='x'), patch.object(sp.engine, 'transfer', fake):
+            spicy.reference('ILSE', args('check'))
+            self.assertEqual(sent, [])
+            with self.assertRaises(TimeoutError):
+                spicy.reference('ILSE', args('submit'))
+            with self.assertRaises(ValueError):
+                spicy.reference('ILSE', args('submit'))
+            spicy.reference('ILSE', args('resume'))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][1]['model'], sp.TEXT_TO_IMAGE)
+        self.assertEqual(sent[0][1]['input']['aspect_ratio'], '3:4')
+        receipt = json.loads((self.state/'ref-ILSE-v1.json').read_text())
+        self.assertEqual(receipt['held_cost'], '0.035')
+        self.assertTrue(receipt['outputs'][0]['aspect_ok'])
+        self.assertTrue((self.state/'ref-ILSE-v1-01.png').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

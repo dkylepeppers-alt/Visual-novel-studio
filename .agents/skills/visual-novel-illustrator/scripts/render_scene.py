@@ -166,8 +166,10 @@ def collect(job, path, timeout):
                     else:
                         with target.open('xb') as stream:
                             stream.write(raw)
+                    w, hgt = map(int, job.get('submission', {}).get('input', {})
+                                 .get('aspect_ratio', '16:9').split(':'))
                     outputs.append(dict(file=target.name, sha256=h, size=size,
-                                        aspect_ok=abs(size[0]/size[1]-16/9) < 0.02))
+                                        aspect_ok=abs(size[0]/size[1]-w/hgt) < 0.02))
                 job.update(outputs=outputs, review='pending')
                 save(path, job)
                 print('Downloaded for review:', outputs)
@@ -217,13 +219,18 @@ def run(args):
                    request_sha256=digest(body), submission=bound,
                    idem='vn-' + uuid.uuid4().hex, submitted_at=time.time())
         save(path, job)
+    dispatch(job, path, args.timeout)
+
+
+def dispatch(job, path, timeout):
+    """Create the saved submission with its saved idempotency key, then collect the output."""
     task = api('jobs/createTask', job['submission'], job['idem'])
     require(task.get('taskId'), 'Submission uncertain')
     job['taskId'] = task['taskId']
     job['held_cost'] = task.get('estimatedCost')
     save(path, job)
     print('Task', job['taskId'], 'held USD', job['held_cost'], flush=True)
-    collect(job, path, args.timeout)
+    collect(job, path, timeout)
 
 
 @contextlib.contextmanager

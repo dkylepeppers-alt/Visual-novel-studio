@@ -43,6 +43,13 @@ That default `check` action runs offline. It validates the prompt, @image tags, 
 
 **SpicyAPI** (`spicy`) is the default. Put SPICYAPI_API_KEY in your shell environment. It renders Seedream 5.5 Edit at 16:9, 3k, PNG and needs at least one reference. Submissions go straight to createTask, and the held amount is printed and saved in the receipt. Spend caps on your SpicyAPI key are the simplest budget guard. Quoting is optional: run `--action quote` to see the exact price first, then `--action submit --ceiling "$MAX_USD"` to bind the task to that quote and maximum. A quote expires after five minutes.
 
+**Reference images from text.** SpicyAPI can also create character and location references with Seedream 5.5 Text-to-Image. The default `check` sends nothing; `--action submit` generates the image as `ref-ASSET-TAKE-01.png` in the state directory, with `resume` and `retry` working as for scenes. Add the result in Studio under References. Use 3:4 for character sheets and 16:9 for locations.
+
+```sh
+python studio_render.py reference LOC_HARBOR v1 --state ../private/state --aspect 16:9 \
+  --prompt "Empty fishing harbor at dawn, wet stone quay, moored trawlers, soft fog" --action submit
+```
+
 **NanoGPT** (`nano`) and **custom** OpenAI-compatible services take `--model`. Configure NANOGPT_API_KEY for nano, or STUDIO_ENDPOINT (HTTPS) and STUDIO_API_KEY for custom. The endpoint must accept model, prompt, n and input_references as data URLs and return data[0].url or data[0].b64_json. These have no quote step.
 
 The older SpicyAPI packet form still works without `--project`: `studio.py unpack` the export, then pass `--manifest`, `--assets` and `--files` from the packet.
