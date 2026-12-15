@@ -47,6 +47,15 @@ class ProviderTest(unittest.TestCase):
         self.assertIn('Provider spicy', out.stderr)
         self.assertIn('Nothing was uploaded', out.stdout)
 
+    def test_reference_cli_accepts_hyphenated_asset_ids(self):
+        run = lambda asset, take: subprocess.run([sys.executable, root/'studio_render.py', 'reference', asset, take,
+                                                  '--state', self.state/'r', '--prompt', 'A grey harbour'],
+                                                 capture_output=True, text=True)
+        self.assertEqual(run('C01-F', 'v1').returncode, 0)
+        self.assertEqual(run('R6830bf82-8b41-40f1', 'v1').returncode, 0)
+        self.assertNotEqual(run('C01-F', 'v-1').returncode, 0)
+        self.assertNotEqual(run('../x', 'v1').returncode, 0)
+
     def test_validation(self):
         bad = json.loads(json.dumps(PROJECT))
         bad['frames'][0]['prompt'] = 'No tags'

@@ -29,8 +29,10 @@ def reference():
     parser.add_argument('--action', default='check', choices=['check', 'submit', 'retry', 'resume'])
     parser.add_argument('--timeout', type=int, default=600)
     a = parser.parse_args(sys.argv[2:])
-    for label in (a.asset, a.take):
-        require(re.fullmatch('[A-Za-z0-9_]+', label), 'Use a simple asset or take ID')
+    # Asset IDs may contain hyphens (C01-F, Studio's R<uuid>); take IDs stay simple so
+    # ref-ASSET-TAKE file names remain unambiguous.
+    require(re.fullmatch('[A-Za-z0-9_-]+', a.asset), 'Use letters, digits, _ or - in the asset ID')
+    require(re.fullmatch('[A-Za-z0-9_]+', a.take), 'Use a simple take ID')
     require(a.timeout > 0, 'Positive timeout required')
     print('Provider spicy · reference ·', a.action, file=sys.stderr)
     with engine.locked(a.state):
