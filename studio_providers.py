@@ -108,6 +108,10 @@ class SpicyAPI(Provider):
     actions = ('check', 'quote', 'submit', 'retry', 'resume')
 
     def run(self, project, frame_id, args):
+        _, job = receipt(args.state, frame_id, args.take)
+        # SpicyAPI receipts carry no provider field; any other owner means another service has this take.
+        require(job.get('provider') in (None, self.name),
+                'This take belongs to %s. Use a new take ID.' % job.get('provider'))
         files, manifest, assets = args.state/'files', args.state/'manifest.json', args.state/'asset-map.csv'
         if args.action in ('check', 'quote', 'submit'):
             frame = find(project, frame_id)
@@ -145,9 +149,16 @@ class OpenAICompatible(Provider):
     def run(self, project, frame_id, args):
         require(args.action in self.actions, self.name+' supports '+', '.join(self.actions))
         path, job = receipt(args.state, frame_id, args.take)
+        require(not job or job.get('provider') == self.name,
+                'This take belongs to %s. Use a new take ID.' % (job.get('provider') or 'spicy'))
         require(not job.get('outputs'), 'Take already downloaded. Use a new take ID.')
+        url = self.url or os.environ.get(self.url_env or '')
+        response = path.with_suffix('.response.json')
         if job.get('request_sha256'):
             require(args.action == 'retry', 'Uncertain submission. Check provider records, then use --action retry')
+            # A retry goes only to the service that received the original request.
+            require(job.get('endpoint') and job['endpoint'] == url,
+                    'Endpoint differs from the original submission. Use a new take ID.')
             body, _ = self.body(project, frame_id, job['model'])
             require(digest(body) == job['request_sha256'], 'Project changed since the uncertain submission')
         else:
@@ -158,19 +169,24 @@ class OpenAICompatible(Provider):
             if args.action == 'check':
                 print('Nothing was sent. Use --action submit to render.')
                 return
-            job = dict(provider=self.name, frame=frame_id, take=args.take, model=args.model,
+            require(url, 'Set '+str(self.url_env))
+            job = dict(provider=self.name, endpoint=url, frame=frame_id, take=args.take, model=args.model,
                        refs=[r.record() for r in refs], prompt=body['prompt'],
                        request_sha256=digest(body), submitted_at=time.time())
             engine.save(path, job)
-        url = self.url or os.environ.get(self.url_env or '')
-        token = os.environ.get(self.key_env)
-        require(url, 'Set '+str(self.url_env))
-        require(token, 'Set '+self.key_env)
-        result = engine.transfer(url, 'POST', json.dumps(body).encode(),
-                                 {'Authorization': 'Bearer '+token, 'Content-Type': 'application/json'}, 600)
-        path.with_suffix('.response.json').write_bytes(result)
+        if response.exists():
+            # Generation already succeeded; only the download failed. Never pay for it again.
+            result = response.read_bytes()
+        else:
+            token = os.environ.get(self.key_env)
+            require(token, 'Set '+self.key_env)
+            result = engine.transfer(url, 'POST', json.dumps(body).encode(),
+                                     {'Authorization': 'Bearer '+token, 'Content-Type': 'application/json'},
+                                     args.timeout)
+            response.write_bytes(result)
         item = json.loads(result)['data'][0]
-        raw = base64.b64decode(item['b64_json'], validate=True) if item.get('b64_json') else engine.transfer(item['url'], timeout=600)
+        raw = (base64.b64decode(item['b64_json'], validate=True) if item.get('b64_json')
+               else engine.transfer(item['url'], timeout=args.timeout))
         job.update(outputs=[store(args.state, frame_id, args.take, raw)], review='pending')
         engine.save(path, job)
         print('Downloaded for review:', job['outputs'])

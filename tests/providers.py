@@ -115,5 +115,36 @@ class ProviderTest(unittest.TestCase):
         self.assertNotIn('input_references', json.dumps(receipt))
 
 
+    def test_receipts_stay_with_their_provider_and_endpoint(self):
+        posts, timeouts = [], []
+        out = png('white')
+
+        def fake(url, method='GET', payload=None, headers=None, timeout=120):
+            timeouts.append(timeout)
+            if method == 'POST':
+                posts.append(url)
+                return json.dumps(dict(data=[dict(url='https://files.invalid/o.png')])).encode()
+            if len(timeouts) == 2:
+                raise TimeoutError()  # generation succeeded, download lost
+            return out
+
+        custom, nano, spicy = (sp.PROVIDERS[k] for k in ('custom', 'nano', 'spicy'))
+        env = dict(STUDIO_API_KEY='k', NANOGPT_API_KEY='k', SPICYAPI_API_KEY='k',
+                   STUDIO_ENDPOINT='https://images.invalid/v1')
+        with patch.dict(os.environ, env), patch.object(sp.engine, 'transfer', fake):
+            with self.assertRaises(TimeoutError):
+                custom.run(PROJECT, 'F001', self.args(action='submit', timeout=7))
+            for other in (nano, spicy):
+                with self.assertRaises(ValueError):
+                    other.run(PROJECT, 'F001', self.args(action='retry' if other is nano else 'submit'))
+            with patch.dict(os.environ, STUDIO_ENDPOINT='https://elsewhere.invalid/v1'):
+                with self.assertRaises(ValueError):
+                    custom.run(PROJECT, 'F001', self.args(action='retry'))
+            custom.run(PROJECT, 'F001', self.args(action='retry', timeout=7))
+        self.assertEqual(posts, ['https://images.invalid/v1'])
+        self.assertEqual(set(timeouts), {7})
+        self.assertEqual((self.state/'take-F001-v1-01.png').read_bytes(), out)
+
+
 if __name__ == '__main__':
     unittest.main()

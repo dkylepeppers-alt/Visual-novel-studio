@@ -68,9 +68,13 @@ async function migrate(){
   if(!images(q).some(x=>typeof x.src==='string'&&DATA.test(x.src)))continue
   try{
    const media=await extract(q)
-   const tx=db.transaction(['projects','media'],'readwrite')
+   const tx=db.transaction(['projects','media'],'readwrite'),s=tx.objectStore('projects')
    const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error||Error('Storage full'))})
-   media.forEach(x=>tx.objectStore('media').put(x));tx.objectStore('projects').put(q)
+   // Another tab may have converted or edited this project while hashing. Keep its version.
+   const current=await request(s.get(q.key))
+   if(current?.rev===q.rev&&images(current).some(x=>typeof x.src==='string'&&DATA.test(x.src))){
+    media.forEach(x=>tx.objectStore('media').put(x));s.put(q)
+   }
    await done
   }catch(e){toast('Could not convert '+(q.title||'a project')+': '+e.message+'. It stays as it was and will retry next time.')}
  }
@@ -103,7 +107,8 @@ async function save(q,media=[]){
  toast('Saved on this device')
 }
 function photo(a,alt='No image yet'){
- const url=a?.sha256&&urls.get(a.sha256)
+ // A data URL remains only on a project still waiting to convert.
+ const url=a?.sha256&&urls.get(a.sha256)||(typeof a?.src==='string'&&DATA.test(a.src)&&a.src)
  if(url)return `<img class=shot loading=lazy alt="${esc(alt)}" src="${esc(url)}">`
  if(/^[\w-]+$/.test(a?.drive||''))return `<a class=empty href="https://drive.google.com/file/d/${a.drive}/view" rel=noreferrer target=_blank>Open in Drive</a>`
  return '<div class=empty>'+esc(alt)+'</div>'
@@ -124,7 +129,7 @@ function problems(f){
  const tags=new Set(Array.from((f.prompt||'').matchAll(/@image(\d+)/g),x=>+x[1]))
  if(tags.size!==f.inputs.length||f.inputs.some((i,j)=>i.slot!==j+1||!tags.has(i.slot)))out.push('Check @image order')
  if(f.inputs.some(i=>/expression|gaze|eyeline/i.test(i.role)))out.push('Describe expression in text')
- if(f.inputs.some(i=>!p.assets.some(a=>a.id===i.asset&&(urls.get(a.sha256)||a.drive))))out.push('Unresolved references')
+ if(f.inputs.some(i=>!p.assets.some(a=>a.id===i.asset&&(urls.get(a.sha256)||DATA.test(a.src||'')||a.drive))))out.push('Unresolved references')
  if(f.inputs.length>10)out.push('More than ten references')
  return out
 }
