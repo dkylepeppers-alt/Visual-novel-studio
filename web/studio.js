@@ -30,7 +30,7 @@ function check(q){
   if(!Array.isArray(items)||items.some(x=>!x.id||typeof x.id!=='string')||new Set(items.map(x=>x.id)).size!==items.length)throw Error('Missing or duplicate IDs')
  }
  for(const f of q.frames){
-  if(!Array.isArray(f.inputs)||!Array.isArray(f.takes)||!Array.isArray(f.source_lines)||f.inputs.some(i=>typeof i.asset!=='string')||f.takes.some(t=>!t.image))throw Error('Invalid frame '+f.id)
+  f.takes??=[];f.prompt??='';f.notes??='';if(typeof f.prompt!=='string'||typeof f.notes!=='string'||!Array.isArray(f.inputs)||!Array.isArray(f.takes)||!Array.isArray(f.source_lines)||f.inputs.some(i=>typeof i.asset!=='string')||f.takes.some(t=>!t.image))throw Error('Invalid frame '+f.id)
  }
  if(!Array.isArray(q.queue))throw Error('Invalid queue')
 }
