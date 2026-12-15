@@ -1,0 +1,15 @@
+interface:
+  display_name: Visual Novel Illustrator v2.3.2
+  short_description: Create illustrated stories with consistent faces and scene continuity
+  default_prompt: Use $visual-novel-illustrator to turn my story into character and
+    location reference prompts. Wait for approval before writing the illustration
+    sequence.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

@@ -1,0 +1,31 @@
+{
+  "id": "F001",
+  "legacy_id": "F001",
+  "order": 100,
+  "chapter": 1,
+  "title": "Opening",
+  "source_lines": [
+    1,
+    1
+  ],
+  "insert_after": [
+    1,
+    1
+  ],
+  "cast": "",
+  "location": "",
+  "continuity": "",
+  "pool": [],
+  "inputs": [],
+  "prompt_source": "manuscript",
+  "prompt_status": "empty",
+  "image_status": "missing",
+  "status": "planned",
+  "selected": null,
+  "review": {
+    "identity": "pending",
+    "anatomy": "pending",
+    "wardrobe": "pending",
+    "environment": "pending"
+  }
+}

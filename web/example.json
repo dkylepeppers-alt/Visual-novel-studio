@@ -1,0 +1,82 @@
+{
+  "format": "vns/1",
+  "title": "The Last Signal",
+  "manuscript": "At sundown, the keeper shut the lighthouse door for the last time.\nFrom the ferry she counted three flashes. The lamp had been dark for a year.\nOn the fourth flash, she pulled the bell cord.",
+  "frames": [
+    {
+      "id": "F01",
+      "title": "Departure",
+      "source_lines": [
+        1,
+        1
+      ],
+      "inputs": [
+        {
+          "slot": 1,
+          "asset": "Coast",
+          "role": "Location"
+        }
+      ],
+      "prompt": "Use @image1 for headland geography. Sunset, wide shot from the departing ferry. The lantern is dark.",
+      "notes": "",
+      "takes": [],
+      "master": null
+    },
+    {
+      "id": "F01A",
+      "title": "Three flashes",
+      "source_lines": [
+        2,
+        2
+      ],
+      "inputs": [
+        {
+          "slot": 1,
+          "asset": "Coast",
+          "role": "Location"
+        }
+      ],
+      "prompt": "Use @image1 for headland geography. Blue hour. A narrow beam crosses the water toward the ferry.",
+      "notes": "",
+      "takes": [
+        {
+          "version": "v1",
+          "image": {
+            "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4MDAgNDUwIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9InMiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzE3MzM1NiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2E2N2Q4ZSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGZpbGw9InVybCgjcykiIGQ9Ik0wIDBoODAwdjQ1MEgweiIvPjxjaXJjbGUgY3g9IjE5MCIgY3k9IjEwNiIgcj0iNTciIGZpbGw9IiNmZmUzYWQiLz48cGF0aCBmaWxsPSIjNDQ2NDc1IiBkPSJNMCAyMzNsMTQwLTQzIDE4MCA2NiAxNDgtMzIgMzMyIDY0djE2MkgweiIvPjxwYXRoIGZpbGw9IiMxYjQwNTAiIGQ9Ik0wIDI3MGg4MDB2MTgwSDB6Ii8+PHBhdGggZmlsbD0iIzE1MjgzMiIgZD0iTTgwMCAxOTRMNTAwIDI5OWwtOTAgNTcgMzkwIDUyek0wIDMwM2wxNDAgNTMgOTAgOTRIMHoiLz48cGF0aCBmaWxsPSIjZmZlMmFjIiBkPSJNNTQ1IDI4MmwxMy0xNDRoMjlsMTMgMTI1eiIvPjxwYXRoIGZpbGw9IiMyNDM0NDciIGQ9Ik01NDggMTQ1di0zMmwyNC0xOSAyNCAxOXYzMnoiLz48cGF0aCBmaWxsPSIjZmZjZTdhIiBkPSJNNTU0IDExOGgzNnYxOGgtMzZ6TTU2NiAyMTdoOXYxNmgtOXoiLz48cGF0aCBmaWxsPSIjZmZlNTliIiBvcGFjaXR5PSIuNSIgZD0iTTU1OCAxMjBMMCAxNjh2OTlsNTU4LTEzNnoiLz48cGF0aCBzdHJva2U9IiNmZmUzYWQiIHN0cm9rZS13aWR0aD0iMyIgb3BhY2l0eT0iLjYiIGQ9Ik0xODAgMjkwaDEyMm0tODAgMjBoOTRtLTExOCAxNGg2MG0xNSAyN2g4MG0tNjYgMzRoNDQiLz48L3N2Zz4="
+          }
+        }
+      ],
+      "master": {
+        "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4MDAgNDUwIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9InMiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzE3MzM1NiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2E2N2Q4ZSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGZpbGw9InVybCgjcykiIGQ9Ik0wIDBoODAwdjQ1MEgweiIvPjxjaXJjbGUgY3g9IjE5MCIgY3k9IjEwNiIgcj0iNTciIGZpbGw9IiNmZmUzYWQiLz48cGF0aCBmaWxsPSIjNDQ2NDc1IiBkPSJNMCAyMzNsMTQwLTQzIDE4MCA2NiAxNDgtMzIgMzMyIDY0djE2MkgweiIvPjxwYXRoIGZpbGw9IiMxYjQwNTAiIGQ9Ik0wIDI3MGg4MDB2MTgwSDB6Ii8+PHBhdGggZmlsbD0iIzE1MjgzMiIgZD0iTTgwMCAxOTRMNTAwIDI5OWwtOTAgNTcgMzkwIDUyek0wIDMwM2wxNDAgNTMgOTAgOTRIMHoiLz48cGF0aCBmaWxsPSIjZmZlMmFjIiBkPSJNNTQ1IDI4MmwxMy0xNDRoMjlsMTMgMTI1eiIvPjxwYXRoIGZpbGw9IiMyNDM0NDciIGQ9Ik01NDggMTQ1di0zMmwyNC0xOSAyNCAxOXYzMnoiLz48cGF0aCBmaWxsPSIjZmZjZTdhIiBkPSJNNTU0IDExOGgzNnYxOGgtMzZ6TTU2NiAyMTdoOXYxNmgtOXoiLz48cGF0aCBmaWxsPSIjZmZlNTliIiBvcGFjaXR5PSIuNSIgZD0iTTU1OCAxMjBMMCAxNjh2OTlsNTU4LTEzNnoiLz48cGF0aCBzdHJva2U9IiNmZmUzYWQiIHN0cm9rZS13aWR0aD0iMyIgb3BhY2l0eT0iLjYiIGQ9Ik0xODAgMjkwaDEyMm0tODAgMjBoOTRtLTExOCAxNGg2MG0xNSAyN2g4MG0tNjYgMzRoNDQiLz48L3N2Zz4="
+      }
+    },
+    {
+      "id": "F02",
+      "title": "The return",
+      "source_lines": [
+        3,
+        3
+      ],
+      "inputs": [
+        {
+          "slot": 1,
+          "asset": "Coast",
+          "role": "Location"
+        }
+      ],
+      "prompt": "Use @image1 for headland geography. The keeper looks back in disbelief, eyes wide and brows raised, one hand tugging a brass bell cord.",
+      "notes": "",
+      "takes": [],
+      "master": null
+    }
+  ],
+  "assets": [
+    {
+      "id": "Coast",
+      "label": "North headland",
+      "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4MDAgNDUwIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9InMiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzgyOWM5YyIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmZDM5OCIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGZpbGw9InVybCgjcykiIGQ9Ik0wIDBoODAwdjQ1MEgweiIvPjxjaXJjbGUgY3g9IjI3MCIgY3k9IjIwNSIgcj0iNTciIGZpbGw9IiNmZmUzYWQiLz48cGF0aCBmaWxsPSIjNDQ2NDc1IiBkPSJNMCAyMzNsMTQwLTQzIDE4MCA2NiAxNDgtMzIgMzMyIDY0djE2MkgweiIvPjxwYXRoIGZpbGw9IiMxYjQwNTAiIGQ9Ik0wIDI3MGg4MDB2MTgwSDB6Ii8+PHBhdGggZmlsbD0iIzE1MjgzMiIgZD0iTTgwMCAxOTRMNTAwIDI5OWwtOTAgNTcgMzkwIDUyek0wIDMwM2wxNDAgNTMgOTAgOTRIMHoiLz48cGF0aCBmaWxsPSIjZmZlMmFjIiBkPSJNNTQ1IDI4MmwxMy0xNDRoMjlsMTMgMTI1eiIvPjxwYXRoIGZpbGw9IiMyNDM0NDciIGQ9Ik01NDggMTQ1di0zMmwyNC0xOSAyNCAxOXYzMnoiLz48cGF0aCBmaWxsPSIjZmZjZTdhIiBkPSJNNTU0IDExOGgzNnYxOGgtMzZ6TTU2NiAyMTdoOXYxNmgtOXoiLz48cGF0aCBzdHJva2U9IiNmZmUzYWQiIHN0cm9rZS13aWR0aD0iMyIgb3BhY2l0eT0iLjYiIGQ9Ik0xODAgMjkwaDEyMm0tODAgMjBoOTRtLTExOCAxNGg2MG0xNSAyN2g4MG0tNjYgMzRoNDQiLz48L3N2Zz4="
+    }
+  ],
+  "queue": [],
+  "provider": "SpicyAPI"
+}

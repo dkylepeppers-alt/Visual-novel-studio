@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "title",
+    "source_folder",
+    "schema_version",
+    "skill_version",
+    "project_version",
+    "manuscript",
+    "numbered",
+    "chapters",
+    "characters",
+    "input_limit",
+    "first_body_line",
+    "thumbnail_mode"
+  ],
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "source_folder": {
+      "type": "string"
+    },
+    "schema_version": {
+      "type": "string"
+    },
+    "skill_version": {
+      "type": "string"
+    },
+    "project_version": {
+      "type": "string"
+    },
+    "manuscript": {
+      "type": "object"
+    },
+    "numbered": {
+      "type": "boolean"
+    },
+    "chapters": {
+      "type": "array"
+    },
+    "characters": {
+      "type": "object"
+    },
+    "input_limit": {
+      "type": "integer"
+    },
+    "first_body_line": {
+      "type": "integer"
+    },
+    "thumbnail_mode": {
+      "type": "string"
+    }
+  }
+}

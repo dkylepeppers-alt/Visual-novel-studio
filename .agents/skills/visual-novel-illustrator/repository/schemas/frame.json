@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "id",
+    "legacy_id",
+    "order",
+    "chapter",
+    "title",
+    "source_lines",
+    "insert_after",
+    "cast",
+    "location",
+    "continuity",
+    "pool",
+    "inputs",
+    "prompt_source",
+    "prompt_status",
+    "image_status",
+    "status",
+    "selected",
+    "review"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "legacy_id": {
+      "type": "string"
+    },
+    "order": {
+      "type": "integer"
+    },
+    "chapter": {
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "source_lines": {
+      "type": "array"
+    },
+    "insert_after": {
+      "type": "array"
+    },
+    "cast": {
+      "type": "string"
+    },
+    "location": {
+      "type": "string"
+    },
+    "continuity": {
+      "type": "string"
+    },
+    "pool": {
+      "type": "array"
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "slot",
+          "asset",
+          "role"
+        ]
+      }
+    },
+    "prompt_source": {
+      "type": "string"
+    },
+    "prompt_status": {
+      "type": "string",
+      "enum": [
+        "empty",
+        "partial",
+        "ready"
+      ]
+    },
+    "image_status": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "generated"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "planned",
+        "awaiting_references",
+        "prompt_ready",
+        "held",
+        "generated",
+        "revision_required",
+        "approved",
+        "finalized",
+        "archived"
+      ]
+    },
+    "selected": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "review": {
+      "type": "object"
+    }
+  }
+}

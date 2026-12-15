@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "role",
+    "source",
+    "drive",
+    "sha256",
+    "bytes",
+    "owners",
+    "label"
+  ],
+  "properties": {
+    "role": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string"
+    },
+    "drive": {
+      "type": "string"
+    },
+    "sha256": {
+      "type": "string"
+    },
+    "bytes": {
+      "type": "integer"
+    },
+    "owners": {
+      "type": "array"
+    },
+    "label": {
+      "type": "string"
+    }
+  }
+}

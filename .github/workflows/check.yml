@@ -1,0 +1,19 @@
+name: Studio tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium --only-shell
+      - run: python .agents/skills/visual-novel-illustrator/repository/selftest.py
+      - run: python -m unittest discover -s .agents/skills/visual-novel-illustrator/scripts
+      - run: python tests/check.py
+      - run: python tests/mobile.py

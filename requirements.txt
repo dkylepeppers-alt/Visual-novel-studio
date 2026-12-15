@@ -1,0 +1,2 @@
+-r .agents/skills/visual-novel-illustrator/repository/requirements.txt
+-r .agents/skills/visual-novel-illustrator/scripts/requirements.txt
