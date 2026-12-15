@@ -4,7 +4,7 @@ const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${actio
 const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label class=file>${label}<input type=file data-file="${action}" accept="${accept}"></label>`
 const uid=()=>crypto.randomUUID()
 const views=['Library','Reader','Storyboard','Scenes','References','Queue','History','Diagnostics','Settings']
-let db,p,view='Library',idx=0,books=[],timer,busy=false,dirty=false
+let db,p,view='Library',idx=0,books=[],timer,dirty=false
 // Images live in the media store keyed by SHA-256. Projects hold small references only.
 const DATA=/^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$/
 const urls=new Map()
@@ -307,10 +307,12 @@ async function act(action,id,blob){
  if(action==='read')document.querySelectorAll('.reader article')[idx].scrollIntoView({block:'center'})
  else if(['go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
 }
-async function run(...args){
- if(busy)return
- busy=true
- try{await act(...args)}catch(e){toast(e.message||'Save failed. Retry.')}finally{busy=false}
+// Actions run one at a time in arrival order. Dropping one while a save was running
+// left the scene picker on a different frame from the editor.
+let queue=Promise.resolve()
+function run(...args){
+ queue=queue.then(()=>act(...args)).catch(e=>toast(e.message||'Save failed. Retry.'))
+ return queue
 }
 document.onclick=e=>{const b=e.target.closest('[data-act]');if(b)run(b.dataset.act,b.dataset.id)}
 document.oninput=e=>{if(['title','prompt','notes','image'].includes(e.target.id))dirty=true}

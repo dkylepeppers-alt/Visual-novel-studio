@@ -128,3 +128,18 @@ class SceneTest(unittest.TestCase):
                 with self.assertRaises(ValueError): r.run(a)
                 self.assertEqual(len(submitted), 1)
                 self.assertEqual((root/'take-F01-v01-01.png').read_bytes(), raw)
+
+    def test_oversized_reference_is_reencoded(self):
+        import os as _os
+        noise = Image.frombytes('RGB', (400, 300), _os.urandom(400*300*3))
+        buf = io.BytesIO()
+        noise.save(buf, 'PNG')
+        raw = buf.getvalue()
+        same, mime, note = r.fit(raw, 'image/png', limit=len(raw))
+        self.assertEqual((same, mime, note), (raw, 'image/png', None))
+        small, mime, note = r.fit(raw, 'image/png', limit=len(raw)//3)
+        self.assertLessEqual(len(small), len(raw)//3)
+        self.assertEqual(mime, 'image/jpeg')
+        self.assertTrue(note.startswith('jpeg'))
+        with Image.open(io.BytesIO(small)) as im:
+            self.assertEqual(im.format, 'JPEG')
