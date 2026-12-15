@@ -5,6 +5,37 @@ const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label clas
 const uid=()=>crypto.randomUUID()
 const views=['Library','Reader','Storyboard','Scenes','References','Queue','History','Diagnostics','Settings']
 let db,p,view='Library',idx=0,books=[],timer,busy=false,dirty=false
+// Images live in the media store keyed by SHA-256. Projects hold small references only.
+const DATA=/^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$/
+const urls=new Map()
+const hex=buf=>Array.from(new Uint8Array(buf),v=>v.toString(16).padStart(2,'0')).join('')
+const digest=async blob=>hex(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))
+function decode(b64){
+ if(Uint8Array.fromBase64)return Uint8Array.fromBase64(b64)
+ const s=atob(b64),out=new Uint8Array(s.length)
+ for(let i=0;i<s.length;i++)out[i]=s.charCodeAt(i)
+ return out
+}
+function images(q){return [...q.assets,...q.frames.flatMap(f=>[f.master,...f.takes.map(t=>t.image)])].filter(x=>x&&typeof x==='object')}
+async function extract(q){
+ const media=new Map()
+ for(const x of images(q)){
+  const m=typeof x.src==='string'&&x.src.match(DATA)
+  if(!m)continue
+  const blob=new Blob([decode(m[2])],{type:m[1]}),sha256=await digest(blob)
+  if(x.sha256&&x.sha256!==sha256)throw Error('Image hash mismatch')
+  Object.assign(x,{sha256,bytes:blob.size,type:m[1]});delete x.src
+  media.set(sha256,{sha256,blob})
+ }
+ return [...media.values()]
+}
+async function hydrate(list){
+ const need=[...new Set(list.filter(x=>x?.sha256&&!urls.has(x.sha256)).map(x=>x.sha256))]
+ if(!need.length)return
+ const store=db.transaction('media').objectStore('media')
+ const found=await Promise.all(need.map(k=>request(store.get(k))))
+ found.forEach((rec,i)=>urls.set(need[i],rec?URL.createObjectURL(rec.blob):null))
+}
 function toast(message){
  const el=$('output')
  el.hidden=false;el.textContent=message;clearTimeout(timer)
@@ -14,14 +45,43 @@ function request(r){return new Promise((resolve,reject)=>{
  r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)
 })}
 async function open(){
- const r=indexedDB.open('vn-studio-v1',1)
- r.onupgradeneeded=()=>r.result.createObjectStore('projects',{keyPath:'key'})
+ const r=indexedDB.open('vn-studio-v1',2)
+ r.onupgradeneeded=e=>{
+  if(e.oldVersion<1)r.result.createObjectStore('projects',{keyPath:'key'})
+  if(e.oldVersion<2)r.result.createObjectStore('media',{keyPath:'sha256'})
+ }
+ r.onblocked=()=>toast('Close other Studio tabs to finish updating')
  db=await request(r)
+ db.onversionchange=()=>{db.close();toast('Studio was updated in another tab. Reload this page.')}
+ await migrate()
  await library()
- if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>toast('Offline installation unavailable'))
+ if('serviceWorker' in navigator){
+  const updating=!!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(updating)toast('A new version is ready. Reload to use it.')})
+  navigator.serviceWorker.register('./sw.js').catch(()=>toast('Offline installation unavailable'))
+ }
+}
+async function migrate(){
+ // Version 1 stored every image inside the project as a data URL.
+ const all=await request(db.transaction('projects').objectStore('projects').getAll())
+ for(const q of all){
+  if(!images(q).some(x=>typeof x.src==='string'&&DATA.test(x.src)))continue
+  try{
+   const media=await extract(q)
+   const tx=db.transaction(['projects','media'],'readwrite'),s=tx.objectStore('projects')
+   const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error||Error('Storage full'))})
+   // Another tab may have converted or edited this project while hashing. Keep its version.
+   const current=await request(s.get(q.key))
+   if(current?.rev===q.rev&&images(current).some(x=>typeof x.src==='string'&&DATA.test(x.src))){
+    media.forEach(x=>tx.objectStore('media').put(x));s.put(q)
+   }
+   await done
+  }catch(e){toast('Could not convert '+(q.title||'a project')+': '+e.message+'. It stays as it was and will retry next time.')}
+ }
 }
 async function library(){
  books=await request(db.transaction('projects').objectStore('projects').getAll())
+ await hydrate(books.map(b=>b.frames.find(x=>x.master)?.master))
  p=null;idx=0;view='Library';draw()
 }
 function check(q){
@@ -33,18 +93,23 @@ function check(q){
   f.takes??=[];f.prompt??='';f.notes??='';if(typeof f.prompt!=='string'||typeof f.notes!=='string'||!Array.isArray(f.inputs)||!Array.isArray(f.takes)||!Array.isArray(f.source_lines)||f.inputs.some(i=>typeof i.asset!=='string')||f.takes.some(t=>!t.image))throw Error('Invalid frame '+f.id)
  }
  if(!Array.isArray(q.queue))throw Error('Invalid queue')
+ if(images(q).some(x=>x.sha256!=null&&!/^[0-9a-f]{64}$/.test(x.sha256)))throw Error('Invalid image hash')
 }
-async function save(q){
+async function save(q,media=[]){
  check(q)
- const tx=db.transaction('projects','readwrite'),s=tx.objectStore('projects')
+ const tx=db.transaction(['projects','media'],'readwrite'),s=tx.objectStore('projects')
  const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error||Error('Storage full'))})
  const old=await request(s.get(q.key))
  if((old?.rev??0)!==q.rev)throw Error('Changed in another tab. Reload before saving.')
- q.rev++;s.put(q);await done;p=q;dirty=false;toast('Saved on this device')
+ media.forEach(x=>tx.objectStore('media').put(x))
+ q.rev++;s.put(q);await done;p=q;dirty=false
+ for(const x of media)if(!urls.get(x.sha256))urls.set(x.sha256,URL.createObjectURL(x.blob))
+ toast('Saved on this device')
 }
 function photo(a,alt='No image yet'){
- if(typeof a?.src==='string'&&/^data:image\/(png|jpeg|webp|svg\+xml);base64,[\w+/=]+$/.test(a.src))
-  return `<img class=shot loading=lazy alt="${esc(alt)}" src="${a.src}">`
+ // A data URL remains only on a project still waiting to convert.
+ const url=a?.sha256&&urls.get(a.sha256)||(typeof a?.src==='string'&&DATA.test(a.src)&&a.src)
+ if(url)return `<img class=shot loading=lazy alt="${esc(alt)}" src="${esc(url)}">`
  if(/^[\w-]+$/.test(a?.drive||''))return `<a class=empty href="https://drive.google.com/file/d/${a.drive}/view" rel=noreferrer target=_blank>Open in Drive</a>`
  return '<div class=empty>'+esc(alt)+'</div>'
 }
@@ -64,7 +129,7 @@ function problems(f){
  const tags=new Set(Array.from((f.prompt||'').matchAll(/@image(\d+)/g),x=>+x[1]))
  if(tags.size!==f.inputs.length||f.inputs.some((i,j)=>i.slot!==j+1||!tags.has(i.slot)))out.push('Check @image order')
  if(f.inputs.some(i=>/expression|gaze|eyeline/i.test(i.role)))out.push('Describe expression in text')
- if(f.inputs.some(i=>!p.assets.some(a=>a.id===i.asset&&(a.src||a.drive))))out.push('Unresolved references')
+ if(f.inputs.some(i=>!p.assets.some(a=>a.id===i.asset&&(urls.get(a.sha256)||DATA.test(a.src||'')||a.drive))))out.push('Unresolved references')
  if(f.inputs.length>10)out.push('More than ten references')
  return out
 }
@@ -114,7 +179,7 @@ function draw(){
   else html+='<div class=grid>'+f.takes.map((t,i)=>`<article>${photo(t.image)}<h3>${esc(t.version)}</h3>${f.selected===t.version?'Selected':btn('select','Select master',i)} ${btn('approve','Record approval',i)}<p>${esc(t.approvedAt)}</p></article>`).join('')+'</div>'+(f.takes.length?'':'No recorded takes.')
  }
  if(view==='References')html+='<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+'</section><div class=grid>'+p.assets.map(a=>`<article>${photo(a)}<h3>${esc(a.label||a.id)}</h3>Used in ${p.frames.filter(x=>x.inputs.some(i=>i.asset===a.id)).map(x=>esc(x.id)).join(', ')||'no scenes'}</article>`).join('')+'</div>'
- if(view==='Queue')html+=`<p>${esc(p.provider)} · Local planning only. Export the project and use the CLI to request a quote or render. Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
+ if(view==='Queue')html+=`<p>${esc(p.provider)} · Local planning only. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+problems(x).join(' · ')+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>Keep credentials outside the browser. Use the companion tools to transfer snapshots to private Git or Drive.</p>${btn('export','Export project','','primary')}</section>`
  $('main').innerHTML=html
@@ -122,15 +187,40 @@ function draw(){
 async function imageData(blob){
  if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||blob.size>25000000)throw Error('Use PNG, JPEG or WebP up to 25 MB')
  const bitmap=await createImageBitmap(blob);bitmap.close()
+ const sha256=await digest(blob)
+ return {ref:{sha256,bytes:blob.size,type:blob.type},media:{sha256,blob:blob.slice(0,blob.size,blob.type)}}
+}
+function dataURL(blob){
  const reader=new FileReader()
- const src=await new Promise((ok,fail)=>{reader.onload=()=>ok(reader.result);reader.onerror=()=>fail(reader.error);reader.readAsDataURL(blob)})
- const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('')
- return {src,sha256,bytes:blob.size}
+ return new Promise((ok,fail)=>{reader.onload=()=>ok(reader.result);reader.onerror=()=>fail(reader.error);reader.readAsDataURL(blob)})
+}
+async function exported(){
+ // Embed each stored image once. Assets always carry their bytes; repeated frame images refer by SHA-256.
+ const q=structuredClone(p),nonce=uid().replaceAll('-',''),seen=new Set(),parts=[],cache=new Map()
+ const mark=(x,always)=>{if(x?.sha256&&urls.get(x.sha256)&&(always||!seen.has(x.sha256))){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}}
+ q.assets.forEach(x=>mark(x,true))
+ // The master may be the same object as its selected take, so mark copies.
+ q.frames.forEach(f=>{
+  if(f.master)mark(f.master={...f.master})
+  f.takes.forEach(t=>mark(t.image={...t.image}))
+ })
+ const json=JSON.stringify(q);let last=0
+ for(const m of json.matchAll(new RegExp('__vns_'+nonce+'_([0-9a-f]{64})__','g'))){
+  if(!cache.has(m[1])){
+   const rec=await request(db.transaction('media').objectStore('media').get(m[1]))
+   cache.set(m[1],new Blob([await dataURL(rec.blob)]))
+  }
+  parts.push(json.slice(last,m.index),cache.get(m[1]));last=m.index+m[0].length
+ }
+ parts.push(json.slice(last))
+ return new Blob(parts,{type:'application/json'})
 }
 async function install(q){
  if(Array.isArray(q))q={format:'vns/1',title:'Imported manifest',manuscript:'',assets:[],frames:q,queue:[],provider:'SpicyAPI'}
+ check(q)
+ const media=await extract(q)
  q.key=uid();q.rev=0
- await save(q);view='Storyboard';idx=0
+ await save(q,media);view='Storyboard';idx=0
 }
 async function act(action,id,blob){
  if(action==='text'){$('#story').value=await blob.text();return}
@@ -138,7 +228,7 @@ async function act(action,id,blob){
  if(action==='copy'){await navigator.clipboard.writeText($('#prompt').value);toast('Copied');return}
  if(action==='export'){
   const link=document.createElement('a')
-  link.href=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:'application/json'}));link.download='project.studio.json';link.click()
+  link.href=URL.createObjectURL(await exported());link.download='project.studio.json';link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);return
  }
  const q=structuredClone(p),f=q?.frames[idx]
@@ -146,9 +236,9 @@ async function act(action,id,blob){
   const prompt=$('#prompt').value,notes=$('#notes').value
   if(prompt!==f.prompt||notes!==f.notes)(f.revisions??=[]).push({prompt:f.prompt,notes:f.notes,date:new Date().toISOString()})
   Object.assign(f,{title:$('#title').value,prompt,notes})
-  const upload=$('#image').files[0]
+  const upload=$('#image').files[0],media=[]
   if(upload){
-   const image=await imageData(upload)
+   const {ref:image,media:m}=await imageData(upload);media.push(m)
    if(!f.takes.some(t=>t.image.sha256===image.sha256)){
     let n=1;while(f.takes.some(t=>t.version==='v'+n))n++
     const version='v'+n
@@ -163,7 +253,7 @@ async function act(action,id,blob){
   }
   if(action==='unbind'){f.inputs.splice(+id,1);f.inputs.forEach((i,j)=>i.slot=j+1)}
   if(action==='queue'&&!q.queue.includes(f.id))q.queue.push(f.id)
-  await save(q)
+  await save(q,media)
   if(action==='queue')view='Queue'
  }else{
   if(dirty&&!confirm('Discard unsaved scene changes?')){if($('#choose'))$('#choose').value=idx;return}
@@ -182,8 +272,9 @@ async function act(action,id,blob){
    await install(story)
   }
   if(action==='reference'){
-   q.assets.push({id:'R'+uid(),label:$('#refname').value||blob.name,...await imageData(blob)})
-   await save(q)
+   const {ref,media}=await imageData(blob)
+   q.assets.push({id:'R'+uid(),label:$('#refname').value||blob.name,...ref})
+   await save(q,[media])
   }
   if(['edit','history','read'].includes(action)){
    idx=p.frames.findIndex(x=>x.id===id);view={edit:'Scenes',history:'History',read:'Reader'}[action]
@@ -211,6 +302,7 @@ async function act(action,id,blob){
    await save(q)
   }
  }
+ if(p)await hydrate(images(p))
  draw()
  if(action==='read')document.querySelectorAll('.reader article')[idx].scrollIntoView({block:'center'})
  else if(['go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)

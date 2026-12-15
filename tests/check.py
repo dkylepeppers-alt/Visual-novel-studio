@@ -22,6 +22,11 @@ with tempfile.TemporaryDirectory() as temp:
     try:overlay(project['frames'],[['F001'],['F001']])
     except ValueError:pass
     else:raise AssertionError('duplicate accepted')
+    try:overlay(project['frames'],[['F001'],[],['F002']])
+    except ValueError as e:assert 'row 4' in str(e),e
+    else:raise AssertionError('blank row accepted')
+    overlay(project['frames'],[['F001','',42],['F002','','two']])
+    assert project['frames'][0]['prompt']=='42'
     run(root/'studio.py','unpack','../draft.studio.json','../packet')
     subprocess.run(['git','init','-q','../vault'],check=True)
     for name,value in [('user.email','test@example.invalid'),('user.name','Test')]:

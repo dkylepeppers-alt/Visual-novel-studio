@@ -39,7 +39,7 @@ For GitHub Pages, use **Settings → Pages → GitHub Actions** then **Actions �
 
 ## Scope of this release
 
-This is the first standalone release. The browser works on private copies. The companion tools import verified media, overlay live sheet text, save separate Git snapshots and handle provider requests. There is no background cloud sync, browser billing, hosted account or automatic publication. Large embedded images increase memory use. For large collections, import metadata with Drive links first. The demo uses original vector illustrations. Use real PNG, JPEG or WebP references for provider jobs.
+This is the first standalone release. The browser works on private copies. The companion tools import verified media, overlay live sheet text, save separate Git snapshots and handle provider requests. There is no background cloud sync, browser billing, hosted account or automatic publication. Images are stored once per device by SHA-256, apart from the project text, so edits stay fast as takes accumulate. Exports embed each image once and can still be large. For large collections, import metadata with Drive links first. The demo uses original vector illustrations. Use real PNG, JPEG or WebP references for provider jobs.
 
 ## Development
 
@@ -52,6 +52,7 @@ S=.agents/skills/visual-novel-illustrator
 python "$S/repository/selftest.py"
 python -m unittest discover -s "$S/scripts"
 python tests/check.py
+python tests/providers.py
 python tests/mobile.py
 ```
 

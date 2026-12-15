@@ -27,7 +27,7 @@ def fresh(record):
 
 
 def prepare(frame, assets, cache):
-    require(frame['status'] != 'archived'
+    require(frame.get('status') != 'archived'
             and not frame.get('sync_warning'), 'Review frame status and bindings')
     prompt = frame['prompt']
     require(isinstance(prompt, str) and prompt.strip(), 'Missing prompt')
