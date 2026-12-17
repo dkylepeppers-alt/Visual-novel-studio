@@ -4,13 +4,14 @@ const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
 const plural=(n,word)=>n+' '+word+(n===1?'':'s')
 const cut=(x,n=70)=>{x=String(x??'');return x.length>n?x.slice(0,n-1)+'…':x}
-export const KIND={add:'New',move:'Move',replace:'Replace placeholder',update:'Update brief',pin:'Pin',keep:'Keep',retire:'Retire',placeholder:'Retire placeholder'}
+export const KIND={add:'New',move:'Move',replace:'Replace placeholder',update:'Update brief',pin:'Pin',unpin:'Unpin',keep:'Keep',retire:'Retire',placeholder:'Retire placeholder'}
 
-export const emptyEdits=()=>({pins:[],excluded:[],combine:[],split:[],moves:{},relocate:{},added:[],briefs:{}})
+export const emptyEdits=()=>({pins:[],unpins:[],excluded:[],combine:[],split:[],moves:{},relocate:{},added:[],briefs:{}})
 // Default scope is the chapter of the current frame, else the first chapter.
 export function initial(p,frame){
  const draft=p.storyboard?.draft
- if(draft)return {scope:draft.scope,settings:draft.settings,edits:{...emptyEdits(),...draft.edits},instruction:draft.instruction||'',plan:null,deselected:new Set(),reader:false,result:null}
+ // A copy, so later edits never change the saved draft they are compared with.
+ if(draft){const d=structuredClone(draft);return {scope:d.scope,settings:d.settings,edits:{...emptyEdits(),...d.edits},instruction:d.instruction||'',plan:null,deselected:new Set(),reader:false,result:null}}
  const s=p.structure,line=frame?.source_lines?.[1]
  const at=s?.passages.find(x=>x.first<=line&&x.last>=line)||s?.passages[0]
  const base=p.storyboard?.settings||{density:'Balanced'}
@@ -24,7 +25,8 @@ export function form(state){
  if(!$('planScope'))return state
  const scope={mode:$('planScope').value}
  if(scope.mode==='chapters')scope.chapters=[...document.querySelectorAll('.planChapter')].filter(x=>x.checked).map(x=>x.value)
- if(scope.mode==='range')Object.assign(scope,{from:$('planFrom').value,to:$('planTo').value})
+ // The range selectors appear after the redraw that follows switching to Passage range.
+ if(scope.mode==='range')Object.assign(scope,{from:$('planFrom')?.value??state.scope.from,to:$('planTo')?.value??state.scope.to})
  const settings={density:$('planDensity').value,target:$('planTarget')?.value===''||!$('planTarget')?null:$('planTarget').valueAsNumber,perChapter:{}}
  for(const x of document.querySelectorAll('.planAlloc'))if(x.value!=='')settings.perChapter[x.dataset.ch]=x.valueAsNumber
  return {...state,scope,settings,instruction:$('planInstruction')?.value??state.instruction}
@@ -57,11 +59,11 @@ function manual(p,state){
  <label>Visible instant<input id=manValue maxlength=600></label>${btn('planAdd','Add frame')}</details>`
 }
 
-function suggest(settings,connected){
+function suggest(settings,connected,instruction){
  return `<details id=planSuggest><summary>Suggest beats</summary>
  <p>Opening, previewing and applying a plan make no provider calls. This action sends the passages in this scope and your instruction to ${esc(settings?settings.defaults.analysis.provider+' · '+(settings.defaults.analysis.model||'default'):'the analysis profile')}.
  Results arrive in Story → Analysis as a production draft. Preview and commit it, then preview this plan again.</p>
- <label>Instruction · optional<textarea id=planInstruction maxlength=1200 placeholder="For example: fewer frames during the dinner conversation"></textarea></label>
+ <label>Instruction · optional<textarea id=planInstruction maxlength=1200 placeholder="For example: fewer frames during the dinner conversation">${esc(instruction)}</textarea></label>
  ${connected&&settings?btn('planSuggest','Suggest beats'):'<p>Open the local server link to suggest beats.</p>'}</details>`
 }
 
@@ -134,7 +136,7 @@ export function panel(p,state,rules,settings,connected,frame){
  ${ws?'':'<p>No production records yet. Plan by hand, or run structured analysis in Story and commit it for automatic proposals.</p>'}
  ${check.ok?`<small>Visual Novel Illustrator ${esc(rules.version)} · ${esc(rules.digest.slice(0,12))}</small>`:
   `<p role=alert>Illustrator rules are unavailable (${esc(check.problems.slice(0,2).join(', '))}). Automatic selection is off. Add frames by hand here, or keep editing in Storyboard and the scene editor.</p>`}
- ${controls(p,state)}</section>${manual(p,state)}${suggest(settings,connected)}`
+ ${controls(p,state)}</section>${manual(p,state)}${suggest(settings,connected,state.instruction)}`
  if(state.result)html+=`<section role=status><h2>Applied ${esc(state.result.plan)}</h2><p>${plural(state.result.changed,'change')} saved together. Undo restores the previous plan.</p>
   ${state.result.firstUnresolved?`<p>First unresolved dependency · ${esc(state.result.firstUnresolved.frame)} · ${esc(state.result.firstUnresolved.missing?.purpose||state.result.firstUnresolved.missing?.reason||'')} ${esc(state.result.firstUnresolved.missing?.name||'')}</p>
   <div class=row>${btn('tab','Open Assets','Assets:Reference images')}${btn('edit','Open '+state.result.firstUnresolved.frame+' in the editor',state.result.firstUnresolved.frame)}</div>`:'<p>Every applied frame has its references.</p>'}</section>`
@@ -145,7 +147,7 @@ export function panel(p,state,rules,settings,connected,frame){
   ${plan.inputs.beats?'':'<p>No reviewed beats in this scope. Add frames by hand or suggest beats.</p>'}
   ${plan.inputs.unresolved.length?`<p>Unresolved identities · ${esc(plan.inputs.unresolved.join(', '))}</p>`:''}${plan.inputs.staleEvidence?`<p>${plural(plan.inputs.staleEvidence,'stale citation')} ignored. Review Story → Issues.</p>`:''}
   ${plan.notes.map(n=>`<p role=alert>${esc(n)}</p>`).join('')}
-  ${plan.refused.map(([a,b])=>`<p role=alert>${esc(a)} and ${esc(b)} cannot be combined. Cause and reaction stay separate.</p>`).join('')}
+  ${plan.refused.map(([a,b,why])=>`<p role=alert>${esc(a)} and ${esc(b)} cannot be combined. ${esc(why||'Cause and reaction stay separate.')}</p>`).join('')}
   ${plan.downstream.length?`<p><b>Later frames to recheck</b>${plan.downstream.map(d=>`<br>${esc(d.frame)} · ${esc(d.changes.join(', '))}`).join('')}</p>`:''}
   <div class=row>${btn('planReader','Preview in Reader')}${btn('planApply','Apply selected changes · '+selected,'','primary')}</div></section>
   <div class=planlist>${plan.changes.map((c,i)=>row(p,state,c,i,rules)).join('')||'<p>No frames in this scope.</p>'}</div>

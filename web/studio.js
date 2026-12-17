@@ -776,7 +776,7 @@ async function planPreview(){
  if(JSON.stringify(draft)!==JSON.stringify(p.storyboard?.draft??null)){
   const q=structuredClone(p)
   q.storyboard??={version:1,settings:{density:'Balanced'}}
-  q.storyboard.draft=draft
+  q.storyboard.draft=structuredClone(draft)
   await save(q,[],true)
  }
  const plan=S.preview(p,planState,rules)
@@ -823,8 +823,11 @@ async function planAction(action,id){
   return true
  }
  if(action==='planPin'){
-  const on=!edits.pins.includes(id)&&!planChange(id)?.pinned
-  toggle(edits.pins,id,on);if(on)toggle(edits.excluded,id,false)
+  // Unpin removes a draft pin, or records that an applied pin should be removed.
+  const c=planChange(id)
+  if(c?.pinned){if(edits.pins.includes(id))toggle(edits.pins,id,false);else toggle(edits.unpins,id,true)}
+  else if(c?.unpin)toggle(edits.unpins,id,false)
+  else{toggle(edits.unpins,id,false);toggle(edits.pins,id,true);toggle(edits.excluded,id,false)}
  }
  if(action==='planExclude'){toggle(edits.excluded,id,true);toggle(edits.pins,id,false)}
  if(action==='planSplit')toggle(edits.split,id,true)
@@ -853,7 +856,10 @@ async function planAction(action,id){
   if(!passage||!quote.trim())throw Error('Choose a passage and enter a quote from it.')
   const text=p.manuscript.slice(passage.start,passage.end)
   if(text.indexOf(quote)<0||text.indexOf(quote)!==text.lastIndexOf(quote))throw Error('The quote must appear exactly once in the passage.')
-  let n=1;while(edits.added.some(x=>x.id==='MAN'+String(n).padStart(3,'0')))n++
+  // Manual IDs are unique across planner sessions, applied frames and retired frames.
+  const sb=p.storyboard||{},used=new Set([...edits.added.map(x=>x.id),...p.frames.map(f=>f.plan?.candidate),...(sb.retired||[]).map(r=>r.frame.plan?.candidate),
+   ...(sb.revisions||[]).flatMap(r=>(r.edits?.added||[]).map(x=>x.id))])
+  let n=1;while(used.has('MAN'+String(n).padStart(3,'0')))n++
   const made='MAN'+String(n).padStart(3,'0')
   edits.added.push({id:made,passage:passage.id,quote,type:$('#manType').value,value:$('#manValue').value.trim()||quote.slice(0,120)})
   edits.pins.push(made)
@@ -1150,7 +1156,13 @@ document.onchange=e=>{
  if(t.id==='passage')excerpt()
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.dataset.file==='text'?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
- if(['planScope','planDensity'].includes(t.id))run('planForm')
+ // Any control that changes the plan invalidates the preview, so Apply always matches the visible settings.
+ if(['planScope','planDensity','planFrom','planTo'].includes(t.id)||t.classList.contains('planChapter'))run('planForm')
+ // Typed counts clear the preview without a redraw, so the next tap still lands.
+ if(planState&&(t.id==='planTarget'||t.classList.contains('planAlloc'))){
+  planState=planner.form(planState);planState.plan=null
+  for(const b of document.querySelectorAll('[data-act=planApply],[data-act=planReader]'))b.disabled=true
+ }
  if(t.classList.contains('planPick')){if(t.checked)planState?.deselected.delete(t.value);else planState?.deselected.add(t.value)}
  if(editing(t))dirty=true
 }

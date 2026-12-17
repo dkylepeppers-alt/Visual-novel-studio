@@ -165,13 +165,14 @@ export function candidates(project,snap,inScope,edits={}){
  })
 }
 const compatible=(a,b)=>(a==='reaction')===(b==='reaction')
+const sameThread=(a,b)=>(a.timeline||'main')===(b.timeline||'main')
 // Group candidates that depict the same visible instant. Cause and reaction stay separate.
 export function group(project,list,edits={}){
  const text=project.manuscript,split=new Set(edits.split||[]),groups=[]
  for(const c of list){
   const last=groups.at(-1)
   const end=last&&sentenceEnd(text,last.items[0].start,Number.MAX_SAFE_INTEGER)
-  if(last&&!split.has(last.id)&&!split.has(c.id)&&!c.manual&&!last.manual&&last.passage===c.passage&&c.start<end&&compatible(last.type,c.type)){
+  if(last&&!split.has(last.id)&&!split.has(c.id)&&!c.manual&&!last.manual&&last.passage===c.passage&&c.start<end&&compatible(last.type,c.type)&&sameThread(last,c)){
    last.items.push(c)
    if(TYPES[c.type].weight>TYPES[last.type].weight)last.type=c.type
    last.beats=[...new Set([...last.beats,...c.beats])]
@@ -181,7 +182,8 @@ export function group(project,list,edits={}){
   const i=groups.findIndex(g=>g.id===a||g.items.some(x=>x.id===a)),j=groups.findIndex(g=>g.id===b||g.items.some(x=>x.id===b))
   if(i<0||j<0||i===j)continue
   const [x,y]=[groups[Math.min(i,j)],groups[Math.max(i,j)]]
-  if(!compatible(x.type,y.type)){x.refused=y.id;continue}
+  if(!sameThread(x,y)){x.refused=y.id;x.refusedWhy='They show different timelines.';continue}
+  if(!compatible(x.type,y.type)){x.refused=y.id;x.refusedWhy='Cause and reaction stay separate.';continue}
   x.items.push(...y.items);x.beats=[...new Set([...x.beats,...y.beats])]
   if(TYPES[y.type].weight>TYPES[x.type].weight)x.type=y.type
   x.combined=[...(x.combined||[]),y.id]
@@ -200,6 +202,8 @@ function placement(project,g,edits){
    return {passage:q.id,quote:manual.quote,start:manual.start,end:manual.start+manual.quote.length,position:manual.position==='before'?'before':'after',manual:true}
  }
  const first=g.items[0],lastItem=g.items.reduce((a,b)=>b.end>a.end?b:a)
+ // A frame added by hand goes right after its exact quote.
+ if(g.manual)return {passage:p.id,quote:text.slice(first.start,first.end),start:first.start,end:first.end,position:'after'}
  const end=sentenceEnd(text,Math.max(lastItem.end-1,first.start),p.end)
  return {passage:p.id,quote:text.slice(first.start,end),start:first.start,end,position:'after'}
 }
@@ -212,6 +216,11 @@ function stateAt(records,offset,thread){
   if(!f.state||f.stale||f.start>=offset||(f.timeline||'main')!==thread)continue
   const key=r.id+'·'+String(f.field).toLowerCase(),prior=state.get(key)
   if(!prior||prior.fact.start<=f.start)state.set(key,{record:r,fact:f})
+ }
+ // Committed manual edits win, as in production values() and the server's state_at().
+ for(const r of records)for(const [field,value] of Object.entries(r.edits||{})){
+  const key=r.id+'·'+String(field).toLowerCase(),prior=state.get(key)
+  state.set(key,{record:r,fact:{field,value,provenance:'user-defined',state:true,manual:true,start:prior?prior.fact.start:-1,timeline:thread}})
  }
  return state
 }
@@ -239,7 +248,7 @@ function brief(project,snap,g,pl,previous){
  if(lead>0)cast.unshift(...cast.splice(lead,1))
  const positions=cast.length===1?['center']:cast.length===2?['screen left','screen right']:cast.map((_,i)=>i===0?'screen left':i===cast.length-1?'screen right':'center '+i)
  const sceneStart=Math.min(...snap.passages.filter(x=>x.scene===p.scene).map(x=>x.start))
- const local=(r,rx)=>r.facts.filter(f=>!f.stale&&f.scene===p.scene&&f.start<offset&&f.start>=(previous??sceneStart)&&rx.test(String(f.field))).at(-1)
+ const local=(r,rx)=>r.facts.filter(f=>!f.stale&&(f.timeline||'main')===thread&&f.scene===p.scene&&f.start<offset&&f.start>=(previous??sceneStart)&&rx.test(String(f.field))).at(-1)
  const people=cast.map(({record:r,label},i)=>{
   const hidden=local(r,/visib|face/i)
   const readable=!(hidden&&/away|mask|hidden|obscur|unseen|turned|covered/i.test(hidden.value))
@@ -331,7 +340,7 @@ export function protection(f){
  if(f.notes?.trim())reasons.push('notes')
  // Inputs attached by a plan are not user work until they differ from its bindings.
  const planned=JSON.stringify((f.plan?.dependencies?.bindings||[]).map(b=>[b.asset,b.slot,b.role]))
- if(f.inputs?.length&&JSON.stringify(f.inputs.map(i=>[i.asset,i.slot,i.role]))!==planned)reasons.push('references')
+ if(f.plan?JSON.stringify((f.inputs||[]).map(i=>[i.asset,i.slot,i.role]))!==planned:f.inputs?.length)reasons.push('references')
  if(f.revisions?.length)reasons.push('history')
  return reasons
 }
@@ -396,14 +405,15 @@ export function preview(project,request,rules){
  const pinSet=new Set(edits.pins||[]),excludeSet=new Set(edits.excluded||[])
  // A pin or exclusion on any grouped moment applies to its group.
  const has=set=>({has:id=>{const g=all.find(x=>x.id===id);return set.has(id)||!!g?.items.some(i=>set.has(i.id))}})
- const pins=has(pinSet),excluded=has(excludeSet)
+ const pins=has(pinSet),excluded=has(excludeSet),unpinned=new Set(edits.unpins||[])
  const all=group(project,candidates(project,snap,inScope,edits),edits)
  const passageOf=offset=>{let best=s.passages[0];for(const x of s.passages)if(x.start<=offset)best=x;return best}
  // Existing frames in reading order with their source positions.
  const frames=project.frames.map((f,index)=>{
   const offset=f.plan?.placement&&text.slice(f.plan.placement.start,f.plan.placement.end)===f.plan.placement.quote?anchorOffset(f.plan.placement):fromReader(text,f,project.numbered,map)
   const passage=f.plan?.placement?.passage&&s.passages.some(x=>x.id===f.plan.placement.passage)?f.plan.placement.passage:passageOf(offset).id
-  return {frame:f,index,offset,passage,protected:protection(f),inScope:inScope.has(passage)}
+  const unpin=f.pinned&&unpinned.has(f.plan?.candidate)
+  return {frame:f,index,offset,passage,unpin,protected:protection(f).filter(r=>!(unpin&&r==='pinned')),inScope:inScope.has(passage)}
  })
  const scoped=frames.filter(x=>x.inScope)
  // Match candidates to frames by stable identity first, then by source position.
@@ -445,8 +455,10 @@ export function preview(project,request,rules){
   const per=settings.perChapter||{},count=new Map()
   const reserved=[...selected].map(id=>all.find(x=>x.id===id))
   const owned=new Set(reserved.map(g=>owner.get(g.id)?.frame.id).filter(Boolean))
-  const extra=protectedFrames.filter(x=>!owned.has(x.frame.id)).length
+  const unmatched=protectedFrames.filter(x=>!owned.has(x.frame.id)),extra=unmatched.length
   for(const g of reserved)count.set(g.chapter,(count.get(g.chapter)||0)+1)
+  // Protected frames without a candidate still fill their chapter's allocation.
+  for(const x of unmatched){const ch=s.passages.find(y=>y.id===x.passage)?.chapter;if(ch)count.set(ch,(count.get(ch)||0)+1)}
   let total=reserved.length+extra
   for(const g of pool){
    const cap=Number.isInteger(per[g.chapter])?per[g.chapter]:null
@@ -485,16 +497,23 @@ export function preview(project,request,rules){
   const cov=coverage(snap,map,nb,pl,next,g.scene)
   const plan={candidate:g.id,beats:g.beats,scene:g.scene,chapter:g.chapter,type:g.type,rationale:[...new Set([...reason.get(g.id).split(' · '),TYPES[g.type].label,g.source||'beat'])].join(' · '),
    coverage:cov,placement:pl,brief:b,template:tpl,dependencies:deps}
-  let kind='add'
+  let kind='add',briefOnly=false
   if(hit){
    const old=hit.frame.plan?.placement
    const same=old&&old.start===pl.start&&old.end===pl.end&&old.position===pl.position&&text.slice(old.start,old.end)===old.quote
    kind=!hit.frame.plan?(hit.protected.length?'keep':'replace'):same?'keep':hit.protected.length&&!pl.manual?'keep':'move'
    if(kind==='keep'&&same&&!hit.protected.length&&!sameBrief(hit.frame.plan,plan))kind='update'
    if(kind==='keep'&&pins.has(g.id)&&!hit.frame.pinned)kind='pin'
+   if(kind==='keep'&&hit.unpin)kind='unpin'
+   // An edited brief on protected work is saved on its own. Placement, prompt and media stay.
+   if(kind==='keep'&&hit.frame.plan&&edits.briefs?.[g.id]&&!sameBrief(hit.frame.plan,plan)){
+    kind='update';briefOnly=true
+    Object.assign(plan,{placement:hit.frame.plan.placement,coverage:hit.frame.plan.coverage})
+   }
   }
   changes.push({id:'X-'+g.id,kind,frame:id,candidate:g.id,group:g,plan,protected:hit?hit.protected:[],placeholder:hit&&!hit.frame.plan&&!hit.protected.length,
-   title:hit?hit.frame.title:g.items[0].value.slice(0,48),reader:toReader(text,at,project.numbered,map),offset:at,pinned:pins.has(g.id)||!!hit?.frame.pinned})
+   title:hit?hit.frame.title:g.items[0].value.slice(0,48),reader:briefOnly?[...hit.frame.insert_after||[]]:toReader(text,at,project.numbered,map),offset:briefOnly?hit.offset:at,
+   briefOnly,unpin:!!hit?.unpin,pinned:(pins.has(g.id)||!!hit?.frame.pinned)&&!hit?.unpin})
  })
  // Frames in scope with no selected candidate. Protected work stays. Other planned frames retire reversibly.
  const kept=new Set(changes.map(c=>c.frame))
@@ -543,14 +562,14 @@ export function preview(project,request,rules){
  const proposed=changes.filter(c=>!['retire','placeholder'].includes(c.kind)).length
  return {format:'vns-plan/1',scope:request.scope,settings,edits,source:{sha256:snap.sha256,fingerprint:snap.fingerprint,production:snap.revision},
   base:{rev:project.rev,frames:project.frames.length},skill:ruleCheck.provenance,rulesProblems:ruleCheck.problems,automatic,
-  changes,omitted,unillustrated,downstream,notes,refused:all.filter(g=>g.refused).map(g=>[g.id,g.refused]),
+  changes,omitted,unillustrated,downstream,notes,refused:all.filter(g=>g.refused).map(g=>[g.id,g.refused,g.refusedWhy]),
   inputs:{unresolved:snap.unresolved.map(i=>i.id),staleEvidence:snap.stale,beats:snap.records.filter(r=>r.kind==='beat'&&r.facts.some(f=>!f.stale&&inScope.has(f.passage))).length},
   totals:{existing:scoped.length,proposed,additions:changes.filter(c=>c.kind==='add').length,moves:changes.filter(c=>c.kind==='move').length,
    preserved:changes.filter(c=>c.kind==='keep'&&c.protected.length).length,replaced:changes.filter(c=>c.kind==='replace').length,
    retired:changes.filter(c=>c.kind==='retire').length,placeholders:changes.filter(c=>c.kind==='placeholder').length,
    omissions:omitted.length,missing:missing.size}}
 }
-export const actionable=c=>['add','move','replace','update','pin','retire','placeholder'].includes(c.kind)
+export const actionable=c=>['add','move','replace','update','pin','unpin','retire','placeholder'].includes(c.kind)
 
 // Frames as they would be after applying the selected changes. Used by Apply and Preview in Reader.
 export function simulate(project,plan,selected){
@@ -563,17 +582,27 @@ export function simulate(project,plan,selected){
   if(!pick.has(c.id)||!actionable(c))continue
   // Pinning is not a placement change.
   if(c.kind==='pin'){if(byId.get(c.frame))byId.get(c.frame).pinned=true;continue}
+  if(c.kind==='unpin'){if(byId.get(c.frame))delete byId.get(c.frame).pinned;continue}
   if(c.kind==='retire'||c.kind==='placeholder'){retire.push(c.frame);continue}
   // Applying an unchanged plan again never duplicates a frame.
   if(c.kind==='add'&&frames.some(f=>f.plan?.candidate===c.candidate&&f.plan.placement?.start===c.plan.placement.start))continue
   const target=c.kind==='add'?{id:c.frame,title:c.title,inputs:c.plan.dependencies.bindings.map(b=>({asset:b.asset,slot:b.slot,role:b.role})),
    master:null,takes:[],prompt:'',notes:''}:byId.get(c.frame)
   if(!target)continue
+  const bindings=c.plan.dependencies.bindings.map(b=>({asset:b.asset,slot:b.slot,role:b.role}))
+  // Inputs still as the old plan attached them follow the new bindings. Edited references stay.
+  if(c.kind!=='add'&&target.plan&&!protection(target).includes('references'))target.inputs=bindings
+  if(c.briefOnly){
+   target.plan={...structuredClone(target.plan),brief:structuredClone(c.plan.brief),template:c.plan.template,dependencies:structuredClone(c.plan.dependencies),
+    revision:plan.id||null,skill:plan.skill}
+   continue
+  }
   target.source_lines=[...c.plan.coverage.lines]
   target.insert_after=[...c.reader]
   target.plan={...structuredClone(c.plan),revision:plan.id||null,skill:plan.skill}
   if(c.pinned)target.pinned=true
-  if(c.kind==='replace'&&!target.inputs?.length)target.inputs=c.plan.dependencies.bindings.map(b=>({asset:b.asset,slot:b.slot,role:b.role}))
+  if(c.unpin)delete target.pinned
+  if(c.kind==='replace'&&!target.inputs?.length)target.inputs=bindings
   delete target.anchor_review
   if(c.kind==='add'){frames.push(target);byId.set(target.id,target)}
   placed.push(target.id)
@@ -608,7 +637,7 @@ export function apply(project,plan,selected){
  for(const f of retired)sb.retired.push({frame:f,plan:id,retiredAt:date,queued:q.queue.includes(f.id)})
  q.queue=q.queue.filter(k=>!retired.some(f=>f.id===k))
  q.frames=frames
- sb.revisions.push({id,prior:sb.current||null,created:date,scope:plan.scope,settings:plan.settings,edits:plan.edits,source:plan.source,base:plan.base,
+ sb.revisions.push({id,prior:sb.current||null,created:date,...structuredClone({scope:plan.scope,settings:plan.settings,edits:plan.edits}),source:plan.source,base:plan.base,
   skill:plan.skill,decisions:plan.changes.map(c=>({change:c.id,kind:c.kind,frame:c.frame,candidate:c.candidate,applied:selected.includes(c.id)})),
   omitted:plan.omitted.map(o=>({id:o.id,reason:o.reason}))})
  sb.current=id
@@ -619,24 +648,27 @@ export function apply(project,plan,selected){
 
 // Undo restores plan-owned fields and frame membership. Later edits to prompts, notes, references and takes stay.
 const OWNED=['source_lines','insert_after','plan','pinned']
+// Later work on a frame the plan added. A pin the plan set is not later work.
+const laterWork=(f,a)=>protection(f).filter(r=>!(r==='pinned'&&a?.pinned)).length>0
 const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null)
 export function undoPreview(project){
  const entry=project.storyboard?.undo?.at(-1)
  if(!entry)return null
  const now=new Map(project.frames.map(f=>[f.id,f])),before=new Map(entry.before.map(f=>[f.id,f]))
  const conflicts=[]
+ for(const f of project.frames)if(!before.has(f.id)&&!entry.after.some(a=>a.id===f.id))conflicts.push({frame:f.id,field:'frame',change:'Added or restored since the plan. Undo keeps it'})
  for(const a of entry.after){
   const f=now.get(a.id)
   if(!f){conflicts.push({frame:a.id,field:'frame',change:'Removed since the plan was applied'});continue}
   for(const k of OWNED)if(!same(f[k],a[k]))conflicts.push({frame:a.id,field:k,change:'Changed since the plan was applied'})
-  if(!before.has(a.id)&&protection(f).filter(r=>r!=='references'&&r!=='pinned').length)conflicts.push({frame:a.id,field:'work',change:'Edited after it was added. Undo retires it with its edits instead of deleting it'})
+  if(!before.has(a.id)&&laterWork(f,a))conflicts.push({frame:a.id,field:'work',change:'Edited after it was added. Undo retires it with its edits instead of deleting it'})
  }
  return {plan:entry.plan,conflicts}
 }
 export function undo(project){
  const q=structuredClone(project),sb=q.storyboard,entry=sb?.undo?.pop()
  if(!entry)throw Error('Nothing to undo.')
- const now=new Map(q.frames.map(f=>[f.id,f])),before=new Map(entry.before.map(f=>[f.id,f]))
+ const now=new Map(q.frames.map(f=>[f.id,f])),before=new Map(entry.before.map(f=>[f.id,f])),after=new Map(entry.after.map(f=>[f.id,f]))
  const restored=[]
  for(const b of entry.before){
   let f=now.get(b.id)
@@ -646,14 +678,25 @@ export function undo(project){
    f=sb.retired.splice(i,1)[0].frame
    if(entry.queue.includes(f.id)&&!q.queue.includes(f.id))q.queue.push(f.id)
   }
+  // Inputs the plan refreshed go back unless they were edited since.
+  const a=after.get(b.id)
+  if(a&&!same(f.inputs,b.inputs)&&same(f.inputs,a.inputs)){if(b.inputs===undefined)delete f.inputs;else f.inputs=structuredClone(b.inputs)}
   for(const k of OWNED){if(b[k]===undefined)delete f[k];else f[k]=structuredClone(b[k])}
   restored.push(f)
  }
- const date=new Date().toISOString()
+ const date=new Date().toISOString(),map=lines(q.manuscript)
  for(const f of q.frames){
   if(before.has(f.id))continue
-  // Added by the plan. Keep later work by retiring it.
-  if(protection(f).filter(r=>r!=='references'&&r!=='pinned').length)sb.retired.push({frame:f,plan:entry.plan,retiredAt:date,undone:true})
+  if(after.has(f.id)){
+   // Added by the plan. Keep later work by retiring it.
+   if(laterWork(f,after.get(f.id)))sb.retired.push({frame:f,plan:entry.plan,retiredAt:date,undone:true})
+   continue
+  }
+  // Restored or added after the plan. It stays at its reading position.
+  const at=fromReader(q.manuscript,f,q.numbered,map)
+  let j=restored.findIndex(x=>fromReader(q.manuscript,x,q.numbered,map)>at)
+  if(j<0)j=restored.length
+  restored.splice(j,0,f)
  }
  q.frames=restored
  sb.current=entry.prior

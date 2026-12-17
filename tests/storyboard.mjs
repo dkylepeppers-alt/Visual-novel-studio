@@ -119,8 +119,9 @@ assert.ok(check.conflicts.some(c=>c.frame==='F002'&&c.field==='work'))
 assert.ok(check.conflicts.some(c=>c.field==='pinned'))
 const undone=S.undo(later)
 assert.deepEqual(undone.frames,[])
-assert.equal(undone.storyboard.retired[0].frame.id,'F002')
-assert.equal(undone.storyboard.retired[0].frame.prompt,'Use @image1 for Hale.')
+// Pins added after the plan are later work too, so every frame retires with its edits.
+assert.deepEqual(undone.storyboard.retired.map(r=>r.frame.id),['F001','F002','F003'])
+assert.equal(undone.storyboard.retired[1].frame.prompt,'Use @image1 for Hale.')
 assert.equal(undone.storyboard.current,null)
 assert.equal(S.restoreRetired(undone,'F002').frames[0].notes,'Kept')
 
@@ -294,5 +295,79 @@ assert.equal(S.classify('dialogue','x'),'dialogue')
  assert.equal(run('Sparse').omitted.filter(o=>o.type==='dialogue').length,3)
  assert.match(run('Custom').omitted.find(o=>o.id==='C-OBJ001-0').reason,/Outside the target of 3/)
  assert.equal(adds(run('Custom')).length,3)
+
+ // Review fixes.
+ const all={scope:{mode:'all'}},bal2=(extra={})=>S.preview(hall,{...all,settings:{density:'Balanced'},...extra},rules)
+ // Combine refuses proposals from different timelines.
+ const mixed=bal2({edits:{combine:[['C-BEAT001','C-BEAT005']]}})
+ assert.deepEqual(mixed.refused,[['C-BEAT001','C-BEAT005','They show different timelines.']])
+ // A frame added by hand goes right after its quote, even mid-sentence.
+ const manualPlan=bal2({edits:{added:[{id:'MAN001',passage:st.passages.find(x=>t.slice(x.start,x.end).includes('brass key')).id,quote:'Ivo handed Mara',type:'action',value:'Hand-off'}],pins:['MAN001']}})
+ const man=adds(manualPlan).find(c=>c.candidate==='MAN001').plan.placement
+ assert.equal(S.anchorOffset(man),t.indexOf('Ivo handed Mara')+'Ivo handed Mara'.length)
+ // Committed manual edits win over extracted facts.
+ const corrected=structuredClone(hall)
+ corrected.production.records.find(r=>r.id==='OBJ001').edits={owner:'Ivo'}
+ assert.equal(adds(S.preview(corrected,{...all,settings:{density:'Balanced'}},rules)).find(c=>c.group.id==='C-OBJ001-0').plan.brief.props[0].owner,'Ivo')
+ // Facial state from a flashback never reaches a present-day shot.
+ const faces=structuredClone(hall),mara=faces.production.records.find(r=>r.id==='CHAR001')
+ mara.facts.push(at('Mara had danced here','expression','laughing',{timeline:'past'}))
+ const fb=adds(S.preview(faces,{...all,settings:{density:'Balanced'}},rules))
+ assert.equal(fb.find(c=>c.group.id==='C-BEAT005').plan.brief.cast[0].expression,'laughing')
+ assert.equal(fb.find(c=>c.group.id==='C-OBJ001-0').plan.brief.cast[0].expression,'')
+
+ // Apply, then exercise protection, briefs, pins, inputs and undo.
+ const assets=[{id:'A-MARA',label:'Mara',sha256:'e'.repeat(64)}]
+ const linked=structuredClone(hall);linked.assets=assets
+ const plan1=S.preview(linked,{...all,settings:{density:'Balanced'}},rules)
+ const done=S.apply(linked,plan1,plan1.changes.map(c=>c.id)).project
+ done.rev++
+ // The audit record keeps its own copy of the edits.
+ plan1.edits.pins?.push('X')
+ assert.ok(!done.storyboard.revisions[0].edits.pins?.includes('X'))
+ // Removing every planned input is a reference edit.
+ const bare=structuredClone(done),f1=bare.frames[0]
+ assert.ok(!S.protection(f1).includes('references'))
+ f1.plan.dependencies.bindings=[{asset:'A-MARA',slot:1,role:'Identity'}];f1.inputs=[]
+ assert.ok(S.protection(f1).includes('references'))
+ // Linking a master refreshes inputs that still match the old plan. Undo puts them back.
+ const link=structuredClone(done)
+ link.production.records.find(r=>r.id==='CHAR001').reference={priority:'essential',asset:'A-MARA'}
+ const plan2=S.preview(link,{...all,settings:{density:'Balanced'}},rules)
+ const upd=plan2.changes.find(c=>c.frame==='F001')
+ assert.equal(upd.kind,'update')
+ const linkedDone=S.apply(link,plan2,[upd.id]).project
+ assert.deepEqual(linkedDone.frames.find(f=>f.id==='F001').inputs.map(i=>i.asset),['A-MARA'])
+ linkedDone.rev++
+ assert.deepEqual(S.undo(linkedDone).frames.find(f=>f.id==='F001').inputs,done.frames.find(f=>f.id==='F001').inputs)
+ // A brief edit on protected work is saved without moving it.
+ const held=structuredClone(done)
+ held.frames[0].prompt='Kept prompt'
+ const briefPlan=S.preview(held,{...all,settings:{density:'Balanced'},edits:{briefs:{'C-BEAT001':{instant:'Mara pauses at the door'}}}},rules)
+ const bc=briefPlan.changes.find(c=>c.frame==='F001')
+ assert.deepEqual([bc.kind,bc.briefOnly],['update',true])
+ const briefed=S.apply(held,briefPlan,[bc.id]).project.frames[0]
+ assert.deepEqual([briefed.plan.brief.instant,briefed.prompt,briefed.insert_after,briefed.plan.placement],
+  ['Mara pauses at the door','Kept prompt',held.frames[0].insert_after,held.frames[0].plan.placement])
+ // An applied pin can be removed.
+ const pinnedDone=structuredClone(done);pinnedDone.frames[0].pinned=true
+ const unpinPlan=S.preview(pinnedDone,{...all,settings:{density:'Balanced'},edits:{unpins:['C-BEAT001']}},rules)
+ const uc=unpinPlan.changes.find(c=>c.frame==='F001')
+ assert.deepEqual([uc.kind,uc.pinned],['unpin',false])
+ assert.equal(S.apply(pinnedDone,unpinPlan,[uc.id]).project.frames[0].pinned,undefined)
+ // Undo retires a plan frame whose only later edit is a reference, and keeps a frame restored later.
+ const later2=structuredClone(done)
+ later2.frames[1].inputs=[{asset:'A-MARA',slot:1,role:'Identity'}]
+ later2.frames.push({id:'F900',title:'Restored',source_lines:[17,17],insert_after:[17,null],inputs:[],takes:[],master:null,prompt:'',notes:''})
+ assert.ok(S.undoPreview(later2).conflicts.some(c=>c.frame==='F900'))
+ const undone2=S.undo(later2)
+ assert.deepEqual(undone2.frames.map(f=>f.id),['F900'])
+ assert.deepEqual(undone2.storyboard.retired.map(r=>r.frame.id),[later2.frames[1].id])
+ // Unmatched protected frames fill their chapter's allocation.
+ const kept=structuredClone(hall)
+ kept.frames=[{id:'F001',title:'Held',source_lines:[3,3],insert_after:[3,null],status:'held',inputs:[],takes:[],master:null,prompt:'',notes:'',
+  plan:{candidate:'C-GONE',beats:[]}}]
+ const alloc=S.preview(kept,{...all,settings:{density:'Custom',target:5,perChapter:{[st.chapters[0].id]:1}}},rules)
+ assert.equal(adds(alloc).length,0)
 }
 console.log('PASS storyboard planner: densities, placements, IDs, apply, undo, rules fallback')

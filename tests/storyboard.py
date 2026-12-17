@@ -118,6 +118,33 @@ with sync_playwright() as pw:
             const q = r.result.transaction('projects').objectStore('projects').getAll()
             q.onsuccess = () => ok(q.result[0].manuscript)}})''')
         assert manuscript == json.loads(fixture)['manuscript']
+        if width == 1280:
+            # The suggestion instruction survives a redraw.
+            tap(t.locator('#planSuggest summary'))
+            t.fill('#planInstruction', 'Fewer frames at the table')
+            tap(t.get_by_role('button', name='Preview plan'))
+            expect(t.locator('#planInstruction')).to_have_value('Fewer frames at the table')
+            # Manual IDs stay unique after the draft is applied and the planner reopens.
+            tap(t.get_by_role('button', name='Apply selected changes', exact=False))
+            expect(t.get_by_text('Applied PLAN002')).to_be_visible()
+            tap(t.get_by_role('button', name='Storyboard').first)
+            tap(t.get_by_role('button', name='Plan illustrations'))
+            tap(t.locator('#planManual summary'))
+            t.select_option('#manPassage', index=4)
+            t.fill('#manQuote', '"Then sit," Hale said.')
+            tap(t.get_by_role('button', name='Add frame'))
+            added = t.evaluate('''() => new Promise(ok => {
+              const r = indexedDB.open('vn-studio-v1'); r.onsuccess = () => {
+                const q = r.result.transaction('projects').objectStore('projects').getAll()
+                q.onsuccess = () => ok(q.result.map(x => x.storyboard?.draft?.edits?.added?.map(m => m.id)).filter(Boolean))}})''')
+            assert ['MAN002'] in added, added
+            # Changing the chapters clears the preview, so Apply cannot use the old scope.
+            tap(t.locator('.planChapter').nth(1))
+            expect(t.get_by_role('button', name='Apply selected changes', exact=False)).to_have_count(0)
+            # Switching to a passage range shows its selectors.
+            t.select_option('#planScope', 'range')
+            expect(t.locator('#planFrom')).to_be_visible()
+            expect(t.locator('#planTo')).to_be_visible()
         if width == 390:
             # Offline after reload. The rules resource comes from the worker cache.
             t.evaluate('navigator.serviceWorker.ready')
