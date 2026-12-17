@@ -43,13 +43,27 @@ def validate(raw):
                 raise ValueError
             if not all(isinstance(item["asset"], str) for item in frame["inputs"]):
                 raise ValueError
-            if not all(isinstance(t["image"], dict) for t in frame.get("takes", [])):
+            # Mirror the browser's nullish defaults without accepting other falsey values.
+            for field in ("prompt", "notes"):
+                if frame.get(field) is not None and not isinstance(frame[field], str):
+                    raise ValueError
+            takes = frame.get("takes")
+            if takes is not None and (not isinstance(takes, list) or
+                                      not all(isinstance(t["image"], dict) for t in takes)):
                 raise ValueError
         data["title"].encode()
         data["manuscript"].encode()
         return data
     except (ValueError, TypeError, KeyError, RecursionError):
         raise HTTPException(422, "Expected a valid Studio vns/1 export.") from None
+
+
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class Projects:
@@ -59,7 +73,14 @@ class Projects:
         self.home = Path(home).expanduser().resolve()
         if self.home.is_relative_to(ROOT):
             raise ValueError("Choose a private Studio home outside the repository.")
+        ancestor = self.home
+        while not ancestor.exists():
+            ancestor = ancestor.parent
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory = self.home
+        while directory != ancestor:
+            directory = directory.parent
+            sync_directory(directory)
         with closing(self.connect()) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY, title TEXT, revision INTEGER, digest TEXT)""")
@@ -92,8 +113,7 @@ class Projects:
             raise HTTPException(409, "Disk revision missing or modified. Save a separate copy.")
         return rev, content
 
-    @staticmethod
-    def write(path, content):
+    def write(self, path, content):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         temp = path.with_name(uuid4().hex + ".tmp")
         try:
@@ -102,6 +122,12 @@ class Projects:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temp, path)
+            # Persist the rename and each directory entry up to the private home.
+            # Include existing parents in case a previous attempt failed mid-sync.
+            for directory in path.parents:
+                sync_directory(directory)
+                if directory == self.home:
+                    break
         finally:
             temp.unlink(missing_ok=True)
 

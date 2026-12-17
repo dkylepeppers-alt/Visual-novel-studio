@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import sys
 import tempfile
 import threading
@@ -76,12 +77,39 @@ def check():
             data = json.loads((ROOT / "web/example.json").read_bytes())
             data["title"] = "../../outside"
             raw = json.dumps(data).encode()
-            entry = json.loads(call(api, raw, 201))
+            synced = []
+            real_fsync = os.fsync
+
+            def record_sync(fd):
+                info = os.fstat(fd)
+                if stat.S_ISDIR(info.st_mode):
+                    synced.append(info.st_ino)
+                real_fsync(fd)
+
+            with patch.object(studio.os, "fsync", side_effect=record_sync):
+                entry = json.loads(call(api, raw, 201))
+            for name in ("original.md", "project.json"):
+                directory = next(Path(home).rglob(name)).parent
+                while True:
+                    assert directory.stat().st_ino in synced, directory
+                    if directory == Path(home):
+                        break
+                    directory = directory.parent
             key = entry["id"]
             assert entry["revision"] == 1
             assert (Path(home)/"projects"/key/"manuscript/original.md").read_bytes() == data["manuscript"].encode()
             url = api + "/" + key
             assert call(url) == raw
+            for field, value in (("prompt", 0), ("notes", False), ("takes", {}), ("takes", "")):
+                bad = json.loads(raw)
+                bad["frames"][0][field] = value
+                payload = json.dumps(bad).encode()
+                call(api, payload, 422)
+                call(url + "?revision=1", payload, 422, method="PUT")
+            assert call(url) == raw
+            optional = json.loads(raw)
+            optional["frames"][0].update(prompt=None, notes=None, takes=None)
+            studio.validate(json.dumps(optional).encode())
             changed = json.dumps(dict(data, title="Revised")).encode()
             with patch.object(studio.os, "replace", side_effect=OSError("simulated interruption")):
                 try:
@@ -90,6 +118,19 @@ def check():
                     pass
                 else:
                     raise AssertionError("write failure missing")
+            assert call(url) == raw
+            def fail_directory_sync(fd):
+                if stat.S_ISDIR(os.fstat(fd).st_mode):
+                    raise OSError("simulated directory sync failure")
+                real_fsync(fd)
+
+            with patch.object(studio.os, "fsync", side_effect=fail_directory_sync):
+                try:
+                    studio.Projects(home).save(changed, studio.UUID(key), 1)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("directory sync failure ignored")
             assert call(url) == raw
             saved = json.loads(call(url + "?revision=1", changed, method="PUT"))
             assert saved["revision"] == 2
