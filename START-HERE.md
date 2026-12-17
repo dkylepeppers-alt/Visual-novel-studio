@@ -1,6 +1,8 @@
 # Start here
 
-**Try it on Android.** In Termux, install Python and Git, then launch the local app.
+**For disk projects on Android**, follow the [Debian PRoot server setup](README.md#local-server-with-disk-projects). Open the terminal link, then use Settings → Save to disk. Edits remain in your browser until you save a revision.
+
+**Try browser-only mode on Android.** In Termux, install Python and Git, then launch the local app.
 
 ```sh
 pkg install python git
