@@ -660,9 +660,9 @@ onSceneSwipe(delta=>{
 document.onclick=e=>{
  if(e.target.matches('main img.shot')){previewImage(e.target);return}
  const b=e.target.closest('[data-act]')
- if(b?.dataset.act==='generate'){
+ if(b?.dataset.act==='generate'||b?.dataset.act==='engine'){
   b.disabled=true
-  run('generate',b.dataset.id).finally(()=>{b.disabled=false})
+  run(b.dataset.act,b.dataset.id).finally(()=>{b.disabled=false})
  }else if(b)run(b.dataset.act,b.dataset.id)
 }
 document.onkeydown=e=>{

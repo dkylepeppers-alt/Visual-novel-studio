@@ -158,7 +158,7 @@ def segments(run,output):
     return groups
 
 
-def verify(answer,parts,options):
+def verify(answer,parts,options,rejected=None):
     """Return verified facts and a count for bounded, targeted repair."""
     try:
         payload=json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$","",answer))
@@ -172,11 +172,12 @@ def verify(answer,parts,options):
         by_id[part["id"]].append(part)
     valid=[]
     bad=0
+    invalid=set()
     for row in rows:
         try:
             fact=Fact.model_validate(row)
             if fact.kind not in options.categories:
-                raise ValueError
+                continue
             if options.gaps in ("Strict","Manual") and fact.provenance not in ("explicit","conflicting"):
                 continue
             hits=[p for p in by_id[fact.passage] if fact.quote in p["text"]]
@@ -190,6 +191,10 @@ def verify(answer,parts,options):
             valid.append(value)
         except (ValidationError,ValueError):
             bad+=1
+            pid=row.get("passage") if isinstance(row,dict) else None
+            invalid.add(pid if isinstance(pid,str) and pid in by_id else None)
+    if rejected is not None and None not in invalid and len(invalid)<=20:
+        rejected.extend(sorted(invalid))
     return valid,bad
 
 

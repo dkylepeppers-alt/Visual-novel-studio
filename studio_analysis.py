@@ -40,6 +40,8 @@ class Analysis:
             db.execute("""CREATE TABLE IF NOT EXISTS analysis_runs(
                 id TEXT PRIMARY KEY, project TEXT, revision INTEGER, fingerprint TEXT, profile TEXT,
                 options TEXT, state TEXT, error TEXT, cost TEXT, result TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS analysis_usage(
+                run TEXT PRIMARY KEY, tokens INTEGER)""")
             db.execute("""CREATE TABLE IF NOT EXISTS analysis_parts(
                 run TEXT, position INTEGER, source TEXT, facts TEXT, done INTEGER,
                 PRIMARY KEY(run,position))""")
@@ -75,7 +77,8 @@ class Analysis:
 
     def latest(self,project):
         with self.jobs.db() as db:
-            row=db.execute("""SELECT id,state,error,profile,options,cost,fingerprint,revision
+            row=db.execute("""SELECT id,state,error,profile,options,cost,fingerprint,revision,
+                    (SELECT tokens FROM analysis_usage WHERE run=analysis_runs.id) AS tokens
                     FROM analysis_runs WHERE project=? ORDER BY rowid DESC LIMIT 1""",(project,)).fetchone()
             if not row:
                 return None
@@ -121,7 +124,11 @@ class Analysis:
             db.execute("UPDATE analysis_runs SET state=?,error=? WHERE id=?",(new,error,key))
             return True
 
-    def cost(self,key,field,value):
+    def report(self,key,field,value):
+        if field=="tokens":
+            with self.jobs.db() as db:
+                db.execute("""INSERT INTO analysis_usage VALUES(?,?) ON CONFLICT(run)
+                              DO UPDATE SET tokens=tokens+excluded.tokens""",(key,value))
         if field=="cost":
             with self.jobs.db() as db:
                 previous=db.execute("SELECT cost FROM analysis_runs WHERE id=?",(key,)).fetchone()[0]
@@ -157,6 +164,7 @@ class Analysis:
                 while len(dump(prior).encode())>400:
                     prior=prior[len(prior)//4+1:]
             valid=json.loads(part["facts"])
+            rejected=[]
             repair=0
             throttles=0
             while not self.stop(key):
@@ -164,10 +172,13 @@ class Analysis:
                     raise HTTPException(409,"Settings changed. Cancel this run and restart.")
                 message=dict(context=prior,passages=source)
                 if repair:
-                    message["repair"]="Re-extract rejected facts with exact unique quotes. Return only valid records."
+                    message["repair"]="Re-extract rejected facts using exact unique quotes. Return only corrections."
+                    if rejected:
+                        message["invalid"]=rejected
+                        message["passages"]=[p for p in source if p["id"] in rejected]
                 try:
                     response=text_result(settings,SimpleNamespace(task="analysis",text=dump(message)),
-                                         lambda field,value:self.cost(key,field,value),
+                                         lambda field,value:self.report(key,field,value),
                                          system=system,response_format=choices[0])
                 except Rejected as exc:
                     if exc.unsupported and len(choices)>1:
@@ -188,7 +199,8 @@ class Analysis:
                         db.executemany("INSERT INTO analysis_parts VALUES(?,?,?,'[]',0)",
                                        ((key,position+i,dump(group)) for i,group in enumerate(parts)))
                     break
-                fresh,bad=verify(response["text"],source,options)
+                rejected=[]
+                fresh,bad=verify(response["text"],message["passages"],options,rejected)
                 existing={(f["kind"],f["name"],f["field"],f["value"],f["start"]) for f in valid}
                 for f in fresh:
                     sig=(f["kind"],f["name"],f["field"],f["value"],f["start"])

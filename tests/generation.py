@@ -43,7 +43,7 @@ def local_provider():
                     answer=json.dumps({"facts":[dict(kind="location",name="Pond",field="sound",value="quiet",
                         passage=part["id"],quote="pond",provenance="explicit",confidence=1,
                         scope="persistent",timeline="main",time=None)]})
-                result={"choices":[{"message":{"content":answer}}]}
+                result={"choices":[{"message":{"content":answer}}],"usage":{"total_tokens":101}}
             else:
                 result={"data":[{"b64_json":base64.b64encode(png()).decode()}],"cost":"0.035"}
             self.send_response(200)

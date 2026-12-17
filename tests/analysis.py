@@ -82,7 +82,8 @@ class EngineTests(unittest.TestCase):
                 generation.configure(base,endpoint)
                 url=base+"/api/analysis"
                 backend.call(url,json.dumps(data).encode(),202)
-                self.assertEqual(wait(url,"complete")["total"],2)
+                done=wait(url,"complete")
+                self.assertEqual((done["total"],done["tokens"]),(2,202))
                 result=json.loads(backend.call(url+"/"+data["id"]))
                 self.assertEqual(result["entities"][0]["facts"][0]["start"],3)
                 self.assertEqual(len(calls),2)
@@ -120,6 +121,8 @@ class EngineTests(unittest.TestCase):
                 backend.call(url,json.dumps(data).encode(),202)
                 self.assertTrue(entered.wait(2))
                 backend.call(url,json.dumps(data).encode(),409)
+                job=dict(id=str(uuid4()),project="another",task="analysis",revision=1,target="",text="test")
+                backend.call(base+"/api/jobs",json.dumps(job).encode(),409)
                 backend.call(url+"/"+data["id"]+"/pause",b"")
                 release.set()
                 self.assertEqual(wait(url,"paused")["done"],1)
@@ -151,6 +154,7 @@ class EngineTests(unittest.TestCase):
                 backend.call(url,json.dumps(data).encode(),202)
                 wait(url,"failed")
                 self.assertEqual(mock.call_count,3)
+                self.assertEqual(json.loads(mock.call_args_list[1].args[1].text)["invalid"],["P000001"])
                 key=url+"/"+data["id"]
                 backend.call(key+"/retry",b"")
                 wait(url,"complete")

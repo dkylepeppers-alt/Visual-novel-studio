@@ -44,7 +44,7 @@ async function signature(project,digest){
 export function stateAt(draft,end,thread){
  const state=new Map()
  for(const f of draft.timeline){
-  if(f.start>=end||f.timeline!==thread||!['persistent','change'].includes(f.scope)||f.field.toLowerCase()==='alias')continue
+  if(typeof f?.field!=='string'||f.start>=end||f.timeline!==thread||!['persistent','change'].includes(f.scope)||f.field.toLowerCase()==='alias')continue
   state.set(f.entity+' · '+f.field.toLowerCase(),f)
  }
  return [...state.values()]
@@ -104,7 +104,8 @@ export async function refresh(project,settings,api,digest){
    const active=['running','pausing','cancelling'].includes(state)
    const retry=['interrupted','failed'].includes(state)
    status.innerHTML=`<p>${esc(state)} · ${done} / ${total} segments · ${cost==null?'Cost not reported':'Reported $'+esc(cost)}</p>
-    <progress aria-label="Analysis progress" value="${done}" max="${total}"></progress>
+    ${job.tokens==null?'':`<small>${job.tokens.toLocaleString()} reported tokens</small>`}
+    <progress aria-label="Analysis progress"  value="${done}" max="${total}"></progress>
     ${error?`<p>${esc(error)}</p>`:''}<div class=row>
     ${state==='running'?button('pause','Pause analysis',id):''}
     ${state==='paused'?button('resume','Resume analysis',id):''}
@@ -132,6 +133,7 @@ export async function action(command,project,settings,api,save,digest){
   const draft=await (await api('analysis/'+id)).json()
   if(draft.fingerprint!==await signature(project,digest))throw Error('The manuscript or outline changed. Start a fresh analysis.')
   const copy=structuredClone(project)
+  copy.structure??=await structure(copy.manuscript)
   copy.productionDraft=draft
   await save(copy,[],true)
   project=copy

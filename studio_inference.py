@@ -162,6 +162,14 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
             result=call(settings,name,"chat/completions",body)
             reported=cost(result,note)
             answer=result["choices"][0]["message"]["content"]
+        if system and note and isinstance(result.get("usage"),dict):
+            usage=result["usage"]
+            total=usage.get("total_tokens")
+            counts=(usage.get("input_tokens"),usage.get("output_tokens"))
+            if total is None and all(type(n) is int and n>=0 for n in counts):
+                total=sum(counts)
+            if type(total) is int and 0<=total<=10**9:
+                note("tokens",total)
     require(isinstance(answer,str) and answer.strip(),"The provider returned no text.")
     return dict(text=answer.strip(),cost=reported)
 
