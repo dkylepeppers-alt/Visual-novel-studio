@@ -82,6 +82,19 @@ class Detects(unittest.TestCase):
         self.assertEqual(fixed, text)
         self.assertNotIn("heading-no-space", [c for _, c in codes(m)])
 
+    def test_repairs_and_splits_leave_fenced_lines_unchanged(self):
+        for marker in ("~", chr(96)):
+            with self.subTest(marker=marker):
+                fence = marker * 4
+                block = f"{fence}md\n\nExample.\n\n{fence} text\n\n##Title\n\n## Title ##\n\nBody.\n\n{fence}{marker}"
+                text = "# A\n\n" + block + "\n\n##Outside\n\nEnd."
+                m, project, fixed = pp.build(text, "x.md", split="balanced", split_at=[9])
+                self.assertEqual(fixed, text.replace("##Outside", "## Outside"))
+                self.assertEqual(project["manuscript"], fixed)
+                self.assertIn((11, "heading-in-code-fence"), codes(m))
+                self.assertNotIn((11, "closing-hashes"), codes(m))
+                self.assertNotIn((9, "auto-scene"), codes(m))
+
     def test_studio_heading_regex_has_not_drifted(self):
         source = (WEB / "studio.js").read_text()
         self.assertIn(r"const heading=/^\uFEFF? {0,3}#{1,6}[ \t]+(.+?)\s*$/", source)

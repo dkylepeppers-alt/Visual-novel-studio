@@ -35,7 +35,7 @@ The scene level is the deepest heading level used. Shallower headings are chapte
 | `empty-scene` | Two headings with no prose between | No. Studio keeps only the later title |
 | `skipped-level`, `duplicate-title`, `long-scene`, `long-title`, `untitled-prose`, `heading-in-code-fence`, `no-headings` | Review | No |
 
-`#hashtag` lines in running prose, lines inside fenced blocks and multi-line paragraphs above `---` are not treated as headings.
+The preprocessor leaves inline hashtags and multi-line paragraphs above `---` alone. It preserves fenced lines even with `--split-at`. Studio can still split at a valid heading inside a fence, so check each `heading-in-code-fence` warning.
 
 ## 2. Decide and repair
 

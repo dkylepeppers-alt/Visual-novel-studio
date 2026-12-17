@@ -82,36 +82,48 @@ def clean_title(title: str) -> str:
 
 
 # ---------------------------------------------------------------- analysis
+def fenced_lines(lines: list[str]) -> set[int]:
+    """One-based lines protected from both heading repairs and scene insertions."""
+    protected = set()
+    fence = None
+    for n, raw in enumerate(lines, 1):
+        if n == 1:
+            raw = raw.removeprefix("\ufeff")
+        match = FENCE.match(raw)
+        if fence is not None:
+            protected.add(n)
+            if match and match[1].startswith(fence) and not raw[match.end():].strip(" \t"):
+                fence = None
+        elif match:
+            fence = match[1]
+            protected.add(n)
+    return protected
+
+
 def scan(lines: list[str], promote: set[str]) -> tuple[list[dict], list[dict]]:
     """Return recognized headings and findings for LF-split lines."""
     headings, findings = [], []
-    fence = None
+    protected = fenced_lines(lines)
 
     def find(severity, code, line, message, fix=None):
         findings.append({"severity": severity, "code": code, "line": line, "message": message, **({"fix": fix} if fix else {})})
 
     for i, raw in enumerate(lines):
         n = i + 1
-        fm = FENCE.match(raw)
-        if fm:
-            mark = fm.group(1)
-            if fence is None:
-                fence = mark
-            elif mark[0] == fence[0] and len(mark) >= len(fence) and not raw[raw.index(mark) + len(mark):].strip():
-                fence = None
         m = STUDIO_HEADING.match(raw)
         if m:
             level, title = len(m.group(1)), m.group(2)
-            headings.append({"line": n, "level": level, "title": clean_title(title), "raw_title": title})
-            if fence:
+            display = title if n in protected else clean_title(title)
+            headings.append({"line": n, "level": level, "title": display, "raw_title": title})
+            if n in protected:
                 find("warning", "heading-in-code-fence", n, "Heading inside a fenced block. Studio still splits a scene here.")
-            if CLOSING.match(title):
+            elif CLOSING.match(title):
                 find("info", "closing-hashes", n, "Closing # marks become part of Studio's scene title.", "# " + clean_title(title))
             if len(title.encode("utf-16-le")) > STUDIO_TITLE_UNITS * 2:
                 find("info", "long-title", n, f"Studio shortens frame titles to {STUDIO_TITLE_UNITS} characters.")
             continue
         value = js_trim(raw)
-        if not value or fence:
+        if not value or n in protected:
             continue
         # Near misses: Studio's heading import treats these lines as prose.
         for code, pattern, why in (
@@ -209,6 +221,7 @@ def repaired_text(text: str, headings) -> str:
     """Rewrite repaired heading lines in place, keeping every line number."""
     out, fixes = [], {h["line"]: h for h in headings if h.get("repair")}
     parts = re.split(r"(\r\n|\r|\n)", text)
+    protected = fenced_lines(parts[::2])
     for idx in range(0, len(parts), 2):
         n = idx // 2 + 1
         line = parts[idx]
@@ -218,7 +231,7 @@ def repaired_text(text: str, headings) -> str:
             line = bom + "#" * h["level"] + " " + h["title"]
         elif n - 1 in fixes and fixes[n - 1]["repair"] == "heading-setext":
             line = ""
-        else:
+        elif n not in protected:
             m = STUDIO_HEADING.match(line)
             if m and CLOSING.match(m.group(2)):
                 bom = "\ufeff" if line.startswith("\ufeff") else ""
@@ -381,6 +394,7 @@ def propose_splits(lines, level, density="balanced", force=(), refuse=()):
     Returns {blank_line_number: heading dict}. Each heading replaces the blank
     line just above the paragraph that opens the new scene, so no line number
     changes. Forced and refused lines name that paragraph's first line."""
+    protected = fenced_lines(lines)
     threshold, low, high = DENSITY[density]
     force, refuse = set(force), set(refuse)
     counts, mid = {}, set()
@@ -443,6 +457,8 @@ def propose_splits(lines, level, density="balanced", force=(), refuse=()):
             fill(lo, hi)
         for i, (score, why) in sorted(cuts.items()):
             para = paras[i]
+            if para["start"] - 1 in protected:
+                continue
             if para["start"] - 1 < 1 or js_trim(lines[para["start"] - 2]):
                 continue
             found[para["start"] - 1] = {"line": para["start"] - 1, "level": level, "title": scene_title(para["body"]),
