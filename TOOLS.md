@@ -1,5 +1,11 @@
 # Private project bridge
 
+## Local manuscript structure
+
+The optional vns/1 field `structure` uses version 1. The working manuscript remains in `manuscript`. File sources retain names, decoded UTF-8 including BOM, SHA-256 and offsets in their original concatenation with two LF separators. The draft uses normalized LF only when edited. Exports and disk snapshots include originals and prior drafts, increasing storage use. Treat backups as private even after deleting text in the import editor.
+
+Restore ignores imported passage IDs and rebuilds derived passages, chapters and narrative scenes from source history. Empty and whitespace-only manuscripts have no outline. Reader, frame planning and Draft prompt treat CR, CRLF and LF as line breaks while preserving original file contents. Source lines are one-based inclusive. Slice offsets are zero-based UTF-16 with an exclusive end in the corresponding revision. Passage IDs match exact text after newline normalization, with equal-count repeats matched in occurrence order. Changed repeat counts allocate fresh IDs and mark those passages for review. Chapter and narrative scene IDs follow the starting passage. Heading lines, common numbered chapter labels and standalone Markdown dividers are heuristics. A manual override is keyed by passage ID. Replacing the working manuscript externally without updating its checksum clears old overrides on restore to avoid assigning them to unrelated passages. The estimate uses four UTF-16 units per token. It does not enforce a provider limit.
+
 Run Python commands from the Studio checkout after installing requirements.txt. Use a separate, trusted private directory for all project files. Only the web directory belongs on a static server.
 
 ## Provider settings

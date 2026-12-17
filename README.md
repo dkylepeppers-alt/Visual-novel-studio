@@ -52,7 +52,7 @@ From the repository root, with Python 3 installed, run
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for a Markdown or text file, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin.
+Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for one or more UTF-8 Markdown or text files, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin.
 
 ## Workspace
 
@@ -61,7 +61,7 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Destination | What you can do |
 | --- | --- |
 | Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
-| Story | Read the source, check counts and expand the scene index to jump to an editor |
+| Story | Inspect passages and correct narrative boundaries in Manuscript outline. Use Scene index to jump to an illustration editor. |
 | Assets | Add reusable references and see where they appear |
 | Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors |
 | Scenes → Editor | Bind references, edit prompts and notes, and upload takes up to 25 MB per image |
@@ -102,6 +102,7 @@ S=.agents/skills/visual-novel-illustrator
 python "$S/repository/selftest.py"
 python -m unittest discover -s "$S/scripts"
 python tests/check.py
+node tests/manuscript.mjs  # Node 22.18+ for this test only
 python tests/providers.py
 python tests/mobile.py
 ```

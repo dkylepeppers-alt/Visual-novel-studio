@@ -1,3 +1,4 @@
+import {normalizeLines} from './manuscript.js'
 const $=s=>document.querySelector(s)
 const active=new Set()
 const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
@@ -30,7 +31,7 @@ export async function submit(api,project,frame,task,settings,assetBytes){
   })
   if(task==='prompts'){
    const [a,b]=frame.source_lines
-   const passage=project.manuscript.split(/\r?\n/).slice(a-1,b).join('\n')
+   const passage=normalizeLines(project.manuscript).split('\n').slice(a-1,b).join('\n')
    data.text=JSON.stringify({passage,title:$('#title').value,notes:$('#notes').value,
     references:bindings.map((asset,j)=>`@image${j+1} ${asset.label||asset.id} · ${frame.inputs[j].role}`)})
   }else{
