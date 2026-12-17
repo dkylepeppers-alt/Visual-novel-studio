@@ -36,8 +36,10 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 
 | Location | Action | Result |
 | --- | --- | --- |
-| Story | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft adds records to the project. |
-| Story | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
+| Story → Analysis | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft keeps it in the project. Apply to production records commits it after a preview. |
+| Story → Chapters | Analyze selected chapters | The same engine limited to chosen chapters or changed passages and a category group |
+| Assets → a record | Regenerate from citations | A targeted run over that record's cited passages and names |
+| Story → Analysis | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
 | Assets | Generate reference | New image in the project asset library |
 | Scenes → Editor | Draft prompt | Editable draft from the passage, title, notes and reference labels |
 | Scenes → Editor | Generate scene | New take in History with the current master preserved |
@@ -62,8 +64,12 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Destination | What you can do |
 | --- | --- |
 | Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
-| Story | Inspect passages and correct narrative boundaries in Manuscript outline. Use Scene index to jump to an illustration editor. |
-| Assets | Add reusable references and see where they appear |
+| Story → Manuscript | Inspect passages, correct narrative boundaries, jump to a scene and edit the manuscript as a new revision |
+| Story → Overview | Record, issue and stale citation counts linked to filtered lists, recent changes with Undo, and the Phase 4 hand-off export |
+| Story → Chapters, Timeline, Issues | Run selected chapters, check ongoing state at any passage, and resolve conflicts and stale citations |
+| Story → Analysis | Structured analysis, the draft preview with Apply, and free-text production notes |
+| Assets → Characters, Locations, Wardrobes, Objects | Edit, lock, approve, reject, remove, restore, merge, split and regenerate production records. Citations open the exact text. |
+| Assets → Reference images | Add reusable references, see where they appear and read the ranked reference plan |
 | Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors |
 | Scenes → Editor | Bind references, edit prompts and notes, and upload takes up to 25 MB per image |
 | Reader | Read continuous prose with available illustrations, without draft cards or editing controls |
@@ -103,9 +109,11 @@ S=.agents/skills/visual-novel-illustrator
 python "$S/repository/selftest.py"
 python -m unittest discover -s "$S/scripts"
 python tests/check.py
-node tests/manuscript.mjs  # Node 22.18+ for this test only
+node tests/manuscript.mjs  # Node 22.18+ for the two Node tests
+node tests/production.mjs
 python tests/providers.py
 python tests/analysis.py
+python tests/review.py
 python tests/mobile.py
 ```
 

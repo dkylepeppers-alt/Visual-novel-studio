@@ -17,6 +17,8 @@ jobs:
       - run: python -m unittest discover -s .agents/skills/visual-novel-illustrator/scripts
       - run: python tests/check.py
       - run: node tests/manuscript.mjs
+      - run: node tests/production.mjs
       - run: python tests/providers.py
       - run: python tests/analysis.py
+      - run: python tests/review.py
       - run: python tests/mobile.py

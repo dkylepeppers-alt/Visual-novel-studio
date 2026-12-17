@@ -21,7 +21,7 @@ Merged in [PR #9](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/9
 
 One run takes a complete manuscript through extraction and continuity checks to an evidence-backed draft.
 
-**Implementation branch** — Story now runs one serial analysis using the selected profile. Results are browsable by record, evidence and passage. The [operating guide](../TOOLS.md#structured-analysis) records the actual API and limits. Settings retain the configured sampling and output limits instead of overriding the profile with the planning defaults below. Local matching uses exact names and explicit aliases. The model must distinguish namesakes and supply chronology. The run tracks provider-reported token totals and costs. Review checks cover overlapping quotes, owner aliases, ambiguous relationship targets and provider changes between tabs. Explicit save keeps a portable draft. Record editing and reference planning remain in 3C. Verify on main before marking delivered.
+**Merged in [PR #10](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/10)** — Story now runs one serial analysis using the selected profile. Results are browsable by record, evidence and passage. The [operating guide](../TOOLS.md#structured-analysis) records the actual API and limits. Settings retain the configured sampling and output limits instead of overriding the profile with the planning defaults below. Local matching uses exact names and explicit aliases. The model must distinguish namesakes and supply chronology. The run tracks provider-reported token totals and costs. Review checks cover overlapping quotes, owner aliases, ambiguous relationship targets and provider changes between tabs. Explicit save keeps a portable draft. Record editing and reference planning follow in 3C. Verify on main before marking delivered.
 
 #### Resumable analysis
 
@@ -44,6 +44,18 @@ One run takes a complete manuscript through extraction and continuity checks to 
 ### 3C · Production workspace
 
 Review the draft, maintain it through revisions and hand approved records to Phase 4.
+
+**Implementation branch, not yet merged** — Story now has Manuscript, Overview, Chapters, Timeline, Issues and Analysis. Assets has Characters, Locations, Wardrobes, Objects and Reference images. A saved draft is previewed against committed records and applied with a revision check into the vns/1 `production` field. Records support editing, record and field locks, approval, rejection, removal, restore, bulk actions, merge, split, undo of the last 20 commits, conflict resolution and citations that open the highlighted source. **Edit manuscript** saves a revision. Unchanged citations move with their passages, changed ones become stale, and line anchors shift or are flagged. Chapters runs selected chapters or changed passages for a category group. A record can be regenerated from its citations. Reference needs are ranked and the Phase 4 hand-off exports reviewed records without renders. See the [storage details](../TOOLS.md#production-records) and [phone workflow](../START-HERE.md#review-production-records). Coverage: `tests/production.mjs`, `tests/review.py` on 320–412 px with an offline reopen, scope and focus checks in `tests/analysis.py`, and selected and targeted runs against the local HTTPS fixture. Verify on main and on an Android phone before marking delivered.
+
+Changed assumptions and limits:
+
+- Review stays in the browser so it works offline. The proposed `entities/*`, `analysis/compare`, `analysis/{id}/commit` and `continuity/state` routes are not built. Comparison, commit and continuity state run in `web/production.js` and travel in project JSON and disk revisions.
+- Preview with a revision check applies to analysis drafts. Single record edits, status changes, merges and splits commit directly and rely on Undo. Merge asks for confirmation.
+- Record matching uses kind and exact name or alias. Namesakes need a split or distinct model labels. A selected run uses the previous selected segment as prior context, not the neighbouring passage.
+- Undo covers record and issue changes. A manuscript revision is a commit that cannot be undone from Overview. Frame anchors are remapped by common leading and trailing lines, not a full diff.
+- Reference priorities use simple counts of cited passages and chapters. Linked masters are chosen by hand. The hand-off names the skill path rather than embedding a skill version.
+- The GitHub Pages workflow now copies every module in web/, including the new `production.js` and `review.js`. It previously omitted the Phase 2–3 modules.
+- Remaining: Android device and Debian PRoot verification, desktop pass of the end-to-end flow, and a side-by-side revision comparison view beyond the fact preview.
 
 #### Mobile review
 
@@ -77,7 +89,7 @@ IndexedDB owns live browser edits. Portable project JSON carries committed data.
 - narrative/ with chapters.json, scenes.json, beats.json and anchors.json
 - production/reference-plan.json and project.json
 
-Proposed local API under /api, reusing existing authentication, project scoping and jobs where possible
+Proposed local API under /api, reusing existing authentication, project scoping and jobs where possible. On the 3C branch only the analysis routes exist, with `scope` and `focus` options. Entity, compare, commit and continuity routes are replaced by browser-side logic so review works offline.
 
 | Method | Route |
 | --- | --- |

@@ -10,7 +10,7 @@ from uuid import uuid4
 import backend
 import generation
 from studio_inference import Rejected
-from studio_records import Options, Run, consolidate, segments, units, verify
+from studio_records import Options, Run, consolidate, instruction, segments, units, verify
 
 
 def request(*texts,options=None):
@@ -190,6 +190,35 @@ class EngineTests(unittest.TestCase):
                 backend.call(url+"/"+data["id"]+"/cancel",b"")
                 wait(url,"cancelled")
                 backend.call(url+"/"+data["id"]+"/retry",b"",409)
+
+    def test_scope_and_focus(self):
+        data=request("Ada","Ben","Cy",options=dict(scope=["P000002"],focus=["Ben"]))
+        run=Run.model_validate(data)
+        groups=segments(run,4096)
+        self.assertEqual([p["id"] for g in groups for p in g],["P000002"])
+        self.assertIn('["Ben"]',instruction(run.options))
+        valid,bad=verify(json.dumps(dict(facts=[fact(name="Ben",passage="P000002",quote="Ben"),
+            fact(name="Ada",passage="P000002",quote="Ben")])),groups[0],run.options)
+        self.assertEqual(([f["name"] for f in valid],bad),(["Ben"],0))
+        with self.assertRaises(ValueError):
+            segments(Run.model_validate(dict(data,options=dict(scope=["P000009"]))),4096)
+        for bad_options in (dict(scope=["CH001"]),dict(focus=[""]),dict(focus=["x"]*21)):
+            with self.assertRaises(ValueError):
+                Options.model_validate(bad_options)
+        calls=[]
+        def transport(settings,job,note,**kw):
+            calls.append([p["id"] for p in json.loads(job.text)["passages"]])
+            return dict(text=json.dumps(dict(facts=[fact(name="Ben",passage="P000002",quote="Ben")])))
+        with tempfile.TemporaryDirectory() as home,backend.running(home) as base,patch("studio_analysis.text_result",transport):
+            generation.configure(base,"https://example.invalid/v1")
+            url=base+"/api/analysis"
+            backend.call(url,json.dumps(data).encode(),202)
+            done=wait(url,"complete")
+            self.assertEqual((done["total"],done["options"]["scope"]),(1,["P000002"]))
+            result=json.loads(backend.call(url+"/"+data["id"]))
+            self.assertEqual(calls,[["P000002"]])
+            self.assertEqual(result["options"]["focus"],["Ben"])
+            self.assertEqual([e["name"] for e in result["entities"]],["Ben"])
 
     def test_context_split_and_throttle(self):
         data=request("Ada. "*100,"End.")
