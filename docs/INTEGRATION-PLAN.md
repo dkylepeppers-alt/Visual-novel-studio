@@ -58,6 +58,8 @@ projects/<id>/
 
 ## 2. Mobile workspace and settings
 
+**On the mobile model picker branch**, Studio adds a native model picker and **Load models** for each text and image task. Catalogs remain temporary and may omit models. Manual ID entry remains available.
+
 **In this checkout** projects have five primary destinations on a bottom bar up to 950 CSS pixels wide and a top bar on larger screens. Story shows the original text and a scene index. Assets holds reusable references. Scenes groups Storyboard and Editor. Reader shows the illustrated text. More groups Queue, History, Diagnostics, Settings and Export project. Import stays in Library. Color preferences persist on the device. The editor and History support horizontal swipes and Previous/Next. Images open in a full-screen viewer. History compares two takes. Progress counts selected masters.
 
 **Provider settings** are available from Library and More → Settings with the local server. API profiles cover NanoGPT, SpicyAPI, OpenAI, Anthropic, xAI and separate custom text/image endpoints. Subscription profiles check local ChatGPT (Codex), Claude Code and Grok CLI sessions. Model suggestions come from provider catalogs, a local cache or CLI aliases as documented in [TOOLS.md](../TOOLS.md#provider-settings). Server defaults cover four tasks, text sampling, image framing and resolution, references, concurrency, status retries and reference defaults. Settings are encrypted on disk. Legacy plaintext settings migrate on startup.

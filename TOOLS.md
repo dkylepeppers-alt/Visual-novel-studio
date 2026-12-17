@@ -6,6 +6,8 @@ Run Python commands from the Studio checkout after installing requirements.txt. 
 
 The local server exposes **Provider settings** in Library and in More → Settings. Browser-only hosting keeps manual editing, project export and the existing project render preference. Server preferences are separate from exported projects.
 
+**Load models** checks the saved connection for the selected task. Save credential or endpoint changes first. Lists last until the dialog closes. The selected ID persists after **Save settings**. Enter an ID manually if the catalog is incomplete.
+
 ### Subscription accounts
 
 This follows the [Marinara connection pattern](https://github.com/Pasta-Devs/Marinara-Engine/blob/main/docs/connections/subscription-clis.md) of using installed tools under the server user's account. Install the CLI in the environment that runs Studio. On Android, a CLI installed only in Termux may be unavailable inside Debian PRoot. Run the sign-in command there before checking the connection. Studio never asks for subscription tokens.
