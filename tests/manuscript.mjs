@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {readSources,combine,structure,revise} from '../web/manuscript.js'
+
+const first='\uFEFF# Harbor\r\nBlue 🌊\r\n潮\r\n\r\n***\r\nWait.'
+const sources=await readSources([new File([first],'one.md'),new File(['Again.'],'two.txt')])
+const text=combine(sources)
+const initial=await structure(text,{sources})
+assert.equal(initial.sources[0].sha256,createHash('sha256').update(first).digest('hex'))
+assert.equal(text.slice(initial.sources[1].start),'Again.')
+assert.equal(initial.chapters.length,2)
+assert.equal(initial.scenes.length,3)
+const blue=initial.passages[1]
+assert.equal(text.slice(blue.start,blue.end),'Blue 🌊\r\n潮')
+assert.deepEqual([blue.first,blue.last],[2,3])
+const updated='Intro\n\n'+text
+const shifted=await revise(text,initial,updated)
+assert.equal(shifted.passages[2].id,blue.id)
+assert.equal(shifted.passages.at(-1).chapter,initial.passages.at(-1).chapter)
+assert.deepEqual(await structure(updated,JSON.parse(JSON.stringify(shifted))),shifted)
+const corrected=await structure(text,initial,{P000003:'paragraph'})
+assert.equal(corrected.scenes.length,2)
+assert.deepEqual(corrected.passages.map(p=>p.id),initial.passages.map(p=>p.id))
+assert.deepEqual(await structure(text,corrected,{P000003:'auto'}),initial)
+const repeated='Wait.\n\nWait.'
+const old=await structure(repeated)
+const changed=await revise(repeated,old,'Wait.')
+assert.equal(changed.passages[0].needsReview,true)
+assert.equal(changed.passages[0].id,'P000003')
+const legacy=await structure('Chapter 1\r\n\r\nChapter 2\nEnd.')
+assert.equal(legacy.chapters.length,2)
+assert.equal(legacy.passages[2].first,4)
+await assert.rejects(readSources([new File([new Uint8Array([255])],'bad.txt')]),/UTF-8/)
+await assert.rejects(structure(text,{sources:[{...sources[0],sha256:'bad'}]}),/checksum/)
+assert.deepEqual(await structure(text,{...initial,passages:[{start:-1}]}),initial)
+console.log('PASS manuscript ingestion, evidence offsets, revisions, boundaries and restore')

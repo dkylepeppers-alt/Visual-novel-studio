@@ -16,5 +16,6 @@ jobs:
       - run: python .agents/skills/visual-novel-illustrator/repository/selftest.py
       - run: python -m unittest discover -s .agents/skills/visual-novel-illustrator/scripts
       - run: python tests/check.py
+      - run: node tests/manuscript.mjs
       - run: python tests/providers.py
       - run: python tests/mobile.py

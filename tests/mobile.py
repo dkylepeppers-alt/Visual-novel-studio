@@ -183,6 +183,33 @@ with sync_playwright() as pw:
     expect(prose).to_have_count(3)
     assert prose.all_text_contents()==['They wrote ', '# North\nSouth\nThen ', '# East']
     expect(prose.locator('strong')).to_have_text(['South'])
+    # Ordered chapter files, preserved CRLF and non-destructive boundary edits.
+    click('Library')
+    t.set_input_files('input[data-file=text]',[
+        dict(name='second.txt',mimeType='text/plain',buffer=b'Last.'),
+        dict(name='first.md',mimeType='text/markdown',buffer='# Dawn\r\nBlue 🌊'.encode())])
+    click('Move up')
+    expect(t.locator('#story')).to_have_value('# Dawn\nBlue 🌊\n\nLast.')
+    click('Plan scenes')
+    click('Story')
+    t.locator('#manuscriptOutline summary').click()
+    t.select_option('#passage','P000003')
+    expect(t.locator('#excerpt')).to_have_text('Last.')
+    t.fill('#analysis','Unsaved draft')
+    t.select_option('#boundary','scene')
+    click('Save boundary')
+    expect(t.locator('#sourceRange')).to_contain_text('SC003')
+    expect(t.locator('#analysis')).to_have_value('Unsaved draft')
+    click('Save analysis')
+    click('Settings')
+    with t.expect_download() as d:click('Export project')
+    ordered=json.loads(d.value.path().read_text())
+    assert ordered['manuscript']=='# Dawn\r\nBlue 🌊\n\nLast.'
+    assert [f['name'] for f in ordered['structure']['sources']]==['first.md','second.txt']
+    assert len(ordered['structure']['chapters'])==1
+    assert len(ordered['structure']['scenes'])==2
+    assert [f['source_lines'] for f in ordered['frames']]==[[2,2],[4,4]]
+    assert ordered['analysis']=='Unsaved draft'
     # Fresh origin storage: a version 1 library migrates, and an export imports back with every take.
     c2=b.new_context(viewport={'width':390,'height':844})
     m=c2.new_page()

@@ -1,10 +1,12 @@
+import {combine,normalizeLines,readSources,structure} from './manuscript.js'
+let sources=[]
 import {generateButton,monitor,receipts,submit} from './generation.js'
 import {showProviders} from './providers.js'
 import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe} from './workspace.js'
 const $=s=>document.querySelector(s)
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
-const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label class=file>${label}<input type=file data-file="${action}" accept="${accept}"></label>`
+const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label class=file>${label}<input type=file ${action==='text'?'multiple':''} data-file="${action}" accept="${accept}"></label>`
 const uid=()=>crypto.randomUUID()
 let db,p,view='Library',idx=0,books=[],timer,dirty=false
 // The launch secret stays in this tab, outside IndexedDB and project exports.
@@ -200,7 +202,7 @@ function prose(chars,start,end){
  }).join('\n')
 }
 function reader(){
- const lines=p.manuscript.split(/\r?\n/),chars=Array.from(p.manuscript.replaceAll('\r\n','\n'))
+ const lines=normalizeLines(p.manuscript).split('\n'),chars=Array.from(normalizeLines(p.manuscript))
  const starts=[0]
  for(const line of lines)starts.push(starts.at(-1)+Array.from(line).length+1)
  let offset=0,html=''
@@ -226,7 +228,7 @@ async function refreshSettings(){
 }
 function scene(f){
  const [a,b]=f.source_lines
- return `<section><small>Manuscript · lines ${esc(a)}–${esc(b)}</small><div class=prose>${esc(p.manuscript.split(/\r?\n/).slice(a-1,b).join('\n'))}</div>
+ return `<section><small>Manuscript · lines ${esc(a)}–${esc(b)}</small><div class=prose>${esc(normalizeLines(p.manuscript).split('\n').slice(a-1,b).join('\n'))}</div>
  ${photo(f.master,f.title)}${refs(f)}<label>Scene title<input id=title value="${esc(f.title)}"></label>
  <label>Prompt · describe each visible face’s expression<textarea id=prompt>${esc(f.prompt)}</textarea></label>
  <label>Notes<textarea id=notes>${esc(f.notes)}</textarea></label>
@@ -236,7 +238,27 @@ function scene(f){
  <p>First take becomes the master. Later takes stay unselected until you choose one in History.</p></section>
  <section><h2>Reference order</h2>Adding or removing a reference saves the current edits. Update prompt tags to match.${inputs(f)}</section>`
 }
+function outline(){
+ const data=p.structure
+ if(!data)return p.manuscript.trim()?btn('buildOutline','Build manuscript outline'):''
+ const {chapters,scenes,passages}=data
+ if(!passages.length)return ''
+ return `<details class=outline id=manuscriptOutline><summary>Manuscript outline</summary>
+ <p>${chapters.length} chapters · ${scenes.length} narrative scenes · ${passages.length} passages · ~${Math.ceil(p.manuscript.length/4).toLocaleString()} tokens</p>
+ <label>Passage<select id=passage>${passages.map(x=>`<option value="${x.id}">${x.chapter} · ${x.id} · ${esc(p.manuscript.slice(x.start,Math.min(x.end,x.start+45)))}</option>`).join('')}</select></label>
+ <p id=sourceRange></p><div class=prose id=excerpt></div>
+ <label>Start here<select id=boundary><option value=auto>Automatic</option><option value=chapter>Chapter</option><option value=scene>Narrative scene</option><option value=paragraph>Continue previous</option></select></label>
+ ${btn('boundary','Save boundary')}</details>`
+}
+function excerpt(){
+ const row=p.structure.passages[$('#passage').selectedIndex]
+ $('#sourceRange').textContent=row.scene+' · Lines '+row.first+'–'+row.last+(row.needsReview?' · Check repeated text':'')
+ $('#excerpt').textContent=p.manuscript.slice(row.start,row.end)
+ $('#boundary').value=p.structure.overrides[row.id]||'auto'
+ $('#boundary').disabled=$('#passage').selectedIndex===0
+}
 function draw(){
+ sources=[]
  const f=p?.frames[idx]
  const nav=$('nav')
  nav.hidden=!p
@@ -252,7 +274,7 @@ function draw(){
  if(view==='Story'){
   const words=p.manuscript.match(/\S+/g)?.length||0
   html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>
-   <section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
+   ${outline()}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
     ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
     ${btn('saveAnalysis','Save analysis')}</section>
    <details class=outline><summary>Scene index</summary>
@@ -267,7 +289,7 @@ function draw(){
  ${file('text','Import manuscript <span>.md · .txt</span>','.md,.markdown,.txt,text/markdown,text/plain')}
  ${btn('new','New story')}${btn('demo','Try demo')}</div>
  <section id=create hidden><h2>New story</h2><label>Title<input id=name></label>
- <label>Manuscript<textarea id=story placeholder="Paste or edit your story"></textarea></label>
+ <div id=sourceOrder></div><label>Manuscript<textarea id=story placeholder="Paste or edit your story"></textarea></label>
  <label>Start a scene at each<select id=split><option value=paragraph>Paragraph</option><option value=heading>Markdown heading</option><option value=line>Nonempty line</option></select></label>
  <p id=count aria-live=polite></p><div class=row>${btn('create','Plan scenes','','primary')}${btn('cancel','Cancel')}</div></section>
  <div class=backup>${file('import','Restore project (.json)','.json,application/json')}
@@ -300,6 +322,7 @@ function draw(){
    <p>Disk saves include embedded images. No provider requests are made.</p></section>`
  }
  $('main').innerHTML=html
+ if($("#passage"))excerpt()
  if(view==='Queue'&&server)receipts(api,p,btn).catch(e=>toast(e.message))
 }
 async function imageData(blob){
@@ -336,6 +359,7 @@ async function exported(){
 async function install(q){
  if(Array.isArray(q))q={format:'vns/1',title:'Imported manifest',manuscript:'',assets:[],frames:q,queue:[],provider:'SpicyAPI'}
  check(q)
+ if(q.manuscript.trim())q.structure=await structure(q.manuscript,q.structure)
  const media=await extract(q)
  q.key=uid();q.rev=0
  await save(q,media);view='Storyboard';idx=0
@@ -355,6 +379,13 @@ function passages(){
   group.source_lines[1]=i+1
  })
  return groups
+}
+function fillDraft(){
+ const text=combine(sources)
+ $('#story').value=normalizeLines(text)
+ $('#sourceOrder').innerHTML=sources.map((f,i)=>`<div class=row><span>${esc(f.name)}</span>${i?btn('earlier','Move up',i):''}</div>`).join('')
+ $('#name').value=text.match(/^\uFEFF? {0,3}#[ \t]+(.+)$/m)?.[1].trim()||sources[0].name.replace(/\.[^.]+$/,'')
+ preview()
 }
 function preview(){
  const n=passages().length
@@ -476,15 +507,40 @@ async function act(action,id,blob){
  if(action==='compare'){compare(p.frames[idx],photo);return}
  if(action==='diskList')return diskList()
  if(action==='diskSave'||action==='diskFork')return diskSave(action==='diskFork')
- if(action==='cancel'){$('#create').hidden=true;return}
+ if(action==='earlier'){
+  if($('#story').value!==normalizeLines(combine(sources)))throw Error('Reorder before editing the draft.')
+  const title=$('#name').value
+  sources.splice(+id-1,0,sources.splice(+id,1)[0])
+  fillDraft()
+  $('#name').value=title
+  return
+ }
+ if(action==='boundary'||action==='buildOutline'){
+  const q=structuredClone(p),selected=$('#passage')?.value
+  q.structure=await structure(q.manuscript,q.structure,selected?{[selected]:$('#boundary').value}:{})
+  await save(q,[],true)
+  const panel=$('#manuscriptOutline')||$('[data-act=buildOutline]')
+  panel.outerHTML=outline()
+  if($('#passage')){
+   $('#manuscriptOutline').open=true
+   if(selected)$('#passage').value=selected
+   excerpt()
+  }
+  return
+ }
+ if(action==='cancel'){
+  sources=[]
+  $('#sourceOrder').replaceChildren()
+  $('#story').value=$('#name').value=''
+  $('#create').hidden=true
+  return
+ }
  if(action==='text'||action==='new'){
   if(action==='text'){
-   if(!/\.(md|markdown|txt)$/i.test(blob.name))throw Error('Choose a Markdown or text file. Use Restore project for JSON.')
-   const text=await blob.text()
-   if(!text.trim())throw Error('The manuscript is empty.')
+   const incoming=await readSources(blob)
    if($('#story').value&&!confirm('Replace the current manuscript draft?'))return
-   $('#story').value=text
-   $('#name').value=text.match(/^ {0,3}#[ \t]+(.+)$/m)?.[1].trim()||blob.name.replace(/\.[^.]+$/,'')
+   sources=incoming
+   fillDraft()
    $('#split').value='paragraph'
   }
   $('#create').hidden=false;preview()
@@ -537,6 +593,9 @@ async function act(action,id,blob){
   if(action==='create'){
    const story=await (await fetch('./blank.json')).json()
    story.title=$('#name').value.trim()||story.title;story.manuscript=$('#story').value
+   const original=combine(sources)
+   if(normalizeLines(original)===story.manuscript)story.manuscript=original
+   story.structure={sources}
    story.frames=passages().map((group,i)=>({...group,id:'F'+String(i+1).padStart(3,'0'),inputs:[],master:null,takes:[],prompt:'',notes:''}))
    if(!story.frames.length)throw Error('Enter a manuscript')
    await install(story)
@@ -607,7 +666,8 @@ document.oninput=e=>{
  if(['analysis','title','prompt','notes','image'].includes(e.target.id))dirty=true}
 document.onchange=e=>{
  const t=e.target
- if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.files[0]);t.value=''}
+ if(t.id==='passage')excerpt()
+ if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.dataset.file==='text'?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider'].includes(t.id))run(t.id,t.value)
 }
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}

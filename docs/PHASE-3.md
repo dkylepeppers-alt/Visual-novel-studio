@@ -10,6 +10,8 @@ Land 3A through 3G in order as independently testable PRs. Update this plan, the
 
 ### 3A · Local ingestion and stable structure
 
+Branch progress — multi-file import, source checksums, local indexing, manual boundaries and a revision matching helper are implemented. See [storage details](../TOOLS.md#local-manuscript-structure). Existing-project revision editing remains in 3F. Awaiting verification on main.
+
 - Accept UTF-8 Markdown, text, paste, existing Studio projects and multiple ordered chapter files. Defer DOCX, EPUB and PDF. Retain exact sources, filenames, formatting, SHA-256 digests, ordered boundaries and revision history. Keep the original through edits.
 - Parse headings, chapter titles and numbers, scene breaks and paragraphs locally. Show counts, token estimates and a navigable outline. Support manual boundary corrections independently of illustration placement.
 - Extend vns/1 additively. Keep free-text analysis, frame anchors, assets, takes and approvals intact. Offer migration for older projects. Validate or rebuild derived indexes on restore.
