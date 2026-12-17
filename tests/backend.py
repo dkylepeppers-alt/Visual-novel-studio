@@ -157,6 +157,13 @@ def settings_check(base,home):
             connection.request.assert_called_with("GET","/v1/image-generation-models",headers=connection.request.call_args.kwargs["headers"])
             assert check("xai",kind="text")["models"]==["grok-vision"]
             connection.request.assert_called_with("GET","/v1/language-models",headers=connection.request.call_args.kwargs["headers"])
+            # Type matching ignores case and covers rerank too; generic types such as Anthropic's "model" stay.
+            response.read.return_value=b'{"data":[{"id":"embed","type":"embedding"},{"id":"voice","type":"audio"},{"id":"clip","type":"Video"},{"id":"ranker","type":"rerank"},{"id":"plain"},{"id":"generic","type":"model"}]}'
+            assert check("custom_text")["models"]==["generic","plain"]
+            rows=json.loads(response.read.return_value)["data"]
+            assert [r["id"] for r in rows if studio_settings.matches("custom_image",r,r["id"],"image")]==["plain","generic"]
+            response.read.return_value=b'{"data":[{"id":"claude-demo","type":"model"}]}'
+            assert check("anthropic")["models"]==["claude-demo"]
             response.read.return_value=b'{"data":[{"id":"seedream","architecture":{"modality":"text+image->image"}},{"id":"chat","architecture":{"output_modalities":["text"]}}]}'
             assert check("nano",kind="image")["models"]==["seedream"]
             connection.request.assert_called_with("GET","/api/v1/image-models",headers=connection.request.call_args.kwargs["headers"])

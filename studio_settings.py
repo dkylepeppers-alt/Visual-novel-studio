@@ -31,6 +31,9 @@ KINDS = {
 CATALOG_PATHS = {("nano", "image"): "/image-models", ("xai", "text"): "/language-models",
                  ("xai", "image"): "/image-generation-models",
                  ("spicy", "text"): "/models?modality=text", ("spicy", "image"): "/models?modality=image"}
+# Declared row types that can serve neither text drafting nor image generation.
+NEITHER = {"embedding", "embeddings", "audio", "video", "speech", "tts", "stt", "transcription",
+           "rerank", "reranker", "moderation"}
 OPENAI_IMAGE = re.compile(r"(?:^|[/-])(?:dall-e|gpt-image|chatgpt-image)", re.I)
 OPENAI_NOT_TEXT = re.compile(r"embed|tts|whisper|transcri|moderation|realtime|audio|speech|sora|dall-e|image"
                              r"|^(?:babbage|davinci)", re.I)
@@ -213,7 +216,8 @@ def row_kinds(row):
     if isinstance(out, list):
         return {kind for kind in KINDS if kind in out}
     kind = row.get("type")
-    if kind in ("embedding", "embeddings", "audio", "video"):
+    kind = kind.lower() if isinstance(kind, str) else None
+    if kind in NEITHER:
         return set()
     if kind in ("image", "images", "image-generation", "text-to-image"):
         return {"image"}
