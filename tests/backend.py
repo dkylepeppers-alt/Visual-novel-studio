@@ -111,6 +111,16 @@ def settings_check(base,home):
         assert check("custom_text")["models"]==["fiction-model"]
         connection.request.assert_called_with("GET","/v1/models",headers={
             "Accept":"application/json","Authorization":"Bearer demo-secret"})
+        # Unsupported output types differ from missing or unrecognized type metadata.
+        response.read.return_value=json.dumps({"data":[
+            {"id":"vectors","type":"embedding"}, {"id":"index","type":"embeddings"}, {"id":"voice","type":"audio"},
+            {"id":"movie","type":"video"}, {"id":"unknown","type":"vendor-specific"},
+            {"id":"plain"}, {"id":"writer","type":"chat"}, {"id":"art","type":"image"},
+            {"id":"caption","type":"video","output_modalities":["text"]}
+        ]}).encode()
+        assert check("custom_text")["models"]==["caption","plain","unknown","writer"]
+        images=studio_settings.catalog("custom_image","https://example.org/v1","","image")
+        assert images["models"]==["art","plain","unknown"]
         response.status=302
         check("nano",502)
         response.status=200

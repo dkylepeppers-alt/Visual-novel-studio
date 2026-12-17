@@ -203,7 +203,7 @@ class Preferences:
 
 
 def row_kinds(row):
-    """Model types a catalog row declares, or None when it carries no type metadata."""
+    """Model types a catalog row declares, or None when its output type is unknown."""
     arch = row.get("architecture") if isinstance(row.get("architecture"), dict) else {}
     out = row.get("output_modalities", arch.get("output_modalities"))
     if not isinstance(out, list):
@@ -213,6 +213,8 @@ def row_kinds(row):
     if isinstance(out, list):
         return {kind for kind in KINDS if kind in out}
     kind = row.get("type")
+    if kind in ("embedding", "embeddings", "audio", "video"):
+        return set()
     if kind in ("image", "images", "image-generation", "text-to-image"):
         return {"image"}
     if kind in ("chat", "text", "language", "completion", "llm"):
