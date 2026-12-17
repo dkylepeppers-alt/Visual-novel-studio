@@ -27,12 +27,6 @@ TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 GAZE = re.compile(r"expression|gaze|eyeline", re.I)
 
 
-class Final(HTTPException):
-    """The provider reported the task finished without an image. Polling it again cannot produce one."""
-    def __init__(self,state):
-        super().__init__(422,"Provider task "+str(state)+".")
-
-
 def require(ok, message):
     if not ok:
         raise HTTPException(422, message)
@@ -250,6 +244,20 @@ def spicy_upload(settings,raw,url):
     return info["uri"]
 
 
+OPENAI_SIZE = {"1:1":"1024x1024","3:2":"1536x1024","2:3":"1024x1536"}
+
+
+class TerminalTask(HTTPException):
+    def __init__(self, outcome):
+        self.outcome = outcome
+        super().__init__(422, "Provider task "+outcome+".")
+
+
+def check_outcome(state):
+    if state in ("failed","expired","canceled"):
+        raise TerminalTask(state)
+
+
 def spicy_result(settings,task_id,note=None):
     for attempt in range(120):
         for retry in range(settings.defaults.retries+1):
@@ -262,8 +270,7 @@ def spicy_result(settings,task_id,note=None):
                 time.sleep(2)
         require(record.get("taskId",task_id)==task_id,"Mismatched provider task.")
         reported=cost(record,note)
-        if record["state"] in ("failed","expired","canceled"):
-            raise Final(record["state"])
+        check_outcome(record["state"])
         assets=(record.get("output") or {}).get("assets") or []
         if record["state"]=="succeeded" and assets and not assets[0].get("pending"):
             return dict(image=image_data(transfer(assets[0]["url"],external=True)),cost=reported)
@@ -345,8 +352,7 @@ def custom_result(settings,task_id,note=None):
         require(isinstance(record,dict) and record.get("task_id",task_id)==task_id,"Mismatched provider task.")
         reported=cost(record,note)
         state=record.get("status")
-        if state in ("failed","expired","canceled"):
-            raise Final(state)
+        check_outcome(state)
         if state=="succeeded" and record.get("data"):
             return dict(image=image_from(record),cost=reported)
         time.sleep(POLL)
@@ -423,7 +429,7 @@ def image_result(settings,job,note=None):
     files=None
     if name=="openai":
         require(profile.aspect in LIMITS["openai"]["aspects"],"openai does not offer "+profile.aspect+".")
-        body["size"]=LIMITS["openai"]["sizes"][profile.aspect]
+        body["size"]=OPENAI_SIZE[profile.aspect]
         if refs:
             path="images/edits"
             files=multipart(body,refs)

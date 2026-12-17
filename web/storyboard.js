@@ -500,7 +500,7 @@ export function preview(project,request,rules){
    ordered.push({id,offset:at});ordered.sort((a,b)=>a.offset-b.offset)
   }
   const cov=coverage(snap,map,nb,pl,next,g.scene)
-  const plan={candidate:g.id,beats:g.beats,scene:g.scene,chapter:g.chapter,timeline:g.timeline||'main',type:g.type,rationale:[...new Set([...reason.get(g.id).split(' · '),TYPES[g.type].label,g.source||'beat'])].join(' · '),
+  const plan={candidate:g.id,beats:g.beats,timeline:g.timeline||'main',scene:g.scene,chapter:g.chapter,type:g.type,rationale:[...new Set([...reason.get(g.id).split(' · '),TYPES[g.type].label,g.source||'beat'])].join(' · '),
    coverage:cov,placement:pl,brief:b,template:tpl,dependencies:deps}
   let kind='add',briefOnly=false
   if(hit){
@@ -563,7 +563,7 @@ export function preview(project,request,rules){
  const downstream=[]
  for(const x of frames){
   if(x.inScope||!x.frame.plan?.brief)continue
-  const g={...x.frame.plan,items:[{value:x.frame.plan.brief.instant,quote:x.frame.plan.placement?.quote||'',provenance:'explicit'}],timeline:'main',type:x.frame.plan.type||'action'}
+  const g={...x.frame.plan,items:[{value:x.frame.plan.brief.instant,quote:x.frame.plan.placement?.quote||'',provenance:'explicit'}],timeline:x.frame.plan.timeline||'main',type:x.frame.plan.type||'action'}
   if(!x.frame.plan.placement||text.slice(x.frame.plan.placement.start,x.frame.plan.placement.end)!==x.frame.plan.placement.quote)continue
   const now=brief(project,snap,g,x.frame.plan.placement,null),was=x.frame.plan.brief
   const diff=[]
@@ -603,10 +603,10 @@ export function simulate(project,plan,selected){
   if(c.kind==='retire'||c.kind==='placeholder'){retire.push(c.frame);continue}
   // Applying an unchanged plan again never duplicates a frame.
   if(c.kind==='add'&&frames.some(f=>f.plan?.candidate===c.candidate&&f.plan.placement?.start===c.plan.placement.start))continue
-  const target=c.kind==='add'?{id:c.frame,title:c.title,inputs:c.plan.dependencies.bindings.map(b=>({asset:b.asset,slot:b.slot,role:b.role})),
+  const target=c.kind==='add'?{id:c.frame,title:c.title,inputs:c.plan.dependencies.bindings.map(b=>({planned:true,asset:b.asset,slot:b.slot,role:b.role})),
    master:null,takes:[],prompt:'',notes:''}:byId.get(c.frame)
   if(!target)continue
-  const bindings=c.plan.dependencies.bindings.map(b=>({asset:b.asset,slot:b.slot,role:b.role}))
+  const bindings=c.plan.dependencies.bindings.map(b=>({planned:true,asset:b.asset,slot:b.slot,role:b.role}))
   // Inputs still as the old plan attached them follow the new bindings. Edited references stay.
   if(c.kind!=='add'&&target.plan&&!protection(target).includes('references'))target.inputs=bindings
   if(c.briefOnly){
@@ -616,6 +616,7 @@ export function simulate(project,plan,selected){
     revision:plan.id||null,skill:plan.skill}
    continue
   }
+  delete target.sourceStart;delete target.sourceEnd
   target.source_lines=[...c.plan.coverage.lines]
   target.insert_after=[...c.reader]
   const manualBrief=target.plan?.brief?.manual?target.plan.brief:null
@@ -669,7 +670,7 @@ export function apply(project,plan,selected){
 }
 
 // Undo restores plan-owned fields and frame membership. Later edits to prompts, notes, references and takes stay.
-const OWNED=['source_lines','insert_after','plan','pinned']
+const OWNED=['sourceStart','sourceEnd','source_lines','insert_after','plan','pinned']
 // Later work on a frame the plan added. A pin the plan set is not later work.
 const laterWork=(f,a)=>protection(f).filter(r=>!(r==='pinned'&&a?.pinned)).length>0
 const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null)
@@ -735,39 +736,40 @@ function structurePreview(project,entry){
  for(const a of entry.after){
   const f=now.get(a.id)
   if(!f){conflicts.push({frame:a.id,field:'frame',change:'Removed since the edit'});continue}
-  if(linked.has(a.id)){if(!same(f.inputs,a.inputs))conflicts.push({frame:a.id,field:'inputs',change:'References changed since the edit. Undo restores the earlier ones'});continue}
-  if(!same(f,a))conflicts.push({frame:a.id,field:'frame',change:'Edited since. Undo restores the earlier placement and keeps later takes, selections, approvals and edits'})
+  if(linked.has(a.id)){if(!same(f.inputs,a.inputs))conflicts.push({frame:a.id,field:'inputs',change:'References changed since the edit. Undo preserves later changes'});continue}
+  if(!same(f,a))conflicts.push({frame:a.id,field:'frame',change:'Edited since. Undo keeps later work'})
   if(!entry.before.some(b=>b.id===a.id)&&!same(f,a))conflicts.push({frame:a.id,field:'work',change:'Edited after it was created. Undo retires it with its edits instead of deleting it'})
  }
  return {plan:entry.plan,conflicts}
 }
-// Work done after a structural edit survives its undo. The edit's own fields come back from the snapshot.
-// Later takes join the restored frame under fresh versions, and later selections, approvals and edits follow them.
-const LATER=['title','prompt','prompt_source','prompts','notes','revisions','render','brief','locked','unlocked','continuity']
-function carryLater(b,f,a){
- if(!a||same(f,a))return structuredClone(b)
- const r=structuredClone(b)
- for(const k of LATER)if(!same(f[k],a[k])){if(f[k]===undefined)delete r[k];else r[k]=structuredClone(f[k])}
- if(r.plan&&f.plan&&a.plan&&!same(f.plan.brief,a.plan.brief))r.plan.brief=structuredClone(f.plan.brief)
- if(!same(f.inputs,a.inputs))r.inputs=structuredClone(f.inputs)
- r.takes??=[]
- const sha=t=>t?.image?.sha256,known=new Set((a.takes||[]).map(sha)),version=new Map()
- for(const t of f.takes||[]){
-  const mine=r.takes.find(x=>sha(x)&&sha(x)===sha(t))
-  if(mine){version.set(t.version,mine.version);if(t.approvedAt&&!mine.approvedAt&&!(a.takes||[]).some(x=>x.version===t.version&&x.approvedAt))mine.approvedAt=t.approvedAt;continue}
-  if(known.has(sha(t)))continue
-  let n=1;while(r.takes.some(x=>x.version==='v'+n))n++
-  r.takes.push({...structuredClone(t),version:'v'+n})
-  version.set(t.version,'v'+n)
+// Revert only fields changed by this edit. Preserve subsequent renders, text and decisions.
+function revertStructure(f,b,a){
+ if(!f||!a||same(f,a))return structuredClone(b)
+ const restore=(obj,before,after,key)=>{
+  if(!same(before[key],after[key])&&same(obj[key],after[key])){
+   if(key in before)obj[key]=structuredClone(before[key])
+   else delete obj[key]
+  }
  }
- const old=new Set((a.decisions||[]).map(d=>JSON.stringify(d)))
- for(const d of f.decisions||[])if(!old.has(JSON.stringify(d)))(r.decisions??=[]).push({...structuredClone(d),...(version.has(d.version)?{version:version.get(d.version)}:{})})
- if((f.selected!==a.selected||sha({image:f.master})!==sha({image:a.master}))&&version.has(f.selected)){
-  const t=r.takes.find(x=>x.version===version.get(f.selected))
-  r.selected=t.version;r.master=t.image
+ for(const k of ['source_lines','sourceStart','sourceEnd','insert_after','anchor_review','locked','pinned','unlocked','master','selected'])restore(f,b,a,k)
+ if(f.plan&&a.plan&&b.plan)for(const k of ['placement','coverage','scene','chapter','timeline'])restore(f.plan,b.plan,a.plan,k)
+ for(const k of ['structure','merged','decisions','review']){
+  const prior=b[k]||[],after=a[k]||[]
+  if(same(f[k],a[k])){restore(f,b,a,k);continue}
+  for(const item of after.slice(prior.length)){
+   const i=f[k]?.findIndex(x=>same(x,item))
+   if(i>=0)f[k].splice(i,1)
+  }
  }
- for(const flag of f.review||[])if(!(a.review||[]).includes(flag)&&!(r.review||[]).includes(flag))(r.review??=[]).push(flag)
- return r
+ // Copies selected or approved since the merge now have independent history on the survivor.
+ const copies=a.takes.filter(t=>!b.takes.some(x=>x.version===t.version))
+ f.takes=f.takes.filter(t=>!copies.some(x=>same(x,t))||f.selected===t.version||f.decisions?.some(d=>d.version===t.version))
+ for(const [i,x] of a.inputs.entries()){
+  const old=b.inputs[i]?.previous
+  if(!old||same(old,x.previous))continue
+  for(const input of f.inputs)if(same(input.previous,x.previous))input.previous=structuredClone(old)
+ }
+ return f
 }
 function structureUndo(q,entry){
  const sb=q.storyboard,linked=new Set(entry.linked||[]),before=new Map(entry.before.map(f=>[f.id,f]))
@@ -776,12 +778,11 @@ function structureUndo(q,entry){
  const out=[]
  for(const id of entry.order){
   const f=now.get(id),b=before.get(id)
-  if(b&&linked.has(id)){if(f){f.inputs=structuredClone(b.inputs);out.push(f)}continue}
-  if(b)out.push(f?carryLater(b,f,entry.after.find(x=>x.id===id)):structuredClone(b))
+  if(b)out.push(revertStructure(f,b,entry.after.find(a=>a.id===id)))
   else if(f)out.push(f)
  }
  // A retired frame linked to the merged frame gets its inputs back too.
- for(const r of sb.retired||[])if(linked.has(r.frame.id)&&before.has(r.frame.id))r.frame.inputs=structuredClone(before.get(r.frame.id).inputs)
+ for(const r of sb.retired||[])if(linked.has(r.frame.id)&&before.has(r.frame.id))r.frame=revertStructure(r.frame,before.get(r.frame.id),entry.after.find(a=>a.id===r.frame.id))
  for(const f of q.frames){
   if(entry.order.includes(f.id))continue
   if(touched.has(f.id)){

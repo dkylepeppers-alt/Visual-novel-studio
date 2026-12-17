@@ -94,10 +94,9 @@ def check_frame(frame):
             raise ValueError
     if frame.get("merged") is not None and not isinstance(frame["merged"], list):
         raise ValueError
-    clip = frame.get("clip")
-    if clip is not None and not (isinstance(clip, dict) and all(
-            k in ("after", "through") and isinstance(v, str) and len(v) <= 4000 for k, v in clip.items())):
-        raise ValueError
+    for key in ("sourceStart", "sourceEnd"):
+        if frame.get(key) is not None and not (type(frame[key]) is int and frame[key] >= 0):
+            raise ValueError
 
 
 def validate(raw):

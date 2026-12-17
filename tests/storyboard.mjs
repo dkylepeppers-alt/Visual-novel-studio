@@ -93,7 +93,7 @@ const q=applied.project
 assert.equal(q.manuscript,text)
 assert.deepEqual(q.frames.map(f=>f.id),['F001','F002','F003'])
 assert.deepEqual(q.frames[2].insert_after,S.toReader(text,S.anchorOffset(reaction)))
-assert.deepEqual(q.frames[2].inputs,[{asset:'A-WREN',slot:1,role:'Identity + Wardrobe'},{asset:'A-INN',slot:2,role:'Location'}])
+assert.deepEqual(q.frames[2].inputs,[{planned:true,asset:'A-WREN',slot:1,role:'Identity + Wardrobe'},{planned:true,asset:'A-INN',slot:2,role:'Location'}])
 assert.equal(q.frames[2].prompt,'')
 assert.equal(q.frames[2].plan.skill.digest,rules.digest)
 assert.equal(q.storyboard.current,'PLAN001')
@@ -394,3 +394,9 @@ console.log('PASS storyboard planner: densities, placements, IDs, apply, undo, r
  assert.equal(remove.changes[0].kind,'unpin')
  assert.equal(S.apply(tq2,remove,[remove.changes[0].id]).project.frames.length,1)
 }
+
+const reservedProject=base()
+reservedProject.storyboard={aliases:{F002:{frame:'F001'}}}
+const reservedPlan=S.preview(reservedProject,{...one,settings:{density:'Balanced'}},rules)
+assert.ok(!adds(reservedPlan).some(c=>c.frame==='F002'))
+for(const c of adds(reservedPlan))assert.equal(c.plan.timeline,c.group.timeline||'main')

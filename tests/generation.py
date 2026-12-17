@@ -247,6 +247,8 @@ def check():
                 assert polled["state"]=="complete" and polled["cost"]=="0.03" and polled["image"].startswith("data:image/png")
             with patch.object(studio_inference,"call",side_effect=[{"taskId":"cost-task"},{"state":"failed","cost":2e-06}]):
                 charged=run(base,"references",target="charged",revision=2)
+                assert charged["terminal"]=="failed"
+                backend.call(base+"/api/jobs/"+charged["id"]+"/resume",status=422,method="POST")
                 assert charged["state"]=="failed" and charged["cost"]=="0.000002" and charged["remote"]=="cost-task"
             with patch.object(studio_inference,"call",return_value={"state":"succeeded","output":{"assets":[{"url":"https://example.org/test.png"}]}}) as api, patch.object(studio_inference,"transfer",return_value=png()):
                 url=base+"/api/jobs/"+failed["id"]

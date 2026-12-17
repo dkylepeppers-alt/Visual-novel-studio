@@ -42,6 +42,14 @@ Update browser and server validators, readiness checks and export/restore togeth
 - Locked, approved or pinned frames require an explicit unlock before structural edits.
 - A completed job targets a frame by ID. After a split, flag the result on the frame retaining the ID. Serialize merge with job admission and recheck both IDs at commit. Block merge while either has queued, active, uncertain or unregistered results.
 
+## Review regressions
+
+- Undo a split after adding a take, approving it and editing the prompt. Undo a merge with later takes, preserving their version IDs while separating the copied versions. Restore pins on undo of Unlock.
+- Split mid-line and verify the exact excerpts in the editor and draft. Move across scenes and check the destination header. Reject stale previews after switching projects, changing revisions or choosing a different sentence.
+- Resolve an unapproved planned master alongside manual references. Preserve manual inputs and keep continuity last. Reject a later reset, a different timeline or a future CLI source. Search asset takes for shared media.
+- Verify that edited drafts survive redraws without moving between projects. Treat imported review flags as text. Change a provider override before submission and check that the displayed destination updates before any request.
+- Verify explicit Reader anchors, nested merge history, alias reservation and downstream continuity warnings. Require server checks for unknown work. Test terminal failures separately from interrupted downloads and refuse resume on an unverified custom endpoint.
+
 ## Acceptance checklist
 
 - [x] Produce three synthetic frames from brief to selected master with fake providers. Verify prompt provenance, input order, deduplication, previous-frame input and recorded takes.

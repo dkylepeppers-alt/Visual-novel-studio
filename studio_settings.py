@@ -29,9 +29,7 @@ ASPECTS = ("1:1","2:3","3:2","3:4","4:3","9:16","16:9","4:5","5:4","21:9")
 LIMITS = {
     "spicy": dict(references=10, bytes=10_000_000, aspects=None, options=True),
     "nano": dict(references=10, bytes=25_000_000, aspects=None, options=False),
-    # OpenAI takes a fixed pixel size per aspect. The resolution setting does not apply.
-    "openai": dict(references=10, bytes=25_000_000, aspects=["1:1","3:2","2:3"], options=False,
-                   sizes={"1:1":"1024x1024","3:2":"1536x1024","2:3":"1024x1536"}),
+    "openai": dict(references=10, bytes=25_000_000, aspects=["1:1","3:2","2:3"], options=False),
     "xai": dict(references=10, bytes=25_000_000, aspects=None, options=False),
     "custom_image": dict(references=10, bytes=25_000_000, aspects=None, options=True),
 }
