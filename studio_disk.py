@@ -161,8 +161,11 @@ def plain(image):
 LOOK = re.compile(r"^(look|disguise|injury|scar|variant)$", re.I)
 
 
-def _slug(value):
-    return re.sub(r"(^-|-*$)", "", re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()))[:40]
+def look_id(record_id, timeline, name):
+    """Same bytes as lookId() in web/production.js: UTF-8 lengths, then the full timeline and name."""
+    left, right = str(timeline or "").encode(), str(name or "").encode()
+    blob = len(left).to_bytes(4, "big") + left + len(right).to_bytes(4, "big") + right
+    return "REQ-" + record_id + "-LOOK-" + hashlib.sha256(blob).hexdigest()
 
 
 def looks_of(record):
@@ -173,7 +176,7 @@ def looks_of(record):
             continue
         timeline = fact.get("timeline") or "main"
         name = str(fact.get("value") or "").strip()
-        key = "REQ-" + record["id"] + "-LOOK-" + (_slug(str(timeline) + "-" + name) or "look")
+        key = look_id(record["id"], timeline, name)
         start, end = fact.get("start") or 0, fact.get("end") or 0
         group = groups.get(key)
         if not group:

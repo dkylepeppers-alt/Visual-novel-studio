@@ -620,9 +620,41 @@ async function applyRevision(ws){
  toast(`Revision saved · ${changed} changed passages · ${moved} anchors to check`)
  return true
 }
+function captureReferenceForms(){
+ const forms=new Map()
+ const put=(key,field,value,el)=>{
+  if(!key)return
+  const row=forms.get(key)||{}
+  row[field]=value
+  if(field==='prompt'&&el){row.draftJob=el.dataset.draftJob||'';row.draftText=el.dataset.draftText||''}
+  forms.set(key,row)
+ }
+ for(const el of document.querySelectorAll('[data-refprompt]'))put(el.dataset.refprompt,'prompt',el.value,el)
+ for(const el of document.querySelectorAll('[data-light]'))put(el.dataset.light,'light',el.value)
+ for(const el of document.querySelectorAll('[data-angle]'))put(el.dataset.angle,'angle',el.value)
+ for(const el of document.querySelectorAll('[data-preset]'))put(el.dataset.preset,'preset',el.value)
+ for(const el of document.querySelectorAll('[data-refdep]'))put(el.dataset.refdep,'dep',el.value)
+ return forms
+}
+function restoreReferenceForms(forms){
+ for(const [key,row] of forms){
+  const prompt=referenceField(key,'refprompt')
+  if(prompt&&row.prompt!=null){
+   prompt.value=row.prompt
+   if(row.draftJob)prompt.dataset.draftJob=row.draftJob
+   if(row.draftText)prompt.dataset.draftText=row.draftText
+  }
+  const light=referenceField(key,'light'),angle=referenceField(key,'angle'),preset=referenceField(key,'preset'),dep=referenceField(key,'refdep')
+  if(light&&row.light!=null)light.value=row.light
+  if(angle&&row.angle!=null)angle.value=row.angle
+  if(preset&&row.preset)preset.value=row.preset
+  if(dep&&row.dep!=null)dep.value=row.dep
+ }
+}
 function draw(){
  sources=[]
  const openRefs=[...document.querySelectorAll('details[data-ref][open]')].map(x=>x.dataset.ref)
+ const keptForms=captureReferenceForms()
  const f=p?.frames[idx]
  const nav=$('nav')
  nav.hidden=!p
@@ -704,6 +736,7 @@ function draw(){
  }
  $('main').innerHTML=html
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
+ restoreReferenceForms(keptForms)
  if($("#passage"))excerpt()
  if(view==='Story'&&sub.Story==='Analysis')engine.refresh(p,settings,api,digest,showDraft).catch(e=>toast(e.message))
  if(view==='Story'&&sub.Story==='Timeline'&&server)review.showState(p,api)
@@ -858,14 +891,11 @@ async function registerImage(result){
  if(!match)throw Error('Invalid generated image.')
  const packed=await imageData(new Blob([decode(match[2])],{type:match[1]}))
  const refImage=packed.ref,media=[packed.media]
+ let legacy=false
  if(result.task==='references'){
-  const asset=q.assets.find(a=>a.id===result.target)
-  if(!asset){toast('Reference no longer available.');return}
-  let inputs=[]
-  if(Array.isArray(result.inputs))inputs=result.inputs
-  else if(typeof result.inputs==='string'){try{const parsed=JSON.parse(result.inputs);if(Array.isArray(parsed))inputs=parsed}catch{inputs=[]}}
-  const added=ref.addTake(asset,refImage,{job:result.id,cost:result.cost??null,inputs},new Date().toISOString())
-  if(!added){toast('Take already saved.');return}
+  const placed=ref.placeJob(q,result,refImage,new Date().toISOString(),'R'+uid())
+  if(!placed){toast('Take already saved.');return}
+  legacy=placed.created
  }else{
   const frame=q.frames.find(f=>f.id===result.target)
   if(!frame)throw Error('Scene no longer available.')
@@ -876,7 +906,7 @@ async function registerImage(result){
  }
  await save(q,media,true)
  if(view==='History'||view==='Assets')draw()
- toast(result.task==='references'?'Take added. Master unchanged.':'New take in History. Master unchanged.')
+ toast(result.task!=='references'?'New take in History. Master unchanged.':legacy?'Saved as a new manual reference. Master unchanged.':'Take added. Master unchanged.')
 }
 // Refresh only provider labels. Keep draft inputs intact and never replay the request.
 async function withCurrentProvider(send){

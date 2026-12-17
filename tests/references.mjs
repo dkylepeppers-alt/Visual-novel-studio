@@ -27,7 +27,8 @@ function cast(){
 
 const plan=P.referencePlan(cast().production,[])
 const ids=plan.needs.map(n=>n.id)
-assert.deepEqual(ids,['REQ-CHAR001-FACE','REQ-CHAR001-BUILD','REQ-CHAR001-LOOK-main-scarred-brow','REQ-CHAR002-FACE','REQ-CHAR002-BUILD','REQ-OUTFIT001','REQ-LOC001','REQ-OBJ001'])
+assert.deepEqual(ids.filter(id=>!id.includes('-LOOK-')),['REQ-CHAR001-FACE','REQ-CHAR001-BUILD','REQ-CHAR002-FACE','REQ-CHAR002-BUILD','REQ-OUTFIT001','REQ-LOC001','REQ-OBJ001'])
+assert.match(ids.find(id=>id.startsWith('REQ-CHAR001-LOOK-')),/^REQ-CHAR001-LOOK-[0-9a-f]{64}$/)
 const look=plan.needs.find(n=>n.purpose==='Alternate look')
 assert.equal(look.framing,'Knees-up')
 assert.deepEqual(look.depends,['REQ-CHAR001-FACE','REQ-CHAR001-BUILD'])
@@ -171,5 +172,92 @@ assert.equal(R.tagsMatch('Use @image1 and @image2',2),true)
 assert.equal(R.tagsMatch('Use @image1',2),false)
 assert.equal(R.tagsMatch('A face',0),true)
 assert.equal(R.tagsMatch('Use @image1',0),false)
+
+// Distinct looks keep distinct ids when the visible text shares a prefix or is not Latin.
+const twins=cast()
+twins.production.records[0].facts.push(fact('injury','scarred brow and a much longer description of the same wound',{scope:'change',timeline:'main'}))
+twins.production.records[0].facts.push(fact('disguise','瘢痕',{scope:'temporary',timeline:'dream'}))
+twins.production.records[0].facts.push(fact('disguise','伤疤',{scope:'temporary',timeline:'dream'}))
+const lookIds=P.referencePlan(twins.production).needs.filter(n=>n.purpose==='Alternate look').map(n=>n.id)
+assert.equal(new Set(lookIds).size,lookIds.length)
+assert.equal(lookIds.length,4)
+
+// A merged character's dependencies, including a manual reference, follow the surviving need.
+const moved=cast()
+moved.production.records[1].status='merged'
+moved.production.records[1].into='CHAR001'
+moved.production.records[0].reference.asset='R-FACE'
+moved.assets.push({id:'R-FACE',label:'Ada',need:'REQ-CHAR001-FACE',records:['CHAR001'],sha256:'a'.repeat(64),bytes:4,type:'image/png',
+ takes:[{version:'v1',image:png('a'.repeat(64)),job:null,upload:null,cost:null,inputs:[],created:now}],
+ master:png('a'.repeat(64)),selected:'v1',locked:false,decisions:[{action:'approve',date:now,asset:'R-FACE',version:'v1',digest:'a'.repeat(64)}],
+ prompt:{text:'face',provenance:'manual'},depends:[]})
+moved.assets.push({id:'R-BUILD2',label:'Bea build',need:'REQ-CHAR002-BUILD',records:['CHAR002'],depends:['REQ-CHAR002-FACE'],
+ takes:[],master:null,selected:null,locked:false,decisions:[],prompt:{text:'',provenance:'manual'}})
+moved.assets.push({id:'R-MANUAL',label:'Note',need:null,records:[],depends:['REQ-CHAR002-FACE','R-KEEP'],
+ takes:[],master:null,selected:null,locked:false,decisions:[],prompt:{text:'',provenance:'manual'}})
+R.normalize(moved)
+assert.deepEqual(moved.assets.find(a=>a.id==='R-BUILD2').depends,['REQ-CHAR001-FACE'])
+assert.deepEqual(moved.assets.find(a=>a.id==='R-MANUAL').depends,['REQ-CHAR001-FACE','R-KEEP'])
+assert.equal(R.dependencyBlock(['REQ-CHAR001-FACE'],moved.assets),null)
+
+// Archiving releases the plan row. A new upload stays on that row, and the archived takes remain.
+const shelf=cast()
+const oldLoc={id:'R-LAB',label:'Lab',need:'REQ-LOC001',records:['LOC001'],archived:true,takes:[{version:'v1',image:png('b'.repeat(64))}],
+ master:png('b'.repeat(64)),selected:'v1',locked:false,decisions:[],prompt:{text:'old',provenance:'manual'},depends:[]}
+shelf.assets.push(oldLoc)
+shelf.production.records.find(r=>r.id==='LOC001').reference.asset='R-LAB'
+const fresh=R.ensure(shelf,P.referencePlan(shelf.production,shelf.assets).needs.find(n=>n.id==='REQ-LOC001'),'R-LAB2')
+R.addTake(fresh,png('c'.repeat(64)),{upload:true},now)
+R.normalize(shelf)
+assert.equal(fresh.need,'REQ-LOC001')
+assert.equal(fresh.takes.length,1)
+assert.equal(oldLoc.need,null)
+assert.equal(oldLoc.takes.length,1)
+assert.equal(shelf.production.records.find(r=>r.id==='LOC001').reference.asset,'R-LAB2')
+
+// An explicit linked master is kept. Clearing it is not undone. A build cannot take the face link.
+const relink=cast()
+const faceA={id:'A',label:'A',need:'REQ-CHAR001-FACE',records:['CHAR001'],takes:[{version:'v1',image:png('a'.repeat(64))}],
+ master:png('a'.repeat(64)),selected:'v1',locked:false,decisions:[],prompt:{text:'',provenance:'manual'},depends:[]}
+const faceB={id:'B',label:'B',need:null,records:[],takes:[],master:null,selected:null,locked:false,decisions:[],prompt:{text:'',provenance:'manual'},depends:[]}
+relink.assets.push(faceA,faceB)
+relink.production.records[0].reference.asset='B'
+R.normalize(relink)
+assert.equal(faceB.need,'REQ-CHAR001-FACE')
+assert.equal(faceA.need,null)
+assert.equal(faceA.takes.length,1)
+assert.equal(relink.production.records[0].reference.asset,'B')
+relink.production.records[0].reference.asset=null
+R.normalize(relink)
+assert.equal(relink.production.records[0].reference.asset,null)
+const buildOnly={id:'BUILD',label:'Build',need:'REQ-CHAR001-BUILD',purpose:'Build',records:['CHAR001'],takes:[],master:null,selected:null,locked:false,decisions:[],prompt:{text:'',provenance:'manual'},depends:['REQ-CHAR001-FACE']}
+relink.assets.push(buildOnly)
+relink.production.records[0].reference.asset='BUILD'
+R.normalize(relink)
+assert.equal(relink.production.records[0].reference.asset,'B')
+assert.equal(buildOnly.need,'REQ-CHAR001-BUILD')
+
+// Draft evidence uses a saved correction, keeps a scoped look, and still includes location and object facts.
+legacy.production.records[0].edits={hair:'brown'}
+const shown=R.evidenceFor(legacy,legacy.assets.find(a=>a.need==='REQ-CHAR001-FACE'),plan.needs.find(n=>n.id.startsWith('REQ-CHAR001-LOOK-')))
+assert.equal(shown.appearance.find(f=>f.field==='hair').value,'brown')
+assert.equal(shown.appearance.find(f=>f.field==='hair').provenance,'user-defined')
+assert.equal(shown.looks.find(f=>f.field==='injury').provenance,'explicit')
+const lab=R.evidenceFor(legacy,{records:['LOC001']}, {record:'LOC001'})
+const keyEv=R.evidenceFor(legacy,{records:['OBJ001']},{record:'OBJ001'})
+assert.equal(lab.appearance.find(f=>f.field==='light').value,'evening')
+assert.equal(keyEv.appearance.find(f=>f.field==='material').value,'brass')
+const express={...legacy.assets.find(a=>a.id==='R-FACE'),role:'Expression',depends:[]}
+legacy.assets.find(a=>a.need==='REQ-CHAR001-BUILD').depends=['R-FACE']
+legacy.assets.find(a=>a.id==='R-FACE').role='Expression'
+assert.throws(()=>R.draftSource(legacy,legacy.assets.find(a=>a.need==='REQ-CHAR001-BUILD'),null),/expression and gaze/)
+
+// An older receipt addressed by name becomes a new manual take and is not selected.
+const recovered=R.placeJob(legacy,{id:'job-old-name',target:'Moonlight',inputs:[]},png('d'.repeat(64)),now,'R-OLD')
+assert.equal(recovered.created,true)
+assert.equal(recovered.asset.need,null)
+assert.equal(recovered.asset.selected,null)
+assert.equal(recovered.take.job,'job-old-name')
+assert.equal(R.placeJob(legacy,{id:'job-old-name',target:'Moonlight'},png('d'.repeat(64)),now,'R-OLD2'),null)
 
 console.log('PASS reference records, plan order, dependencies, migration, lock, approval and frame flags')

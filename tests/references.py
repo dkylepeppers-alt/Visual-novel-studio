@@ -64,9 +64,10 @@ def plan_matches():
                                    capture_output=True, input=json.dumps({"ws": ws}).encode()).stdout)
     py = studio_disk.reference_plan(ws, assets)
     assert py == js
-    assert [n["id"] for n in py["needs"]] == [
-        "REQ-CHAR001-FACE", "REQ-CHAR001-BUILD", "REQ-CHAR001-LOOK-main-scarred-brow", "REQ-CHAR002-FACE",
+    assert [n["id"] for n in py["needs"] if "-LOOK-" not in n["id"]] == [
+        "REQ-CHAR001-FACE", "REQ-CHAR001-BUILD", "REQ-CHAR002-FACE",
         "REQ-CHAR002-BUILD", "REQ-OUTFIT001", "REQ-LOC001", "REQ-OBJ001"]
+    assert __import__("re").fullmatch(r"REQ-CHAR001-LOOK-[0-9a-f]{64}", py["needs"][2]["id"])
     assert py["needs"][2]["depends"] == ["REQ-CHAR001-FACE", "REQ-CHAR001-BUILD"]
     assert py["needs"][5]["depends"] == ["REQ-CHAR001-FACE", "REQ-CHAR001-BUILD"]
     assert py["needs"][6]["depends"] == []
@@ -236,6 +237,14 @@ def browser(base):
             wide()
         click("Assets")
         click("Reference images")
+        face_row = t.locator("details.refrow", has_text="Facial master · Ada")
+        open_row(face_row)
+        face_row.locator("textarea").fill("keep this face note")
+        build_row = t.locator("details.refrow", has_text="Build · Ada")
+        open_row(build_row)
+        click("Lock", build_row)
+        expect(t.locator("output")).to_contain_text("Saved")
+        expect(face_row.locator("textarea")).to_have_value("keep this face note")
         lab = t.locator("details.refrow", has_text="Location plate · Lab")
         open_row(lab)
         click("Draft prompt", lab)
