@@ -126,6 +126,10 @@ The Custom image profile uses its saved HTTPS base URL and key, sent as `Authori
 
 `input_references` lists the images in slot order and is omitted with none. `options` is omitted when empty. Return either an image as `{"data": [{"b64_json": "..."}]}` or `{"data": [{"url": "https://..."}]}`, or a task as `{"task_id": "..."}`. Task IDs use letters, digits, `.`, `_`, `:` and `-`. Studio then polls `GET {base}/images/tasks/{task_id}` every five seconds. Answer `{"task_id": "...", "status": "queued" | "running" | "succeeded" | "failed", "data": [...]}`. Studio stops at `succeeded` with `data`, or at `failed`, `expired` or `canceled`. A `cost` field in either answer is recorded as the reported cost. A task ID is saved as soon as it arrives. After 120 polls, or when polling fails, Queue offers **Resume download**, which polls the same task again and never resubmits. An HTTP error fails the job without a task ID. Image URLs must be public HTTPS hosts.
 
+OpenAI image receipts record `size` as 1024x1024, 1536x1024 or 1024x1536 for 1:1, 3:2 or 2:3 respectively. The CLI requires continuity to precede the target in manifest order. It can read shared image bytes from asset masters and alternate takes.
+
+Custom image receipts store a SHA-256 fingerprint of the submission endpoint. Resume requires a matching URL. Older receipts without a fingerprint cannot resume automatically. A provider-confirmed `failed`, `expired` or `canceled` outcome sets `terminal`, disables Resume and releases the merge blocker. A failed download with a remote ID remains uncertain.
+
 An interrupted SpicyAPI or custom image job with a task ID can resume polling without a new submission. Other uncertain requests require checking the provider account before starting another job. Uncertain submissions are never retried automatically. Quotes and ceilings remain optional features of the separate CLI only.
 
 ## Open a production project

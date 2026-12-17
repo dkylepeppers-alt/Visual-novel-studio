@@ -81,6 +81,13 @@ class ProviderTest(unittest.TestCase):
         prompt, refs = sp.references(q, f)
         self.assertEqual([r.asset for r in refs], ['R1', 'F000'])
         self.assertEqual(refs[1].raw, prior)
+        q['assets'][0]['takes'] = [dict(image=image.copy())]
+        del image['src']
+        self.assertEqual(sp.references(q, f)[1][1].raw, prior)
+        q['frames'].reverse()
+        with self.assertRaisesRegex(ValueError, 'earlier frame'):
+            sp.references(q, f)
+        q['frames'].reverse()
         q['frames'][0]['selected'] = 'v1'
         with self.assertRaisesRegex(ValueError, 'Changed previous frame F000'):
             sp.references(q, f)

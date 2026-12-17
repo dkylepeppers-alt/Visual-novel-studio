@@ -259,3 +259,48 @@ const edited=structuredClone(merged)
 frame(edited,'F002').notes='later note'
 assert.match(S.undoPreview(edited).conflicts[0].change,/Edited since/)
 console.log('PASS Phase 6 scenes: provenance, inputs, dedupe, previous frame, takes, limits, contract, split, move, merge, undo')
+
+// Review regressions. A structural undo owns the edit, not later work.
+const late=structuredClone(split.project),survivor=late.frames[0]
+SC.setPrompt(survivor,'New words',{provenance:'manual'},now())
+SC.addTake(survivor,png('7'),{job:'late'},now())
+SC.selectTake(survivor,'v2',now())
+SC.approveTake(survivor,'v2',now())
+const restored=S.undo(late).frames[0]
+assert.equal(restored.prompt,'New words')
+assert.equal(restored.selected,'v2')
+assert.ok(SC.approvedMaster(restored))
+assert.equal(restored.takes[1].job,'late')
+assert.equal(SC.excerpt(late,survivor),'Ada opened the door.')
+assert.equal(JSON.parse(SC.promptSource(late,late.frames[1],'draft')).passage,'Bea waited by the lamp.')
+SC.addTake(edited.frames[1],png('8'),{job:'later'},now())
+assert.deepEqual(S.undo(edited).frames[1].takes.map(x=>x.version),['v1','v3'])
+assert.deepEqual(pv.affected,['F004'])
+assert.deepEqual(SC.mergeBlockers(m,'F002',[job('failed',{remote:'old',terminal:'expired'})]),[])
+const anchored=structuredClone(m)
+anchored.frames[1].insert_after=[5,2]
+anchored.frames[2].insert_after=[7,5]
+anchored.frames[2].merged=[{frame:'OLD',prompt:'earlier'}]
+const combined=SC.applyMerge(anchored,'F002',now()).frames[1]
+assert.deepEqual(combined.insert_after,[7,5])
+assert.equal(combined.merged[0].merged[0].prompt,'earlier')
+const blank={}
+assert.equal(SC.editBrief(blank,{instant:'',cast:[]},now()),false)
+assert.ok(!blank.brief)
+const chain=structuredClone(q),bound=chain.frames[1]
+assert.throws(()=>SC.moveInput(bound,2,-1),/last/)
+assert.throws(()=>SC.moveInput(bound,1,1),/last/)
+chain.frames.splice(1,0,{...structuredClone(bound),id:'F001A',reset:true})
+assert.throws(()=>SC.sendable(chain,bound),/reliable/)
+bound.plan.beats=['beat']
+chain.production={records:[{id:'beat',facts:[{timeline:'past'}]}]}
+assert.equal(SC.where(chain,bound).timeline,'past')
+const planned=await fresh(),shot=planned.frames[0]
+shot.plan.dependencies.bindings=[{asset:'A-HALL',slot:1,role:'Location'}]
+shot.inputs=structuredClone(shot.plan.dependencies.bindings)
+assert.throws(()=>SC.sendable(planned,shot),/approving/)
+SC.resolvePlan(planned,shot)
+assert.ok(!shot.inputs.some(x=>x.asset==='A-HALL'))
+SC.bindAsset(planned,shot,'A-HALL','Location')
+SC.resolvePlan(planned,shot)
+assert.ok(shot.inputs.some(x=>x.asset==='A-HALL'&&x.manual))

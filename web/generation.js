@@ -6,8 +6,8 @@ const active=new Set()
 const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const label={analysis:'Analyze manuscript',prompts:'Draft prompt',references:'Generate reference',scenes:'Generate scene'}
 
-export function generateButton(task,settings){
- const profile=settings?.defaults[task]
+export function generateButton(task,settings,frame){
+ const profile=task==='scenes'&&frame?SC.renderProfile(settings,frame):settings?.defaults[task]
  if(!profile)return ''
  const endpoint=settings.profiles[profile.provider]?.base
  return `<div class=generate><button class=primary data-act=generate data-id="${task}">${label[task]}</button>
@@ -104,5 +104,5 @@ export async function receipts(api,project,button){
  box.innerHTML=jobs.map(j=>`<article><small>${esc(j.state)} · ${esc(j.provider)} · ${esc(new Date(j.created*1000).toLocaleString())}</small>
  <b>${label[j.task]} · ${esc(j.target||'Story')}</b><p>${esc(j.model||'default')} · ${j.cost==null?'Cost not reported':'Reported cost $'+esc(j.cost)}</p>
  ${j.remote?'<p>Task '+esc(j.remote)+'</p>':''}${esc(j.error)}
- <div class=row>${j.state==='complete'?button('retrieve','Open result',j.id):j.remote&&j.state!=='running'?button('resume','Resume download',j.id):''}</div></article>`).join('')||'No requests in this project.'
+ <div class=row>${j.state==='complete'?button('retrieve','Open result',j.id):j.remote&&!j.terminal&&j.state!=='running'?button('resume','Resume download',j.id):''}</div></article>`).join('')||'No requests in this project.'
 }

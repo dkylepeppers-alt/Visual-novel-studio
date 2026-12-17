@@ -51,6 +51,11 @@ def find(project, frame_id):
 def embedded_images(project):
     for a in project.get('assets') or []:
         yield a
+        if isinstance(a.get('master'), dict):
+            yield a['master']
+        for take in a.get('takes') or []:
+            if isinstance(take.get('image'), dict):
+                yield take['image']
     for f in project.get('frames') or []:
         if isinstance(f.get('master'), dict):
             yield f['master']
@@ -79,6 +84,9 @@ def references(project, frame, minimum=0):
             # Phase 6. An earlier frame's selected take, verified by version and digest.
             prior, label = item['previous'], 'previous frame '+str(item['previous'].get('frame'))
             source = find(project, prior['frame'])
+            target = find(project, frame['id'])
+            require(project['frames'].index(source) < project['frames'].index(target),
+                    'Continuity must come from an earlier frame')
             require(source.get('selected') == prior.get('version') and (source.get('master') or {}).get('sha256') == prior.get('digest'),
                     'Changed '+label+'. Attach continuity again in Studio')
             embedded = [x for x in embedded_images(project) if x.get('sha256') == prior['digest'] and RASTER.fullmatch(x.get('src') or '')]

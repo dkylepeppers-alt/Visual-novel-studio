@@ -14,7 +14,7 @@ from pydantic import Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from studio_settings import ASPECTS, Strict
-from studio_inference import (GAZE, check_limits, custom_result, effective, estimate, image_result,
+from studio_inference import (GAZE, OPENAI_SIZE, TerminalTask, check_limits, custom_result, effective, estimate, image_result,
                               options_of, require, spicy_result, text_result)
 
 
@@ -125,6 +125,11 @@ class Jobs:
             # Phase 6 adds request detail: mode, instruction, prompt version, input sources and settings.
             if "detail" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
                 db.execute("ALTER TABLE jobs ADD COLUMN detail TEXT")
+            if "terminal" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
+                db.execute("ALTER TABLE jobs ADD COLUMN terminal TEXT")
+                for outcome in ("failed","expired","canceled"):
+                    db.execute("UPDATE jobs SET terminal=? WHERE state='failed' AND error=?",
+                               (outcome, "Provider task "+outcome+"."))
             db.execute("""CREATE TABLE IF NOT EXISTS holds(
                 token TEXT PRIMARY KEY, project TEXT, targets TEXT, created INTEGER)""")
             db.execute("UPDATE jobs SET state='interrupted' WHERE state='running'")
@@ -165,7 +170,7 @@ class Jobs:
                 self.held(db,hold.project,target)
             marks=",".join("?"*len(hold.targets))
             rows=[dict(r) for r in db.execute(
-                f"SELECT id,target,task,state,remote,created FROM jobs WHERE project=? AND target IN ({marks})",
+                f"SELECT id,target,task,state,remote,terminal,created FROM jobs WHERE project=? AND target IN ({marks})",
                 (hold.project,*hold.targets))]
             db.execute("INSERT INTO holds VALUES(?,?,?,?)",(token,hold.project,json.dumps(hold.targets),int(time.time())))
         return {"token":token,"jobs":rows}
@@ -218,10 +223,15 @@ class Jobs:
             if job.task in ("references","scenes"):
                 detail["settings"]=dict(provider=profile.provider,model=profile.model,aspect=profile.aspect,
                                         resolution=profile.resolution,options=options_of(job))
+                if profile.provider=="openai":
+                    detail["settings"].pop("resolution")
+                    detail["settings"]["size"]=OPENAI_SIZE[profile.aspect]
+                if profile.provider=="custom_image":
+                    detail["endpoint_hash"]=hashlib.sha256(settings.endpoints["custom_image"].encode()).hexdigest()
             db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs,detail)
                        VALUES(?,?,?,?,?,?,?,'running',?,?,?,?)""",
                        (job.id,job.project,job.target,job.task,profile.provider,profile.model,int(time.time()),
-                        self.session,profile.model_dump_json(),json.dumps([ref.digest for ref in job.references]),
+                        self.session,json.dumps(detail["settings"]) if profile.provider=="openai" and "settings" in detail else profile.model_dump_json(),json.dumps([ref.digest for ref in job.references]),
                         json.dumps(detail)))
         background.add_task(self.perform,settings,job.id,job)
         return {"id":job.id}
@@ -239,6 +249,11 @@ class Jobs:
             row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
             require(row and row["state"] in ("interrupted","failed") and row["remote"] and row["provider"] in ("spicy","custom_image"),
                     "No resumable provider receipt.")
+            require(not row["terminal"], "Provider task already ended.")
+            if row["provider"]=="custom_image":
+                endpoint=hashlib.sha256(settings.endpoints["custom_image"].encode()).hexdigest()
+                require(json.loads(row["detail"] or "{}").get("endpoint_hash")==endpoint,
+                        "Cannot verify the original custom image endpoint. Check the receipt and settings.")
             self.held(db,row["project"],row["target"])
             self.capacity(db,settings)
             db.execute("UPDATE jobs SET state='running',session=?,error=NULL WHERE id=?",(self.session,key))
@@ -273,7 +288,8 @@ class Jobs:
             # Never expose upstream bodies, subprocess logs, credentials or prompts.
             error=exc.detail if isinstance(exc,HTTPException) else "Generation interrupted. Check provider records before resubmitting."
             with self.db() as db:
-                db.execute("UPDATE jobs SET state='failed',error=? WHERE id=?",(error,key))
+                db.execute("UPDATE jobs SET state='failed',error=?,terminal=? WHERE id=?",
+                           (error,exc.outcome if isinstance(exc,TerminalTask) else None,key))
 
     def get(self,key):
         with self.db() as db:

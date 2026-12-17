@@ -139,7 +139,7 @@ const BRIEF_TEXT=['instant','framing','camera','lighting']
 const CAST_TEXT=['name','position','wardrobe','expression','gaze','posture']
 // Fields: instant, framing, camera, lighting, location (name), props (comma list), cast[] by index, castAdd (name).
 export function editBrief(f,fields,now){
- const target=f.plan?.brief||(f.brief??=blankBrief())
+ const target=f.plan?.brief||f.brief||blankBrief()
  const edited=new Set(target.manual?.fields||[])
  let changed=false
  const mark=label=>{edited.add(label);changed=true}
@@ -169,6 +169,7 @@ export function editBrief(f,fields,now){
   mark('cast')
  }
  if(!changed)return false
+ if(!f.plan?.brief)f.brief=target
  target.positions=(target.cast||[]).map(c=>c.name+(c.position?' '+c.position:'')).join(', ')
  target.manual={fields:[...edited],provenance:'manual',date:now}
  return true
@@ -202,6 +203,7 @@ export function dedupe(project,inputs){
 export function moveInput(f,index,dir){
  const j=index+dir
  if(index<0||j<0||index>=f.inputs.length||j>=f.inputs.length)throw Error('No reference '+(dir<0?'before':'after')+' this one.')
+ if(f.inputs[index].previous||f.inputs[j].previous)throw Error('Continuity must stay last.')
  ;[f.inputs[index],f.inputs[j]]=[f.inputs[j],f.inputs[index]]
  renumber(f.inputs)
  changed(f)
@@ -215,7 +217,7 @@ export function bindAsset(project,f,assetId,role){
  if(digest&&f.inputs.some(i=>inputDigest(project,i)===digest))throw Error('That image is already attached.')
  // A previous-frame input stays last.
  const at=f.inputs.findIndex(i=>i.previous)
- const input={asset:assetId,slot:0,role,digest}
+ const input={manual:true,asset:assetId,slot:0,role,digest}
  if(at<0)f.inputs.push(input);else f.inputs.splice(at,0,input)
  renumber(f.inputs)
  changed(f)
@@ -233,13 +235,18 @@ export function acceptMaster(project,f,index){
  const digest=R.masterDigest(asset)
  if(!digest)throw Error('That reference has no master.')
  if(f.inputs.some((x,j)=>j!==index&&inputDigest(project,x)===digest))throw Error('That image is already attached.')
- i.digest=digest
+ i.digest=digest;i.manual=true;delete i.planned
  changed(f)
 }
 
 // Where a frame sits in the story: narrative scene, chapter and timeline.
 export function where(project,f){
- if(f.plan?.scene)return {scene:f.plan.scene,chapter:f.plan.chapter||null,timeline:f.plan.timeline||'main'}
+ if(f.plan?.scene){
+  const beats=new Set(f.plan.beats||[])
+  const fact=()=>project.production?.records?.filter(r=>beats.has(r.id)).flatMap(r=>r.facts||[])
+   .find(x=>!x.stale&&x.timeline&&(!x.scene||x.scene===f.plan.scene)&&(!f.plan.placement?.passage||x.passage===f.plan.placement.passage))
+  return {scene:f.plan.scene,chapter:f.plan.chapter||null,timeline:f.plan.timeline||fact()?.timeline||'main'}
+ }
  const passages=project.structure?.passages||[]
  if(!passages.length||!Array.isArray(f.source_lines))return {scene:null,chapter:null,timeline:'main'}
  const at=S.fromReader(project.manuscript,f,project.numbered)
@@ -255,7 +262,7 @@ const reliable=(project,g)=>{
  return null
 }
 // The last reliable selected render in the same continuous scene and timeline. Never crosses a reset.
-export function previousFor(project,f){
+export function previousFor(project,f,bound=null){
  const list=project.frames,i=list.findIndex(x=>x.id===f.id),here=where(project,f),skipped=[]
  let last=null
  for(let j=i-1;j>=0;j--){
@@ -264,9 +271,10 @@ export function previousFor(project,f){
    skipped.push({frame:g.id,reason:'Reset · different scene or timeline'})
    break
   }
+  if(bound&&bound.previous.frame!==g.id)continue
   last??=g
   const why=reliable(project,g)
-  if(!why&&f.inputs.some(x=>inputDigest(project,x)===g.master.sha256)){skipped.push({frame:g.id,reason:'Already attached'});continue}
+  if(!why&&f.inputs.some(x=>x!==bound&&inputDigest(project,x)===g.master.sha256)){skipped.push({frame:g.id,reason:'Already attached'});continue}
   if(why){skipped.push({frame:g.id,reason:why});continue}
   return {frame:g,input:{previous:{frame:g.id,version:g.selected,digest:g.master.sha256},role:'Continuity · blocking, lighting and object positions',slot:0},skipped}
  }
@@ -316,10 +324,11 @@ export function resolvePlan(project,f){
   if(!asset){missing.push({name,need:dep.need,reason:'No reference yet'});continue}
   if(!asset.selected||!R.masterDigest(asset)){missing.push({name,need:dep.need,asset:asset.id,reason:'Missing master'});continue}
   if(!R.approved(asset)){missing.push({name,need:dep.need,asset:asset.id,reason:'Master not approved'});continue}
-  attached.push({asset:asset.id,slot:0,role:dep.role,digest:R.masterDigest(asset)})
+  attached.push({planned:true,asset:asset.id,slot:0,role:dep.role,digest:R.masterDigest(asset)})
  }
  const planned=new Set(attached.map(x=>x.asset))
- const manual=f.inputs.filter(x=>x.asset&&!planned.has(x.asset)),previous=f.inputs.filter(x=>x.previous)
+ const fromPlan=x=>x.planned||(!x.manual&&(deps.bindings||[]).some(b=>b.asset===x.asset&&b.role===x.role))
+ const manual=f.inputs.filter(x=>x.asset&&!fromPlan(x)&&!planned.has(x.asset)),previous=f.inputs.filter(x=>x.previous)
  const before=JSON.stringify(f.inputs)
  f.inputs=dedupe(project,[...attached,...manual,...previous])
  if(JSON.stringify(f.inputs)!==before)changed(f)
@@ -338,9 +347,8 @@ export function sendable(project,f){
    if(matches.length!==1)throw Error('Previous frame '+i.previous.frame+' is '+(matches.length?'ambiguous':'missing')+'. Attach continuity again.')
    const g=matches[0]
    if(g.selected!==i.previous.version||g.master?.sha256!==i.previous.digest)throw Error('Previous frame '+g.id+' changed its selected take. Attach continuity again.')
-   const now=previousFor(project,f)
-   const eligible=now.frame?.id===g.id||(()=>{const r=reliable(project,g);const a=where(project,g),b=where(project,f);return !r&&a.scene&&a.scene===b.scene&&a.timeline===b.timeline&&project.frames.indexOf(g)<project.frames.indexOf(f)})()
-   if(!eligible)throw Error('Previous frame '+g.id+' is no longer a reliable continuity input. Attach continuity again or describe the carried state.')
+   if(j!==f.inputs.length-1)throw Error('Continuity must stay last.')
+   if(previousFor(project,f,i).frame!==g)throw Error('Previous frame '+g.id+' is no longer a reliable continuity input. Attach continuity again or describe the carried state.')
    digest=g.master.sha256;image=g.master;source={source:'previous',id:g.id,version:g.selected}
   }else{
    const asset=(project.assets||[]).find(a=>a.id===i.asset)
@@ -349,6 +357,7 @@ export function sendable(project,f){
    if(!digest)throw Error('Missing master · '+(asset.label||asset.id))
    if(GAZE.test(asset.role||''))throw Error('Describe expression and gaze in the prompt, not as a reference.')
    if(i.digest&&i.digest!==digest)throw Error(R.FLAG+' · '+(asset.label||asset.id)+'. Accept the new master or rebind before generating.')
+   if((i.planned||(!i.manual&&f.plan?.dependencies?.bindings?.some(b=>b.asset===i.asset&&b.role===i.role)))&&!R.approved(asset))throw Error('Resolve plan after approving the reference master.')
    image=asset.master||asset;source={source:'asset',id:asset.id,version:asset.selected||null}
   }
   if(seen.has(digest))throw Error('The same image is attached twice. Remove the duplicate.')
@@ -406,10 +415,16 @@ export function limitProblems(settings,profile,inputs){
 }
 
 // Text for Draft prompt and Rewrite. Uses the brief, the bindings and the passage. Everything is data.
+export function excerpt(project,f){
+ const map=S.lines(project.manuscript),[a,b]=f.source_lines
+ const within=(value,line)=>Number.isInteger(value)&&value>=map.starts[line-1]&&value<=map.ends[line-1]
+ const start=within(f.sourceStart,a)?f.sourceStart:map.starts[a-1]
+ const end=within(f.sourceEnd,b)?f.sourceEnd:map.ends[b-1]
+ return project.manuscript.slice(start,end).trim()
+}
 export function promptSource(project,f,mode,instruction=''){
  if(f.inputs.some(i=>GAZE.test(i.role||'')))throw Error('Describe expression and gaze in the prompt, not as a reference. Remove that binding before generating.')
- const [a,b]=f.source_lines
- const passage=project.manuscript.replace(/\r\n?/g,'\n').split('\n').slice(a-1,b).join('\n')
+ const passage=excerpt(project,f)
  const brief=briefOf(f)
  const label=i=>{
   if(i.previous)return 'previous frame '+i.previous.frame+' '+i.previous.version
@@ -494,7 +509,7 @@ function readerOrder(project,frames){
  const map=S.lines(project.manuscript)
  return frames.map((f,i)=>({f,i,at:S.fromReader(project.manuscript,f,project.numbered,map)})).sort((a,b)=>a.at-b.at||a.i-b.i).map(x=>x.f)
 }
-function remember(project,label,before,after,linked=[]){
+export function remember(project,label,before,after,linked=[]){
  const sb=project.storyboard??={version:1,settings:{density:'Balanced'},revisions:[],retired:[],undo:[]}
  sb.undo??=[];sb.retired??=[];sb.revisions??=[]
  sb.undo.push({kind:'structure',plan:label,before,after,retired:[],queue:[...project.queue],order:project.frames.map(f=>f.id),
@@ -505,7 +520,11 @@ function place(f,project,option){
  const text=project.manuscript,end=option.start+option.quote.length
  const [line]=S.toReader(text,end,project.numbered)
  f.insert_after=S.toReader(text,end,project.numbered)
- if(f.plan?.placement)f.plan.placement={passage:option.passage,quote:option.quote,start:option.start,end,position:'after',manual:true}
+ const destination=project.structure.passages.find(x=>x.id===option.passage)
+ if(f.plan&&destination){f.plan.scene=destination.scene;f.plan.chapter=destination.chapter}
+ if(f.sourceEnd!=null)f.sourceEnd=end
+ if(f.sourceStart>=end)delete f.sourceStart
+ if(f.plan)f.plan.placement={passage:option.passage,quote:option.quote,start:option.start,end,position:'after',manual:true}
  const first=f.source_lines?.[0]??line
  f.source_lines=line>=first?[first,line]:[project.structure.passages.find(x=>x.id===option.passage)?.first??line,line]
 }
@@ -546,7 +565,7 @@ export function applyMove(project,id,option,now){
 export function splitOptions(project,f){
  if(!project.structure?.passages?.length)throw Error('Build the manuscript outline first.')
  const at=offsetOf(project,f),map=S.lines(project.manuscript)
- const startLine=f.source_lines?.[0]??1,from=map.starts[Math.max(0,startLine-1)]??0
+ const startLine=f.source_lines?.[0]??1,from=f.sourceStart??map.starts[Math.max(0,startLine-1)]??0
  const list=project.structure.passages.filter(x=>x.end>from&&x.start<at)
  return list.flatMap(x=>S.positions(project,x.id).filter(o=>o.passage===x.id)).filter((o,i,all)=>o.start>=from&&o.start+o.quote.length<at&&all.findIndex(y=>y.start===o.start)===i)
 }
@@ -564,7 +583,7 @@ export function applySplit(project,id,option,now){
  const before=[structuredClone(f)]
  const insert=S.allocate(id,taken(q),false)
  const text=q.manuscript,end=option.start+option.quote.length,[line]=S.toReader(text,end,q.numbered)
- const n={id:insert,title:(f.title||id)+' · insert',source_lines:[Math.min(line+1,f.source_lines[1]),f.source_lines[1]],
+ const n={id:insert,title:(f.title||id)+' · insert',source_lines:[line,f.source_lines[1]],sourceStart:end,sourceEnd:f.sourceEnd??S.lines(text).ends[f.source_lines[1]-1],
   insert_after:f.insert_after?[...f.insert_after]:S.toReader(text,offsetOf(q,f),q.numbered),
   inputs:f.inputs.filter(x=>x.asset).map(x=>({...x})),master:null,takes:[],prompt:'',notes:''}
  renumber(n.inputs)
@@ -574,6 +593,7 @@ export function applySplit(project,id,option,now){
  }else if(f.brief)n.brief=structuredClone(f.brief)
  if(n.source_lines[0]>n.source_lines[1])n.source_lines=[n.source_lines[1],n.source_lines[1]]
  place(f,q,option)
+ f.sourceEnd=end
  f.source_lines=[f.source_lines[0],Math.max(f.source_lines[0],line)]
  addFlag(f,FLAGS.anchor)
  ;(f.structure??=[]).push({action:'split',into:insert,date:now})
@@ -600,7 +620,7 @@ export function mergeBlockers(project,id,jobs=[]){
  for(const j of jobs){
   if(![a.id,b.id].includes(j.target)||!['scenes','prompts'].includes(j.task))continue
   if(j.state==='running')out.push(j.target+' has an active job.')
-  else if(j.state==='interrupted'||(j.state==='failed'&&j.remote))out.push(j.target+' has an uncertain job. Check Queue first.')
+  else if(j.state==='interrupted'||(j.state==='failed'&&j.remote&&!j.terminal))out.push(j.target+' has an uncertain job. Check Queue first.')
   else if(j.state==='complete'&&j.task==='scenes'&&!project.frames.find(f=>f.id===j.target)?.takes.some(t=>t.job===j.id))out.push(j.target+' has a finished result that is not registered. Open it from Queue first.')
  }
  return [...new Set(out)]
@@ -610,7 +630,7 @@ export function previewMerge(project,id){
  if(!a||!b)throw Error('Choose a frame with a next frame.')
  const next=structuredClone(a),map={}
  for(const t of b.takes){const v=nextVersion(next);map[t.version]=v;next.takes.push({version:v,image:t.image})}
- return {keep:a.id,remove:b.id,versions:map,instants:[briefOf(a)?.instant||a.title,briefOf(b)?.instant||b.title],
+ return {affected:project.frames.filter(f=>f.inputs.some(x=>x.previous?.frame===b.id)).map(f=>f.id),keep:a.id,remove:b.id,versions:map,instants:[briefOf(a)?.instant||a.title,briefOf(b)?.instant||b.title],
   master:a.master?a.selected:b.master?map[b.selected]:null,approvals:b.takes.filter(t=>t.approvedAt).length}
 }
 export function applyMerge(project,id,now,jobs=[]){
@@ -629,9 +649,18 @@ export function applyMerge(project,id,now,jobs=[]){
  }
  // The surviving master stays. With none, the next frame's selection follows its mapped version. No approval moves.
  if(!a.master&&b.master&&map[b.selected]){a.master=b.master;a.selected=map[b.selected];(a.decisions??=[]).push({action:'select',version:a.selected,date:now,origin:{frame:b.id,version:b.selected}})}
- ;(a.merged??=[]).push({frame:b.id,date:now,versions:map,title:b.title,prompt:b.prompt,prompt_source:b.prompt_source||null,prompts:b.prompts||[],
+ ;(a.merged??=[]).push({frame:b.id,date:now,versions:map,merged:b.merged||[],takes:b.takes,structure:b.structure||[],title:b.title,prompt:b.prompt,prompt_source:b.prompt_source||null,prompts:b.prompts||[],
   notes:b.notes,inputs:b.inputs,source_lines:b.source_lines,insert_after:b.insert_after||null,plan:b.plan||null,
   decisions:(b.decisions||[]).map(d=>({...d,mapped:map[d.version]||null}))})
+ if(offsetOf(q,b)>=offsetOf(q,a)){
+  a.insert_after=b.insert_after||S.toReader(q.manuscript,offsetOf(q,b),q.numbered)
+  if(a.plan){
+   if(b.plan?.placement)a.plan.placement=structuredClone(b.plan.placement)
+   else delete a.plan.placement
+  }
+ }
+ if(b.sourceEnd!=null)a.sourceEnd=b.sourceEnd
+ else delete a.sourceEnd
  a.source_lines=[Math.min(a.source_lines[0],b.source_lines[0]),Math.max(a.source_lines[1],b.source_lines[1])]
  if(a.plan?.coverage&&b.plan?.coverage)a.plan.coverage={...a.plan.coverage,passages:[...new Set([...a.plan.coverage.passages,...b.plan.coverage.passages])],lines:[...a.source_lines]}
  ;(a.structure??=[]).push({action:'merge',frame:b.id,date:now})

@@ -209,6 +209,10 @@ def server():
             assert body["input_references"][0].startswith("data:image/png;base64,")
             assert done["detail"]["prompt_version"] == 3 and done["detail"]["inputs"][0]["id"] == "A-ADA"
             assert done["detail"]["settings"]["aspect"] == "3:2" and done["detail"]["settings"]["options"] == {"seed": 7}
+            with patch("studio_jobs.image_result", return_value={"image": done["image"]}):
+                fixed = job(base, **scene("@image1 fixed", render=dict(provider="openai", model="fixture", aspect="3:2", resolution="4k")))
+                effective = fixed["detail"]["settings"]
+                assert effective["size"] == "1536x1024" and "resolution" not in effective
             # A polled task.
             polled = job(base, target="F002", **scene("@image1 POLL"))
             assert polled["state"] == "complete" and polled["remote"] == "t-poll" and polled["cost"] == "0.03"
@@ -216,6 +220,12 @@ def server():
             down = job(base, target="F003", **scene("@image1 DOWN"))
             assert down["state"] == "failed" and down["remote"] == "t-down" and down["cost"] == "0.02"
             sent = len(posts())
+            # An ID alone cannot authorize polling another adapter.
+            with sqlite3.connect(Path(home) / "studio.sqlite3") as db:
+                db.execute("UPDATE jobs SET detail='{}' WHERE id=?", (down["id"],))
+            backend.call(base + "/api/jobs/" + down["id"] + "/resume", status=422, method="POST")
+            with sqlite3.connect(Path(home) / "studio.sqlite3") as db:
+                db.execute("UPDATE jobs SET detail=? WHERE id=?", (json.dumps(down["detail"]), down["id"]))
             state["down"] = False
             backend.call(base + "/api/jobs/" + down["id"] + "/resume", status=202, method="POST")
             resumed = wait(base, down["id"])
@@ -317,9 +327,14 @@ def browser():
         def images():
             return [c for c in calls if c[1].endswith("/images/generations")]
 
+        project["frames"][-1]["review"] = ["<b id=fixtureflag>review</b>"]
+        project["queue"] = ["F005"]
         t.set_input_files("input[data-file=import]", dict(name="scenes.json", mimeType="application/json",
                                                           buffer=json.dumps(project).encode()))
         expect(t.locator("h1")).to_have_text("Storyboard")
+        click("Queue")
+        expect(t.locator("main")).to_contain_text("<b id=fixtureflag>review</b>")
+        expect(t.locator("#fixtureflag")).to_have_count(0)
         edit("F001")
         head = t.locator(".framehead")
         expect(head).to_contain_text("CH001 · SC001 · lines 3–3")
@@ -356,6 +371,10 @@ def browser():
         click("Rewrite")
         expect(t.locator("#draftBox h3")).to_have_text("Rewrite · tighter framing")
         expect(t.locator("#promptDraft")).to_have_value("@image1 @image2 rewritten tighter")
+        t.fill("#promptDraft", "Edited locally")
+        click("Save settings", panel("Render"))
+        expect(t.locator("#promptDraft")).to_have_value("Edited locally")
+        t.fill("#rewrite", "tighter framing")
         click("Discard draft")
         expect(t.locator("#promptDraft")).to_have_count(0)
         click("Rewrite")
@@ -366,6 +385,16 @@ def browser():
         expect(panel("Prompt")).to_contain_text("Earlier versions (1)")
         # Render settings are saved with the scene and sent with the request.
         render = panel("Render")
+        render.locator("#rprovider").select_option("openai")
+        render.locator("#rmodel").fill("fixture")
+        render.locator("#raspect").select_option("3:2")
+        sent = len(images())
+        click("Generate scene")
+        expect(render.locator(".generate")).to_contain_text("openai · fixture")
+        expect(render).to_contain_text("1536x1024")
+        assert len(images()) == sent
+        click("Use defaults", render)
+        expect(render.locator(".generate")).to_contain_text("custom_image")
         render.locator("#raspect").select_option("3:2")
         render.locator("#roptions").fill("seed = 7")
         click("Save settings", render)
@@ -430,7 +459,10 @@ def browser():
         expect(t.locator(".grid article small", has_text="F003A ")).to_have_count(0)
         click("Move anchor", card("F003"))
         choice = [o for o in t.locator("#structOption option").all_inner_texts() if "Ada turned the key." in o]
+        click("Preview")
+        t.locator("#structOption").select_option(index=0)
         t.locator("#structOption").select_option(label=choice[0])
+        expect(t.locator("[data-act=structApply]")).to_be_disabled()
         click("Preview")
         expect(t.locator(".struct")).to_contain_text("Takes, master and ID stay")
         click("Apply")
@@ -454,6 +486,13 @@ def browser():
         expect(panel("Takes")).to_contain_text("Prompt v2")
         expect(panel("Prompt")).to_contain_text("Earlier versions")
         wide()
+        board()
+        click("Unlock", card("F001"))
+        click("Merge with next", card("F001"))
+        expect(t.locator(".struct")).to_contain_text("Reconnect")
+        expect(t.locator("[data-act=structApply]")).to_be_disabled()
+        click("Undo Unlock F001")
+        expect(card("F001").get_by_role("button", name="Unlock", exact=True)).to_be_visible()
         assert not errors, errors
         b.close()
     print("PASS scene editor browser workflow: brief, resolve, reorder, draft, rewrite, render, take, previous frame, flags, structure, widths, offline")
