@@ -28,15 +28,20 @@ def cached_codex_models():
         return []
 
 
-def check_account(name):
-    command = COMMANDS[name]
-    # An API-key login must never be mistaken for a subscription. No user-supplied
-    # executable, flags, model IDs or project text enter this command.
+def cli_environment():
     env = {k:v for k,v in os.environ.items() if k in {
         "HOME","PATH","USER","LANG","TMPDIR","CODEX_HOME","CLAUDE_CONFIG_DIR",
         "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR",
         "DBUS_SESSION_BUS_ADDRESS","SSL_CERT_FILE","SSL_CERT_DIR","LD_LIBRARY_PATH"}}
     env["NO_COLOR"] = "1"
+    return env
+
+
+def check_account(name):
+    command = COMMANDS[name]
+    # An API-key login must never be mistaken for a subscription. No user-supplied
+    # executable, flags, model IDs or project text enter this command.
+    env = cli_environment()
     try:
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run(command, cwd=folder, env=env, timeout=30,

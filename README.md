@@ -6,7 +6,7 @@ A mobile-first workspace for turning a manuscript into an illustrated story. Rea
 
 ## Local server with disk projects
 
-See the [integration roadmap](docs/INTEGRATION-PLAN.md). The local server adds optional disk snapshots. The browser still saves edits in IndexedDB. No images or manuscripts go to a provider through this server.
+See the [integration roadmap](docs/INTEGRATION-PLAN.md). The local server adds optional disk snapshots. The browser still saves edits in IndexedDB. A generation button sends the indicated material to the selected provider immediately. Saving and importing do not submit jobs.
 
 In Debian PRoot with Python 3.11+ and venv available, run these commands from the repository root. Stop the static server first to keep the same address and browser library.
 
@@ -28,11 +28,21 @@ The server binds to 127.0.0.1 on port 8080 by default. Changing `--port` changes
 
 ## Provider settings
 
-Open the server link and select **Provider settings** from Library or **More → Settings**. Connections supports ChatGPT via Codex, Claude via Claude Code, Grok CLI, five API providers and custom HTTPS endpoints. Use **Test connection** for account checks and model suggestions. Text, Images and Limits store server-wide task defaults. See [connection setup, key storage and limits](TOOLS.md#provider-settings).
+Open the server link and select **Provider settings** from Library or **More → Settings**. Connections supports ChatGPT via Codex, Claude via Claude Code, Grok CLI, five API providers and custom HTTPS endpoints. Use **Test connection** for account checks and model suggestions. Text, Images and Jobs store server-wide task defaults. See [connection setup, key storage and job recovery](TOOLS.md#provider-settings).
 
-Saved API keys are stored as plaintext in the private server home in `providers.json` with owner-only permissions (0600). Environment variables take precedence. Keep the server home in the Debian user's private filesystem. Never share the startup link or credentials file. No key is required for manual editing.
+Studio encrypts `providers.json` on first server startup after upgrading. Protect and back up the master key separately at `~/.config/visual-novel-studio/master.key` or the path set by `VNS_KEY_FILE`. Keep the key outside the checkout and server data directory. Update dependencies with the install command above before restarting. Environment keys stay in the server environment.
 
-This release checks connections and saves configuration. It does not submit stories, generate images from the UI or enforce budget limits on independent CLI calls.
+## Generate in Studio
+
+| Location | Action | Result |
+| --- | --- | --- |
+| Story | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
+| Assets | Generate reference | New image in the project asset library |
+| Scenes → Editor | Draft prompt | Editable draft from the passage, title, notes and reference labels |
+| Scenes → Editor | Generate scene | New take in History with the current master preserved |
+| More → Queue | Refresh jobs | Provider receipts, reported costs, saved results and resumable SpicyAPI downloads |
+
+Each action starts one request. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically repeats a generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
 
 ## Browser-only mode
 
@@ -56,7 +66,7 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors |
 | Scenes → Editor | Bind references, edit prompts and notes, and upload takes up to 25 MB per image |
 | Reader | Read continuous prose with available illustrations, without draft cards or editing controls |
-| More → Queue | Plan missing frames for the companion CLI |
+| More → Queue | Check jobs and recover results or plan missing frames for the CLI |
 | More → History | Compare two takes, select a master and record a human decision |
 | More → Diagnostics | Check missing masters, empty text, tags and reference bindings |
 | More → Settings | Save a render preference, export a backup or save a disk revision when connected |
@@ -77,7 +87,7 @@ For GitHub Pages, use **Settings → Pages → GitHub Actions** then **Actions �
 
 ## Scope of this release
 
-This is the first standalone release. The browser works on private copies. The companion tools import verified media, overlay live sheet text, save separate Git snapshots and handle provider requests. There is no background cloud sync, browser billing, hosted account or automatic publication. Images are stored once per device by SHA-256, apart from the project text, so edits stay fast as takes accumulate. Exports embed each image once and can still be large. For large collections, import metadata with Drive links first. The demo uses original vector illustrations. Use real PNG, JPEG or WebP references for provider jobs.
+This is the first standalone release. The browser works on private copies. The companion tools import verified media, overlay live sheet text, save separate Git snapshots and handle provider requests. There is no background cloud sync or automatic publication. Images are stored once per device by SHA-256, apart from the project text, so edits stay fast as takes accumulate. Exports embed each image once and can still be large. For large collections, import metadata with Drive links first. The demo uses original vector illustrations. Use real PNG, JPEG or WebP references for provider jobs.
 
 ## Development
 
@@ -96,4 +106,4 @@ python tests/providers.py
 python tests/mobile.py
 ```
 
-Tests use mock provider responses and disposable projects. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.
+Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.

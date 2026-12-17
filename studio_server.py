@@ -10,6 +10,7 @@ import sqlite3
 from uuid import UUID, uuid4
 
 from studio_settings import Preferences
+from studio_jobs import install_jobs
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -193,6 +194,7 @@ def create_app(home, token, port):
                                ("SPICYAPI_API_KEY", "NANOGPT_API_KEY")}}
 
     preferences = Preferences(store.home, store.write)
+    install_jobs(app, store, preferences, body)
 
     @app.get("/api/settings")
     def settings():

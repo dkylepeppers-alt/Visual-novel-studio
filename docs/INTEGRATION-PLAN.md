@@ -9,9 +9,11 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | Phase | Status | Delivered or next step |
 | --- | --- | --- |
 | 1 | Foundation delivered in [PR #4](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/4) | Optional local server, private snapshots, revision checks and restore |
-| 2 | Workspace and provider configuration implemented in [PR #5](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/5) | Mobile navigation, appearance, previews, subscription checks, API profiles, model discovery, task and budget defaults. |
-| 3 | Next | Use saved text profiles for authorized inference and editable manuscript analysis |
-| 4–7 | Planned | Skill planning, reference and scene generation, persistent job and cost tracking |
+| 2 | Workspace and provider configuration implemented in [PR #5](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/5) | Mobile navigation, appearance, previews, subscription checks, API profiles, model discovery, task defaults. |
+| 3 | First working flow | Text inference and editable production notes. Structured record editing and long-document splitting remain. |
+| 4 | Planned | Skill-driven beat selection and structured continuity |
+| 5–6 | Started | Generate references, draft prompts and render alternate takes. Automated reference dependencies remain. |
+| 7 | Started | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling and cancellation remain. |
 | 8 | Started | Reader hides draft controls. Portable production export checks remain. |
 | 9–10 | Planned | Library migration, external agents and assistant |
 
@@ -25,7 +27,7 @@ Store API credentials on the backend, separate from projects and exports. Requir
 
 **In this checkout** the optional FastAPI server uses a per-launch session. IndexedDB still owns live edits. Explicit disk saves write an initial manuscript and immutable, complete snapshots under `projects/<id>/revisions/<digest>/project.json`. SQLite indexes the current revision. The server rejects malformed frame text and take lists, syncs directory entries before publishing, and rejects stale updates. The snapshot limit is 128 MiB. See [disk setup and recovery](../README.md#local-server-with-disk-projects).
 
-**Remaining work** includes the expanded directory layout below, separate media storage on disk, job records and bulk library migration in later phases.
+**Remaining work** includes the expanded directory layout below, separate media storage on disk and bulk library migration in later phases.
 
 - Provide startup, backend detection, local configuration, project creation, listing, reading and revision-checked writes. Support browser-only operation when the backend is absent.
 - Keep private data outside the repository and served directory. Use SQLite for indexing, job state and application records. Define one owner for each field and a recovery path for interrupted writes.
@@ -58,17 +60,19 @@ projects/<id>/
 
 **In this checkout** projects have five primary destinations on a bottom bar up to 950 CSS pixels wide and a top bar on larger screens. Story shows the original text and a scene index. Assets holds reusable references. Scenes groups Storyboard and Editor. Reader shows the illustrated text. More groups Queue, History, Diagnostics, Settings and Export project. Import stays in Library. Color preferences persist on the device. The editor and History support horizontal swipes and Previous/Next. Images open in a full-screen viewer. History compares two takes. Progress counts selected masters.
 
-**Provider settings** are available from Library and More → Settings with the local server. API profiles cover NanoGPT, SpicyAPI, OpenAI, Anthropic, xAI and separate custom text/image endpoints. Subscription profiles check local ChatGPT (Codex), Claude Code and Grok CLI sessions. Model suggestions come from provider catalogs, a local cache or CLI aliases as documented in [TOOLS.md](../TOOLS.md#provider-settings). Server defaults cover four tasks, text sampling, image framing and resolution, references, concurrency, retries and USD limits. Automatic spending remains off.
+**Provider settings** are available from Library and More → Settings with the local server. API profiles cover NanoGPT, SpicyAPI, OpenAI, Anthropic, xAI and separate custom text/image endpoints. Subscription profiles check local ChatGPT (Codex), Claude Code and Grok CLI sessions. Model suggestions come from provider catalogs, a local cache or CLI aliases as documented in [TOOLS.md](../TOOLS.md#provider-settings). Server defaults cover four tasks, text sampling, image framing and resolution, references, concurrency, status retries and reference defaults. Settings are encrypted on disk. Legacy plaintext settings migrate on startup.
 
 **Review fixes** preserve the description in image controls, remove inactive controls inside previews and apply consecutive swipe gestures in queue order.
 
-**Next integrations** use saved settings to run text tasks in Phase 3 and image jobs in Phases 5–6. Phase 7 will enforce budgets and retry policies for queued jobs and add cost views. The standalone rendering CLI retains its own options. Connection tests use no generation requests.
+**Current generation behavior** uses the selected text and image profiles from Story, Assets and the scene editor. One tap submits the job. Cost reporting is informational only. No spending check, quote gate or budget approval is part of Studio. Credentials use a separate master key. See [storage and recovery](../TOOLS.md#protecting-settings). Connection checks do not run inference. Regression coverage includes CLI invocation, text and image request formats, and a browser flow with a synthetic local HTTPS provider.
+
+**PR #6 review follow-ups (on branch, not yet merged)** keep Story → Production notes editable and savable in browser-only mode or after a failed settings fetch; only the Analyze button needs provider settings. Provider costs in exponent form such as `2e-06` are normalized to decimal (`0.000002`), and negative, non-numeric or non-finite values are ignored. A reported cost and SpicyAPI task ID are saved as soon as the provider returns them, so Queue keeps them when a later status, download, validation or storage step fails. Reference generation now applies the same `@image` tag check as scene generation and rejects unresolved tags before any request. Draft prompt and Generate scene refuse expression, gaze or eyeline bindings from imported projects before sending anything. When another window has saved provider settings, the server answers 409 and the browser loads the new settings in place without redrawing, so drafts stay intact; the next tap uses them. A second review round bounds cost parsing (at most 30 digits and exponents from −30 to 12, so a short value like `1e1000000000` cannot expand in memory), records a cost returned by SpicyAPI task creation, keeps a cost from an earlier poll in the saved result when the final poll omits it, and keeps the loaded provider settings when a reload fails so the next tap can retry. Regression coverage adds cost notation and bounds, failure-path and multi-poll cost retention, tag rejection, stale settings with a failed reload, the role check and browser-only notes.
 
 **Original goals**
 
 Use a bottom bar for Library, Story, Assets, Scenes and Reader. Put queue, history, costs, project and API settings, diagnostics, import and export in a secondary menu. Provide light and dark themes, collapsible panels, compact cards, large previews, touch targets, swipe navigation, progress indicators and full-screen take comparison. Separate reading and production views.
 
-Configure providers, keys, endpoints and models by task. Add connection checks and model discovery where supported. Include temperature, output limits, aspect ratio, resolution, concurrency, retries, budgets and reference defaults. Expose controls alongside their working backend operations.
+Configure providers, keys, endpoints and models by task. Add connection checks and model discovery where supported. Include temperature, output limits, aspect ratio, resolution, concurrency, retries and reference defaults. Expose controls alongside their working backend operations.
 
 ## 3. LLM integration and import
 
@@ -90,9 +94,9 @@ Show passage, anchor, cast, location, wardrobe, expressions, framing, ordered re
 
 ## 7. Persistent queue and costs
 
-Validate references, obtain quotes where supported, enforce budget and authorization, submit, monitor, download, register a new take and await review. Support selected jobs, missing references or frames, pausing, resuming, cancellation of pending work, retries, ordering, concurrency and restart recovery. Reconcile uncertain submissions before retrying to prevent duplicate charges.
+Validate references, submit on explicit user action, monitor, download, register a new take and await review. Support selected jobs, missing references or frames, pausing, resuming, cancellation of pending work, retries, ordering, concurrency and restart recovery. Reconcile uncertain submissions before retrying to prevent duplicate charges.
 
-Record provider, model, quote, reported cost, task ID, timestamps, settings, submitted reference identities, result and failure reason. Enforce project and session limits. Distinguish estimates from actual charges.
+Record provider, model, quote, reported cost, task ID, timestamps, settings, submitted reference identities, result and failure reason. Distinguish estimates from actual charges.
 
 ## 8. Reader and export
 
@@ -104,7 +108,7 @@ Import existing IndexedDB libraries without losing images, prompts, history or t
 
 ## 10. Project assistant
 
-Allow scoped requests such as revising prompts without masters, auditing chapter continuity, locating reference use, generating missing references and reducing frame density. Preview changes, respect locks, retain revision history and apply spending controls.
+Allow scoped requests such as revising prompts without masters, auditing chapter continuity, locating reference use, generating missing references and reducing frame density. Preview changes, respect locks, retain revision history and preserve the one-tap generation workflow.
 
 ## Release order
 

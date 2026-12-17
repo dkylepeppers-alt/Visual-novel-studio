@@ -37,6 +37,13 @@ with sync_playwright() as pw:
     expect(t.locator('#preview')).to_be_visible()
     click('Close')
     click('Story')
+    # Production notes are project data, editable without a server or provider settings.
+    expect(t.locator('[data-act=generate]')).to_have_count(0)
+    t.fill('#analysis','Browser-only notes')
+    click('Save analysis')
+    click('Reader')
+    click('Story')
+    expect(t.locator('#analysis')).to_have_value('Browser-only notes')
     t.locator('.outline summary').click()
     expect(t.locator('.outline button')).to_have_count(3)
     click('Scenes')
@@ -219,3 +226,6 @@ with sync_playwright() as pw:
 import backend
 backend.check()
 backend.browser_check()
+import generation
+generation.check()
+generation.browser_check()
