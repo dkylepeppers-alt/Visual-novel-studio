@@ -16,7 +16,7 @@ This follows the [Marinara connection pattern](https://github.com/Pasta-Devs/Mar
 | Claude | `claude auth login` | `claude auth status` must report a Claude account. Sonnet, Opus and Haiku are aliases, not verified entitlements. |
 | Grok | `grok login` | `grok models` must return model IDs. This checks the catalog only. |
 
-No account test sends a chat message. CLI availability and account access depend on the installed versions and platform. Models may also be entered manually. Sessions are distinct from the separately billed API profiles.
+No account test sends a chat message. Analysis and prompt drafting invoke the selected signed-in CLI with a temporary working directory. Use a trusted installation and user configuration. CLI model IDs are optional. The CLI controls its sampling and output limits. CLI availability and account access depend on the installed versions and platform. Models may also be entered manually. Sessions are distinct from the separately billed API profiles.
 
 ### API profiles
 
@@ -31,13 +31,21 @@ No account test sends a chat message. CLI availability and account access depend
 
 Save a profile before testing. A test issues a GET to the base URL plus `/models` with no project content. Redirects are refused. Custom connections can test public catalogs without keys. Built-ins require keys. Public catalogs may respond even with invalid credentials. Suggestions cover the returned listing, which may be partial or omit image models. Choose a task provider, then type in its model field for suggestions. Tests do not validate generation access.
 
-Stored keys are write-only from the browser. Leave the field blank to retain one or check **Remove stored key on save** to clear it. Changing a custom URL discards its previous key. Environment values take precedence and must be changed in the server environment. `providers.json` contains plaintext keys, protected by file mode 0600. Exclude this file from shared backups. If another tab saves first, reopen settings before editing again.
+### Protecting settings
 
-### Task defaults
+Saved keys are write-only from the browser. Leave a field blank to retain it or check **Remove stored key on save**. Changing a custom URL drops the old key. Environment keys take precedence. The server encrypts the complete settings document with Fernet and a randomly generated owner-only key. On startup it converts the previous plaintext file atomically and drops old spending fields. Old copies and backups may still contain plaintext.
 
-Text profiles store model, temperature and output tokens for manuscript analysis and prompt writing. Reference and scene image profiles store separate providers, model IDs, aspect ratios and resolutions. Set facial and figure framing and a maximum of 1–10 reference images. Limits store concurrency, retry count and separate session and project amounts in USD to the cent. Zero indicates no paid jobs. Automatic spending stays disabled.
+Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private path with `VNS_KEY_FILE` before startup. Back it up separately. A missing or mismatched key stops settings decryption. Restore the matching pair to recover. Encryption protects a copied settings file. Access to both files or the running server account can still expose credentials. Project data, job results and receipts are separate and unencrypted.
 
-Phase 2 stores these server defaults for the upcoming analysis, rendering and queue integrations. The standalone CLI still takes its own flags, environment keys and project preference. Its charges are independent of these limits.
+### Running jobs
+
+The server reads the selected task profile on each request. API text profiles use Chat Completions, except Anthropic Messages. Some OpenAI reasoning models use their own temperature. Native CLI profiles use signed-in headless sessions. An analysis is a single request, so the entire manuscript must fit the selected model’s context window. Drafting uses only the current passage and scene metadata.
+
+Image profiles support SpicyAPI tasks, OpenAI generation and multipart edits, xAI generation and edits, and NanoGPT or compatible JSON generation with `input_references`. Choose model IDs, sizes and aspect ratios the provider accepts. OpenAI maps portrait, landscape and square to standard GPT Image sizes. SpicyAPI accepts up to 10 MB per reference here. Use local PNG, JPEG or WebP images. Drive links and demo SVGs need local raster replacements. Studio validates slot order, prompt tags and image hashes before upload. The server limits request bodies to 128 MiB and individual results to 25 MB.
+
+**Jobs** sets concurrency and extra SpicyAPI status-check attempts. There is no spending gate. The server records IDs, provider, model, task profile, reference digests, state and any reported cost in SQLite. Output files live in the private home under `results/`. Queue shows the latest 100 receipts for the current browser project. A restored copy has its own ID. Save retrieved results to the project before moving devices. Run one server per data directory.
+
+An interrupted SpicyAPI job with a task ID can resume polling without a new submission. Other uncertain requests require checking the provider account before starting another job. No submission is retried automatically. Quotes and ceilings remain optional features of the separate CLI only.
 
 ## Open a production project
 

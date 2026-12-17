@@ -219,3 +219,6 @@ with sync_playwright() as pw:
 import backend
 backend.check()
 backend.browser_check()
+import generation
+generation.check()
+generation.browser_check()

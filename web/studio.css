@@ -130,3 +130,9 @@ body:has(dialog[open]){overflow:hidden}
 .prefFooter button{flex:none}
 body:has(#providers[open]){overflow:hidden}
 @media(max-width:365px){#providers .prefTabs button{font-size:12px;padding:6px}}
+.generate{display:flex;align-items:center;gap:12px;margin:12px 0;flex-wrap:wrap}
+.generate span{font-size:13px;color:var(--muted)}
+#analysis{min-height:240px}
+dialog.draft{padding:4%;max-width:760px;background:var(--paper);color:var(--ink)}
+.draft textarea{flex:1}
+#jobList article{background:var(--paper)}

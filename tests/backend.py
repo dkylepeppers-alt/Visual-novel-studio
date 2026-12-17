@@ -25,6 +25,13 @@ AUTH = {"Authorization": "Bearer " + TOKEN}
 
 @contextmanager
 def running(home):
+    with patch.dict(os.environ, VNS_KEY_FILE=str(Path(home)/"test-master.key")):
+        with serve(home) as url:
+            yield url
+
+
+@contextmanager
+def serve(home):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -75,14 +82,16 @@ def settings_check(base,home):
         return json.loads(response)
     payload["defaults"]["analysis"].update(provider="chatgpt",model="test-model")
     payload["defaults"]["prompts"].update(provider="claude",model="sonnet")
-    payload["defaults"]["session_cents"]=550
+    payload["defaults"]["concurrency"]=3
     saved=put()
     assert saved["profiles"]["custom_text"]["stored"]
+    assert b"demo-secret" not in (Path(home)/"providers.json").read_bytes()
+    assert (Path(home)/"providers.json").read_bytes().startswith(b"VNS1")
     assert stat.S_IMODE((Path(home)/"providers.json").stat().st_mode)==0o600
     assert b"demo-secret" not in call(api)
     put(409)
     payload.update(revision=1,keys={})
-    for field,value in [("session_cents",-1),("concurrency",0),("retries",999),("reference_limit",11)]:
+    for field,value in [("concurrency",0),("retries",999),("reference_limit",11)]:
         with patch.dict(payload["defaults"],{field:value}):
             put(422)
     for bad in ["http://example.org", "https://a:b@example.org","https://example.org?x=y"]:
@@ -220,7 +229,7 @@ def check():
             assert json.loads(call(url + "?revision=2", changed, method="PUT")) == saved
         with running(home) as base:
             api = base + "/api/projects"
-            assert json.loads(call(base+"/api/settings"))["defaults"]["session_cents"]==550
+            assert json.loads(call(base+"/api/settings"))["defaults"]["concurrency"]==3
             assert json.loads(call(api)) == [dict(saved, title="Revised")]
             assert call(api + "/" + key) == changed
             assert len(list(Path(home).rglob("project.json"))) == 2
@@ -252,8 +261,8 @@ def browser_check():
         page.fill('[name=prompts_model]',"sonnet")
         click("Images")
         page.select_option('[name=scenes_aspect]',"9:16")
-        click("Limits")
-        page.fill('[name=session_cents]',"1.25")
+        click("Jobs")
+        page.fill('[name=concurrency]',"2")
         click("Save settings")
         expect(page.locator("#providers [role=status]")).to_have_text("Settings saved")
         click("Connections")
@@ -268,8 +277,8 @@ def browser_check():
         expect(page.locator('[name=prompts_model]')).to_have_value("sonnet")
         click("Images")
         expect(page.locator('[name=scenes_aspect]')).to_have_value("9:16")
-        click("Limits")
-        expect(page.locator('[name=session_cents]')).to_have_value("1.25")
+        click("Jobs")
+        expect(page.locator('[name=concurrency]')).to_have_value("2")
         click("Close")
         click("Try demo")
         assert TOKEN not in page.url

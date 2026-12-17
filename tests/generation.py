@@ -1,0 +1,190 @@
+"""Real local HTTPS transport, synthetic provider responses and no vendor credentials."""
+import base64
+from contextlib import contextmanager
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+from threading import Thread
+import time
+from unittest.mock import patch
+from uuid import uuid4
+
+from PIL import Image
+import backend
+import studio_inference
+from studio_settings import Settings
+
+
+def png():
+    buf=BytesIO()
+    Image.new("RGB",(48,32),"blue").save(buf,"PNG")
+    return buf.getvalue()
+
+
+@contextmanager
+def local_provider():
+    received=[]
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+        def do_POST(self):
+            data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append((self.path,data,self.headers.get("Authorization")))
+            if self.path=="/v1/chat/completions":
+                result={"choices":[{"message":{"content":"A synthetic chapter."}}]}
+            else:
+                result={"data":[{"b64_json":base64.b64encode(png()).decode()}],"cost":"0.035"}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(result).encode())
+
+    with tempfile.TemporaryDirectory() as folder:
+        cert,key=[str(Path(folder)/f) for f in ("cert.pem","key.pem")]
+        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-keyout",key,
+                        "-out",cert,"-days","1","-subj","/CN=localhost","-addext","subjectAltName=IP:127.0.0.1"],
+                       capture_output=True,check=True)
+        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert,key)
+        with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server,patch.dict(os.environ,SSL_CERT_FILE=cert):
+            server.socket=ctx.wrap_socket(server.socket,server_side=True)
+            worker=Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+            try:
+                yield "https://127.0.0.1:%d/v1"%server.server_port,received
+            finally:
+                server.shutdown()
+                worker.join()
+
+
+def configure(base,endpoint):
+    url=base+"/api/settings"
+    data=json.loads(backend.call(url))
+    defaults=data["defaults"]
+    for key in ("analysis","prompts"):
+        defaults[key].update(provider="custom_text",model="fiction-text")
+    for key in ("references","scenes"):
+        defaults[key].update(provider="custom_image",model="fiction-image")
+    payload=dict(revision=data["revision"],defaults=defaults,
+                 endpoints={"custom_text":endpoint,"custom_image":endpoint},
+                 keys={"custom_text":"test-only","custom_image":"test-only"})
+    return json.loads(backend.call(url,json.dumps(payload).encode(),method="PUT"))
+
+
+def run(base,task,**extra):
+    url=base+"/api/jobs"
+    payload=dict(id=str(uuid4()),project="fixture",target="demo",task=task,text="Hello",revision=1)
+    payload.update(extra)
+    body=json.dumps(payload).encode()
+    backend.call(url,body,202)
+    backend.call(url,body,409)
+    for _ in range(200):
+        result=json.loads(backend.call(url+"/"+payload["id"]))
+        if result["state"]!="running":
+            return result
+        time.sleep(.03)
+    raise AssertionError("No job result")
+
+
+def check():
+    with tempfile.TemporaryDirectory() as home,local_provider() as (endpoint,calls):
+        initial=Settings().model_dump()
+        initial["keys"]["custom_text"]="old-key"
+        initial["endpoints"]["custom_text"]=endpoint
+        initial["defaults"].update(session_cents=0,project_cents=0)
+        path=Path(home)/"providers.json"
+        path.write_text(json.dumps(initial))
+        path.chmod(0o600)
+        with backend.running(home) as base:
+            assert b"old-key" not in path.read_bytes()
+            previous=json.loads(backend.call(base+"/api/settings"))
+            assert previous["profiles"]["custom_text"]["stored"]
+            settings=configure(base,endpoint)
+            assert "session_cents" not in settings["defaults"]
+            backend.call(base+"/api/jobs",b"{}",401,headers={})
+            assert run(base,"analysis")["text"]=="A synthetic chapter."
+            assert run(base,"prompts")["text"]=="A synthetic chapter."
+            result=run(base,"references",framing="face")
+            assert result["image"].startswith("data:image/png;base64,")
+            assert "head and bare shoulders" in calls[-1][1]["prompt"]
+            ref=dict(digest=hashlib.sha256(png()).hexdigest(),data=base64.b64encode(png()).decode())
+            scene=run(base,"scenes",text="@image1 a scene",references=[ref])
+            assert scene["cost"]=="0.035" and calls[-1][1]["input_references"]==[result["image"]]
+            assert all(auth=="Bearer test-only" for _,_,auth in calls)
+            assert run(base,"scenes",text="@image1")["state"]=="failed"
+            assert len(calls)==4
+        with backend.running(home) as base:
+            assert json.loads(backend.call(base+"/api/jobs/"+scene["id"]))["image"]==scene["image"]
+            assert len(json.loads(backend.call(base+"/api/jobs?project=fixture")))==5
+            assert b"test-only" not in path.read_bytes()
+            settings=json.loads(backend.call(base+"/api/settings"))
+            settings["defaults"]["references"].update(provider="spicy",model="demo/text-to-image")
+            backend.call(base+"/api/settings",json.dumps(dict(revision=1,defaults=settings["defaults"],
+                         endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
+            with patch.object(studio_inference,"call",side_effect=[{"taskId":"demo-task"},OSError()]) as api:
+                failed=run(base,"references",revision=2)
+                assert failed["remote"]=="demo-task" and failed["state"]=="failed"
+                assert api.call_count==2
+            with patch.object(studio_inference,"call",return_value={"state":"succeeded","output":{"assets":[{"url":"https://example.org/test.png"}]}}) as api, patch.object(studio_inference,"transfer",return_value=png()):
+                url=base+"/api/jobs/"+failed["id"]
+                backend.call(url+"/resume",status=202,method="POST")
+                for _ in range(100):
+                    job=json.loads(backend.call(url))
+                    if job["state"]!="running":
+                        break
+                    time.sleep(.03)
+                assert job["state"]=="complete"
+                assert api.call_count==1 and api.call_args.args[2].startswith("jobs/recordInfo")
+    print("PASS encrypted migration, local HTTPS inference, ordered references, deduplication, restart, resume")
+
+
+if __name__=="__main__":
+    check()
+
+
+def browser_check():
+    from playwright.sync_api import sync_playwright,expect
+    with tempfile.TemporaryDirectory() as home,local_provider() as (endpoint,calls),backend.running(home) as base,sync_playwright() as pw:
+        configure(base,endpoint)
+        browser=pw.chromium.launch()
+        page=browser.new_page(viewport={"width":360,"height":800})
+        errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.set_default_timeout(9000)
+        page.goto(base+"/#studio="+backend.TOKEN)
+        def click(name):
+            page.get_by_role("button",name=name,exact=True).first.click()
+        click("New story")
+        page.fill("#story","The pond was quiet.")
+        click("Plan scenes")
+        click("Story")
+        click("Analyze manuscript")
+        expect(page.locator("#analysis")).to_have_value("A synthetic chapter.",timeout=8500)
+        click("Save analysis")
+        click("Assets")
+        page.fill("#refname","Pond")
+        page.fill("#refPrompt","Moonlight")
+        click("Generate reference")
+        expect(page.locator("article img")).to_have_count(1,timeout=8500)
+        click("Scenes")
+        click("Edit scene")
+        click("Draft prompt")
+        expect(page.locator("#prompt")).to_have_value("A synthetic chapter.",timeout=8500)
+        click("Save scene")
+        click("Generate scene")
+        expect(page.locator("output")).to_contain_text("New take",timeout=8500)
+        click("More ▾")
+        click("History")
+        expect(page.locator("article img")).to_have_count(1)
+        expect(page.get_by_text("Select master",exact=True)).to_have_count(1)
+        click("More ▾")
+        click("Queue")
+        expect(page.locator("#jobList article")).to_have_count(4)
+        assert len(calls)==4 and not errors,errors
+        browser.close()
+    print("PASS browser to local HTTPS provider, analysis, prompt, asset, take, receipts")

@@ -6,8 +6,17 @@
 
 1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Provider settings** in Library. Inside a project, use **More → Settings → Provider settings**.
 2. In **Connections**, select ChatGPT, Claude or Grok CLI. Sign in with the indicated command in the same Debian environment and user account that runs Studio. Choose **Test connection**. For an API provider, enter the key or use an environment variable, save, then test.
-3. In **Text**, choose providers and models separately for analysis and prompt writing. In **Images**, set reference and scene profiles, resolution and framing. Use **Limits** for concurrency, retries and USD defaults. Tap **Save settings**. These preferences apply across projects.
-4. Connection checks do not generate content. Keep using the existing [manual or CLI workflow](TOOLS.md) for rendering. See [account and key details](TOOLS.md#provider-settings).
+3. In **Text**, choose providers and models separately for analysis and prompt writing. In **Images**, set reference and scene profiles, resolution and framing. Use **Jobs** for concurrency and status-check retries. Tap **Save settings**. These preferences apply across projects.
+4. Connection checks do not generate content. Back up the [encryption key](TOOLS.md#protecting-settings) separately.
+
+## Generate from your phone
+
+- **Story → Analyze manuscript** sends the manuscript to the selected text profile. Edit the notes and tap **Save analysis**.
+- **Assets → Generate reference** uses the reference name, prompt and framing. The default SpicyAPI reference model takes text only.
+- **Scenes → Editor → Draft prompt** sends the passage, scene title, notes and binding labels. Edit the result. **Generate scene** sends the current prompt and ordered reference images. The default Seedream edit model needs at least one bound reference. Use matching @image1, @image2 tags.
+- **More → History** lets you choose a generated take as master. **More → Queue** shows recent jobs. Use **Open result** if you navigated away, already had text or lost the connection. For a known SpicyAPI task, **Resume download** checks the same task again.
+
+Generation starts on tap without a spending check. Some providers charge for each request. Save a new disk revision to include the updated project in your disk backup.
 
 ## Try browser-only mode on Android
 

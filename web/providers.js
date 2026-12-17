@@ -44,7 +44,7 @@ export async function showProviders(api){
  function render(){
   const d=state.defaults
   dialog.innerHTML=`<div class=prefBar><h2>Providers</h2><button id=leave>Close</button></div>
-  <div class=prefTabs>${['Connections','Text','Images','Limits'].map(x=>`<button data-tab="${x}">${x}</button>`).join('')}</div>
+  <div class=prefTabs>${['Connections','Text','Images','Jobs'].map(x=>`<button data-tab="${x}">${x}</button>`).join('')}</div>
   <div class=prefScroll>
   <div data-pane=Connections>
   ${select('connection','Connection',Object.keys(profiles),current)}
@@ -61,14 +61,12 @@ export async function showProviders(api){
   ${select('face','Facial framing',['head and bare shoulders','head and shoulders','close-up'],d.face)}
   ${select('figure','Figure framing',['knees up','waist up','full length'],d.figure)}
   ${number('reference_limit','Maximum reference images',d.reference_limit,1,10)}</section></div>
-  <div data-pane=Limits>
-  <p>Automatic spending is off. These defaults are for Studio jobs. They do not restrict the separate command-line renderer.</p>
+  <div data-pane=Jobs>
+  <p>Generate starts a provider request immediately. Costs are informational. Retry settings apply to status checks only.</p>
   ${number('concurrency','Concurrent jobs',d.concurrency,1,16)}
   ${number('retries','Retry limit',d.retries,0,10)}
-  ${number('session_cents','Session limit (USD)',d.session_cents/100,0,1000000,0.01)}
-  ${number('project_cents','Project limit (USD)',d.project_cents/100,0,1000000,0.01)}
-  <p>Zero allows no paid jobs.</p></div>
-  <p>Defaults apply across this server. Analysis and rendering from the browser are not enabled yet.</p>
+  </div>
+  <p>Defaults apply across this server. Saved API keys are encrypted on disk.</p>
   </div><div class=prefFooter><span role=status></span><button id=savePrefs class=primary>Save settings</button></div>`
   showTab(tab)
   showConnection()
@@ -127,7 +125,7 @@ export async function showProviders(api){
     }
    }else{
     const el=input(name)
-    defaults[name]=name.endsWith('_cents')?Math.round(el.valueAsNumber*100):el.type==='number'?el.valueAsNumber:el.value
+    defaults[name]=el.type==='number'?el.valueAsNumber:el.value
    }
   }
   return {revision:state.revision,defaults,keys,endpoints}
@@ -137,7 +135,7 @@ export async function showProviders(api){
   if(!busy&&(!dirty||confirm('Discard unsaved provider settings?')))dialog.close()
  }
  dialog.oncancel=e=>{e.preventDefault();close()}
- dialog.onclose=()=>dialog.remove()
+ const closed=new Promise(resolve=>{dialog.onclose=()=>{dialog.remove();resolve()}})
  dialog.oninput=e=>{
   if(e.target.name==='connection')return
   dirty=true
@@ -185,4 +183,5 @@ export async function showProviders(api){
  render()
  document.body.append(dialog)
  dialog.showModal()
+ return closed
 }

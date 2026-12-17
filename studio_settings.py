@@ -9,8 +9,9 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
+from studio_vault import MAGIC, seal, unseal
 from studio_accounts import COMMANDS, check_account
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 BUILTINS = {
     "nano": ("https://api.nano-gpt.com/api/v1", "NANOGPT_API_KEY"),
@@ -52,8 +53,7 @@ class Defaults(Strict):
     reference_limit: int = Field(default=10, ge=1, le=10)
     concurrency: int = Field(default=1, ge=1, le=16)
     retries: int = Field(default=0, ge=0, le=10)
-    session_cents: int = Field(default=0, ge=0, le=100000000)
-    project_cents: int = Field(default=0, ge=0, le=100000000)
+
 
 
 class Settings(Strict):
@@ -117,6 +117,9 @@ class Preferences:
     def __init__(self, home, write):
         self.file = home / "providers.json"
         self.write = write
+        with self.lock():
+            if self.file.exists():
+                self.read(migrate=True)
 
     @contextmanager
     def lock(self):
@@ -124,14 +127,24 @@ class Preferences:
             fcntl.flock(stream, fcntl.LOCK_EX)
             yield
 
-    def read(self):
+    def read(self, migrate=False):
         if not self.file.exists():
             return Settings()
         if self.file.is_symlink() or self.file.stat().st_mode & 0o077:
             raise HTTPException(500, "Check providers.json permissions. Use mode 600.")
         try:
-            return Settings.model_validate_json(self.file.read_bytes())
-        except ValidationError:
+            raw = self.file.read_bytes()
+            if raw.startswith(MAGIC):
+                return Settings.model_validate_json(unseal(raw))
+            if not migrate:
+                raise ValueError
+            data = json.loads(raw)
+            for field in ("session_cents", "project_cents"):
+                data.get("defaults", {}).pop(field, None)
+            settings = Settings.model_validate(data)
+            self.write(self.file, seal(settings.model_dump_json().encode()))
+            return settings
+        except (ValueError, TypeError, AttributeError, RecursionError):
             raise HTTPException(500, "Invalid server preferences. Check providers.json.") from None
 
     def update(self, raw):
@@ -158,7 +171,7 @@ class Preferences:
                     new.keys[name] = old.keys[name]
             new.keys = {k:v for k,v in new.keys.items() if v}
             new.revision += 1
-            self.write(self.file, new.model_dump_json(indent=2).encode())
+            self.write(self.file, seal(new.model_dump_json().encode()))
             return new.public()
 
     def discover(self, name, revision):

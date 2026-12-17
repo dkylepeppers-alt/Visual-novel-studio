@@ -1,3 +1,4 @@
+import {generateButton,monitor,receipts,submit} from './generation.js'
 import {showProviders} from './providers.js'
 import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe} from './workspace.js'
 const $=s=>document.querySelector(s)
@@ -7,7 +8,7 @@ const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label clas
 const uid=()=>crypto.randomUUID()
 let db,p,view='Library',idx=0,books=[],timer,dirty=false
 // The launch secret stays in this tab, outside IndexedDB and project exports.
-let server=null
+let server=null,settings=null
 function diskLink(){
  return JSON.parse(sessionStorage.getItem('vns.disk.'+p.key)||'null')
 }
@@ -108,6 +109,7 @@ async function open(){
   }
   catch{toast('Browser only. Reopen the latest server link to connect.')}
  }
+ if(server)await refreshSettings()
  await library()
  if('serviceWorker' in navigator){
   const updating=!!navigator.serviceWorker.controller
@@ -149,14 +151,14 @@ function check(q){
  if(!Array.isArray(q.queue))throw Error('Invalid queue')
  if(images(q).some(x=>x.sha256!=null&&!/^[0-9a-f]{64}$/.test(x.sha256)))throw Error('Invalid image hash')
 }
-async function save(q,media=[]){
+async function save(q,media=[],preserveDraft=false){
  check(q)
  const tx=db.transaction(['projects','media'],'readwrite'),s=tx.objectStore('projects')
  const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error||Error('Storage full'))})
  const old=await request(s.get(q.key))
  if((old?.rev??0)!==q.rev)throw Error('Changed in another tab. Reload before saving.')
  media.forEach(x=>tx.objectStore('media').put(x))
- q.rev++;s.put(q);await done;p=q;dirty=false
+ q.rev++;s.put(q);await done;p=q;if(!preserveDraft)dirty=false
  for(const x of media)if(!urls.get(x.sha256))urls.set(x.sha256,URL.createObjectURL(x.blob))
  toast('Saved on this device')
 }
@@ -217,12 +219,17 @@ function inputs(f){
  return f.inputs.map((i,j)=>`<div class=row><b>@image${j+1} · ${esc(i.asset)}</b> ${esc(i.role)} ${btn('unbind','Remove',j)}</div>`).join('')+
  '<select id=asset>'+p.assets.map(a=>`<option value="${esc(a.id)}">${esc(a.label||a.id)}</option>`).join('')+'</select><div class=row><select id=role>'+['Identity','Wardrobe','Location','Prop','Pose','Proportions','Lighting'].map(x=>'<option>'+x+'</option>').join('')+'</select>'+btn('bind','Add reference')+'</div>'
 }
+async function refreshSettings(){
+ try{settings=await (await api('settings')).json()}
+ catch(e){settings=null;toast(e.message)}
+}
 function scene(f){
  const [a,b]=f.source_lines
  return `<section><small>Manuscript · lines ${esc(a)}–${esc(b)}</small><div class=prose>${esc(p.manuscript.split(/\r?\n/).slice(a-1,b).join('\n'))}</div>
  ${photo(f.master,f.title)}${refs(f)}<label>Scene title<input id=title value="${esc(f.title)}"></label>
  <label>Prompt · describe each visible face’s expression<textarea id=prompt>${esc(f.prompt)}</textarea></label>
  <label>Notes<textarea id=notes>${esc(f.notes)}</textarea></label>
+ ${settings?`<p>Draft sends passage, title, notes and reference labels. Generate sends the current prompt and bound images.</p>${generateButton('prompts',settings)}${generateButton('scenes',settings)}`:''}
  <label>New take · optional, up to 25 MB<input type=file id=image accept="image/png,image/jpeg,image/webp"></label>
  <div class=row>${btn('save','Save scene','','primary')}${btn('copy','Copy prompt')}${btn('queue','Save & queue')}</div>
  <p>First take becomes the master. Later takes stay unselected until you choose one in History.</p></section>
@@ -244,6 +251,9 @@ function draw(){
  if(view==='Story'){
   const words=p.manuscript.match(/\S+/g)?.length||0
   html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>
+   ${settings?`<section><h2>Story analysis</h2><p>Send the complete manuscript to the selected text provider.</p>
+    ${generateButton('analysis',settings)}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
+    ${btn('saveAnalysis','Save analysis')}</section>`:''}
    <details class=outline><summary>Scene index</summary>
    ${p.frames.map(x=>btn('edit',x.id+' · '+x.title,x.id)).join('')||'No scenes yet.'}</details>
    <div class="reader source">${esc(p.manuscript)}</div>`
@@ -273,8 +283,10 @@ function draw(){
   else if(view==='Scenes')html+=scene(f)
   else html+=(f.takes.length>1?btn('compare','Compare takes','','primary'):'')+'<div class=grid>'+f.takes.map((t,i)=>`<article>${photo(t.image,t.version)}<h3>${esc(t.version)}</h3>${f.selected===t.version?'Selected':btn('select','Select master',i)} ${btn('approve','Record approval',i)}<p>${esc(t.approvedAt)}</p></article>`).join('')+'</div>'+(f.takes.length?'':'No recorded takes.')
  }
- if(view==='Assets')html+='<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+'</section><div class=grid>'+p.assets.map(a=>`<article>${photo(a,a.label||a.id)}<h3>${esc(a.label||a.id)}</h3>Used in ${p.frames.filter(x=>x.inputs.some(i=>i.asset===a.id)).map(x=>esc(x.id)).join(', ')||'no scenes'}</article>`).join('')+'</div>'
- if(view==='Queue')html+=`<p>${esc(p.provider)} · Local planning only. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
+ if(view==='Assets')html+='<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+(settings?`<label>Reference prompt<textarea id=refPrompt></textarea></label>
+ <label>Framing<select id=framing><option value=free>Use prompt</option><option value=face>Face</option><option value=figure>Figure</option></select></label>${generateButton('references',settings)}`:'')+'</section><div class=grid>'+p.assets.map(a=>`<article>${photo(a,a.label||a.id)}<h3>${esc(a.label||a.id)}</h3>Used in ${p.frames.filter(x=>x.inputs.some(i=>i.asset===a.id)).map(x=>esc(x.id)).join(', ')||'no scenes'}</article>`).join('')+'</div>'
+ if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
+ if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+problems(x).join(' · ')+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
  if(view==='Settings'&&!server)html+='<p>For provider settings, start studio_server.py and open its private link.</p>'
@@ -287,6 +299,7 @@ function draw(){
    <p>Disk saves include embedded images. No provider requests are made.</p></section>`
  }
  $('main').innerHTML=html
+ if(view==='Queue'&&server)receipts(api,p,btn).catch(e=>toast(e.message))
 }
 async function imageData(blob){
  if(!['image/png','image/jpeg','image/webp'].includes(blob.type)||blob.size>25000000)throw Error('Use PNG, JPEG or WebP up to 25 MB')
@@ -346,13 +359,110 @@ function preview(){
  const n=passages().length
  $('#count').textContent=n?n+' draft scene'+(n===1?'':'s'):'Add story text to plan scenes.'
 }
+async function assetBytes(asset){
+ const rec=await request(db.transaction('media').objectStore('media').get(asset.sha256))
+ if(!rec||!['image/png','image/jpeg','image/webp'].includes(rec.blob.type))throw Error('Bind local PNG, JPEG or WebP references first.')
+ return {digest:asset.sha256,data:(await dataURL(rec.blob)).split(',')[1]}
+}
+function reviewText(result){
+ const dialog=document.createElement('dialog')
+ dialog.className='draft'
+ dialog.innerHTML='<h2>Review draft</h2><textarea aria-label="Generated draft"></textarea><div class=row><button>Close</button><button class=primary>Use draft</button></div>'
+ const field=dialog.querySelector('textarea')
+ field.value=result.text
+ dialog.querySelector('button').onclick=()=>dialog.close()
+ dialog.querySelector('.primary').onclick=()=>{
+  const index=p.frames.findIndex(f=>f.id===result.target)
+  if(result.task==='prompts'&&index<0){dialog.close();toast('Scene no longer available.');return}
+  if(result.task==='prompts')idx=index
+  view=result.task==='analysis'?'Story':'Scenes'
+  draw()
+  const target=$(view==='Story'?'#analysis':'#prompt')
+  target.value=field.value
+  dirty=true
+  dialog.close()
+  target.focus()
+ }
+ dialog.onclose=()=>dialog.remove()
+ document.body.append(dialog)
+ dialog.showModal()
+}
+async function registerImage(result){
+ const q=structuredClone(p)
+ const match=result.image.match(DATA)
+ if(!match)throw Error('Invalid generated image.')
+ const {ref,media}=await imageData(new Blob([decode(match[2])],{type:match[1]}))
+ if(result.task==='references'){
+  if(!q.assets.some(a=>a.job===result.id))q.assets.push({id:'R'+uid(),label:result.target,job:result.id,...ref})
+  else{toast('Reference already saved.');return}
+ }else{
+  const frame=q.frames.find(f=>f.id===result.target)
+  if(!frame)throw Error('Scene no longer available.')
+  if(frame.takes.some(t=>t.job===result.id)){toast('Take already saved.');return}
+  let n=1
+  while(frame.takes.some(t=>t.version==='v'+n))n++
+  frame.takes.push({version:'v'+n,image:ref,job:result.id})
+ }
+ await save(q,[media],true)
+ if(view==='History')draw()
+ if(view==='Assets'){
+  const values=['#refname','#refPrompt','#framing'].map(id=>[id,$(id)?.value])
+  draw()
+  for(const [id,value] of values)if($(id))$(id).value=value
+ }
+ toast(result.task==='references'?'Reference added to Assets.':'New take in History. Master unchanged.')
+}
 async function act(action,id,blob){
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
   action='choose'
   id=String(idx+id)
  }
- if(action==='providers')return showProviders(api)
+ if(action==='providers'){
+  await showProviders(api)
+  await refreshSettings()
+  if(p&&view==='Settings')draw()
+  return
+ }
+ if(action==='jobs')return receipts(api,p,btn)
+ if(action==='generate'){
+  if(!settings)return
+  const key=p.key,frame=p.frames[idx],field=id==='analysis'?'#analysis':id==='prompts'?'#prompt':null
+  const original=field?$(field).value:null
+  const job=await submit(api,p,frame,id,settings,assetBytes)
+  toast('Started. Results are available in Queue.')
+  monitor(api,job,result=>run('received','',{result,key,field,original}),toast)
+  return
+ }
+ if(action==='saveAnalysis'){
+  const copy=structuredClone(p)
+  copy.analysis=$('#analysis').value
+  await save(copy)
+  return
+ }
+ if(action==='resume'){
+  await api('jobs/'+id+'/resume','POST')
+  toast('Resuming the existing task.')
+  monitor(api,id,result=>run('received','',{result,key:result.project}),toast)
+  return
+ }
+ if(action==='received'||action==='retrieve'){
+  const result=action==='received'?blob.result:await (await api('jobs/'+id)).json()
+  if(!p||result.project!==p.key||result.state!=='complete'){toast('Result saved in the original project’s Queue.');return}
+  if(view==='Queue')receipts(api,p,btn).catch(e=>toast(e.message))
+  if(result.text){
+   if(blob?.field&&$(blob.field)&&$(blob.field).value===blob.original&&
+     (result.task==='analysis'||p.frames[idx]?.id===result.target)&&!blob.original){
+    $(blob.field).value=result.text
+    dirty=true
+    toast('Draft ready. Review and save it.')
+   }else if(action==='retrieve')reviewText(result)
+   else toast('Draft ready in Queue. Your edits are unchanged.')
+   return
+  }
+  await registerImage(result)
+  return
+ }
  if(action==='compare'){compare(p.frames[idx],photo);return}
  if(action==='diskList')return diskList()
  if(action==='diskSave'||action==='diskFork')return diskSave(action==='diskFork')
@@ -403,7 +513,7 @@ async function act(action,id,blob){
   await save(q,media)
   if(action==='queue')view='Queue'
  }else{
-  if(dirty&&!confirm('Discard unsaved scene changes?')){if($('#choose'))$('#choose').value=idx;return}
+  if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
   if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id}
   if(action==='open'){p=books.find(b=>b.key===id);view='Reader'}
@@ -440,7 +550,7 @@ async function act(action,id,blob){
    if(action==='approve'){
     if(!confirm('Record your approval of '+f.id+' '+t.version+'?'))return
     t.approvedAt=date
-   }else{f.master=t.image;f.selected=t.version}
+   }else{f.master=t.image;f.selected=t.version;q.queue=q.queue.filter(key=>key!==f.id)}
    ;(f.decisions??=[]).push({action,version:t.version,date})
    await save(q)
   }
@@ -471,7 +581,10 @@ onSceneSwipe(delta=>{
 document.onclick=e=>{
  if(e.target.matches('main img.shot')){previewImage(e.target);return}
  const b=e.target.closest('[data-act]')
- if(b)run(b.dataset.act,b.dataset.id)
+ if(b?.dataset.act==='generate'){
+  b.disabled=true
+  run('generate',b.dataset.id).finally(()=>{b.disabled=false})
+ }else if(b)run(b.dataset.act,b.dataset.id)
 }
 document.onkeydown=e=>{
  if(['Enter',' '].includes(e.key)&&e.target.matches('main img.shot')){
@@ -481,7 +594,7 @@ document.onkeydown=e=>{
 }
 document.oninput=e=>{
  if(['story','split'].includes(e.target.id))preview()
- if(['title','prompt','notes','image'].includes(e.target.id))dirty=true}
+ if(['analysis','title','prompt','notes','image'].includes(e.target.id))dirty=true}
 document.onchange=e=>{
  const t=e.target
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.files[0]);t.value=''}
