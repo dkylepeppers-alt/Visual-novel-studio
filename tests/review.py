@@ -64,7 +64,7 @@ with sync_playwright() as pw:
                entities=entities,timeline=timeline,
                conflicts=[dict(id='CONFLICT001',reason='Unexplained change',passage='P000005',name='Key',field='owner',previous='P000003')])
     draft['options']['categories']=['character','object','event']
-    restore(dict(project,structure=s,productionDraft=draft),'draft.json')
+    restore(dict(project,title='Reviewed copy',structure=s,productionDraft=draft),'draft.json')
 
     # Preview, then apply with the revision check.
     click('Story')
@@ -154,7 +154,8 @@ with sync_playwright() as pw:
     t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
     c.set_offline(True)
     t.reload()
-    click('Open story')
+    # The library also holds the outline-only copy. Open the reviewed one by title.
+    click('Open story',t.locator('article',has_text='Reviewed copy'))
     click('Assets')
     expect(t.locator('#rec-CHAR001')).to_contain_text('approved')
     t.locator('#rec-CHAR001 summary').click()
