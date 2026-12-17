@@ -433,6 +433,67 @@ def legacy_svg(home):
     print("PASS legacy SVG stays embedded; new SVG uploads are refused")
 
 
+def review_fixes(home):
+    """Malformed records, mismatched metadata, unchanged saves, older projects and interrupted refreshes."""
+    with running(home) as base:
+        api = base + "/api/projects"
+        data = project()
+        data["key"] = "review-key"
+        saved, _ = save(api, data, blobs())
+        key = saved["id"]
+        token = lambda: reserve(api, key, blobs())["token"]
+        for bad in ({"sha256": "not-hex", "type": "image/png", "bytes": 1}, {"src": 7}):
+            broken = dict(data, assets=data["assets"] + [{"id": "RX", **bad}])
+            call(f"{api}/{key}?revision=1&token={token()}", json.dumps(broken).encode(), 422, method="PUT")
+        for field, value in (("bytes", len(A) + 1), ("type", "image/jpeg")):
+            wrong = json.loads(json.dumps(data))
+            wrong["frames"][0]["takes"][1]["image"][field] = value  # a repeated reference to A
+            call(f"{api}/{key}?revision=1&token={token()}", json.dumps(wrong).encode(), 422, method="PUT")
+        # Saving an unchanged snapshot keeps the revision but refreshes jobs that changed on the server.
+        with closing_db(home) as db, db:
+            db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs,error)
+                       VALUES('job-late','review-key','F001','scenes','spicy','m',2,'failed','s','{}','[]','Refused')""")
+        again, _ = save(api, data, blobs(), key, 1)
+        assert again["revision"] == 1
+        assert json.loads((Path(home) / "projects" / key / "jobs/job-late.json").read_text())["state"] == "failed"
+    # A project saved before Phase 1B has no recorded browser key. Startup recovers it from its revisions.
+    store = studio.Projects(home)
+    old = dict(project(), key="pre-1b-key", assets=[], frames=[], storyboard={})
+    raw = json.dumps(old).encode()
+    legacy = "00000000-0000-4000-8000-0000000000aa"
+    store.write(store.folder(legacy) / "revisions" / sha(raw) / "project.json", raw)
+    with closing_db(home) as db, db:
+        db.execute("INSERT INTO projects VALUES (?,?,?,?)", (legacy, "Before 1B", 1, sha(raw)))
+        db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs)
+                   VALUES('job-old','pre-1b-key','F001','scenes','spicy','m',1,'complete','s','{}','[]')""")
+    with running(home):
+        pass
+    assert (store.folder(legacy) / "jobs/job-old.json").exists()
+    # A refresh interrupted after some files were replaced resumes on restart without calling them conflicts.
+    data["frames"][0]["prompt"] = "Changed before the interruption"
+    data["frames"][1]["prompt"] = "Also changed"
+    written = []
+    real = studio_disk.Disk.replace
+
+    def stop_after_one(self, root, target, content, baseline):
+        if written:
+            raise OSError("server stopped")
+        written.append(target)
+        return real(self, root, target, content, baseline)
+
+    tok = store.disk.reserve(studio.UUID(key), [{"sha256": sha(b), "bytes": len(b)} for b in blobs()])["token"]
+    with patch.object(studio_disk.Disk, "replace", stop_after_one):
+        assert store.save(json.dumps(data).encode(), studio.UUID(key), 1, tok)["revision"] == 2
+    assert len(written) == 1
+    with running(home) as base:
+        conflicts = json.loads(call(f"{base}/api/projects/{key}/storage"))["conflicts"]
+    assert conflicts == [], conflicts
+    folder = store.folder(key)
+    assert (folder / "scenes/F001/prompt.md").read_text() == "Changed before the interruption"
+    assert (folder / "scenes/F002/prompt.md").read_text() == "Also changed"
+    print("PASS review fixes: malformed records, metadata checks, unchanged-save refresh, key backfill, resumed refresh")
+
+
 def check():
     with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, VNS_KEY_FILE=str(Path(home) / "k")):
         key = media_and_reservations(home)
@@ -441,6 +502,8 @@ def check():
         external_edits(home, key, revision)
         interruptions(home, key)
         legacy_svg(home)
+    with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, VNS_KEY_FILE=str(Path(home) / "k")):
+        review_fixes(home)
 
 
 def browser_check():
@@ -510,6 +573,18 @@ def browser_check():
             assert not t.evaluate("document.documentElement.scrollWidth>innerWidth"), width
         # A second device opens the copy: text first, then the images download into IndexedDB.
         u = page()
+        # Downloads fail on this device, so a portable export must refuse rather than drop images.
+        u.route("**/api/projects/*/media/*", lambda r: r.abort() if r.request.method == "GET" else r.continue_())
+        u.locator("summary").click()
+        click(u, "List disk projects")
+        u.get_by_role("button", name="Open copy").first.click()
+        expect(u.locator("h1")).to_have_text("Storyboard")
+        expect(u.locator("output")).to_contain_text("could not be downloaded")
+        click(u, "More ▾")
+        click(u, "Export project")
+        expect(u.locator("output")).to_contain_text("Some images are not on this device yet")
+        u.unroute("**/api/projects/*/media/*")
+        u.goto(base + "/#studio=" + backend.TOKEN)
         u.locator("summary").click()
         click(u, "List disk projects")
         u.get_by_role("button", name="Open copy").first.click()

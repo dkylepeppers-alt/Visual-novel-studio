@@ -172,15 +172,19 @@ class Projects:
                         self.disk.verify(db, key, data, token)
                         self.disk.remember(db, key, data)
                         if not new and digest == current:
+                            # Unchanged revision. Still refresh projections below: jobs and analysis may have moved on.
                             self.disk.release(db, token)
-                            return {"id": str(key), "revision": rev}
-                        if new:
-                            self.write(self.folder(key) / "manuscript/original.md", data["manuscript"].encode())
-                        path = self.folder(key) / "revisions" / digest / "project.json"
-                        self.write(path, raw)
-                        db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?,?)",
-                                   (str(key), data["title"], rev + 1, digest))
-                        self.disk.release(db, token)
+                            result = {"id": str(key), "revision": rev}
+                        else:
+                            if new:
+                                self.write(self.folder(key) / "manuscript/original.md", data["manuscript"].encode())
+                            path = self.folder(key) / "revisions" / digest / "project.json"
+                            self.write(path, raw)
+                            db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?,?)",
+                                       (str(key), data["title"], rev + 1, digest))
+                            db.execute("INSERT OR IGNORE INTO key_scans VALUES (?,?)", (str(key), digest))
+                            self.disk.release(db, token)
+                            result = {"id": str(key), "revision": rev + 1}
                 except HTTPException:
                     # An aborted save gives up its reservation. A retry reserves again.
                     with db:
@@ -191,7 +195,7 @@ class Projects:
             except Exception:
                 # Published. Startup and the next save regenerate projections.
                 pass
-        return {"id": str(key), "revision": rev + 1}
+        return result
 
 
 async def image(request):

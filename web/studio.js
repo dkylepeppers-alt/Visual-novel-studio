@@ -93,7 +93,12 @@ async function diskMedia(id,key){
    tx.objectStore('media').put({sha256,blob})
    await new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error)})
    urls.set(sha256,URL.createObjectURL(blob))
-   if(p?.key===key&&!dirty&&!$('dialog[open]'))redraw()
+   if(p?.key===key&&!dirty&&!$('dialog[open]')){
+    // Reference fields are not tracked by dirty. Keep what is being typed across the redraw.
+    const kept=['#refname','#refPrompt','#framing'].map(id=>[id,$(id)?.value])
+    redraw()
+    for(const [id,value] of kept)if($(id)&&value!=null)$(id).value=value
+   }
   }catch{failed++}
  }
  if(failed)toast(failed+' image'+(failed===1?'':'s')+' could not be downloaded. Check Disk storage.')
@@ -703,6 +708,9 @@ async function exported(disk=false){
   if(f.master)mark(f.master={...f.master})
   ;(f.takes||[]).forEach(t=>mark(t.image={...t.image}))
  })
+ // A portable file must carry every image it lists. Images still downloading after Open copy are not here yet.
+ if(!disk&&images(q).some(x=>x.sha256&&!x.src&&!seen.has(x.sha256)&&RASTER.has(x.type)))
+  throw Error('Some images are not on this device yet. Wait for Open copy to finish downloading them, then export again.')
  const json=JSON.stringify(q);let last=0
  for(const m of json.matchAll(new RegExp('__vns_'+nonce+'_([0-9a-f]{64})__','g'))){
   if(!cache.has(m[1])){

@@ -301,6 +301,11 @@ class Disk:
                 project TEXT, digest TEXT, size INTEGER, mtime INTEGER, PRIMARY KEY(project, digest))""")
             db.execute("""CREATE TABLE IF NOT EXISTS projection_files(
                 project TEXT, path TEXT, digest TEXT, PRIMARY KEY(project, path))""")
+            # Digests Studio is about to write, committed before any replacement. After an interrupted refresh,
+            # a file that matches its intent is Studio's own write, not an external edit.
+            db.execute("""CREATE TABLE IF NOT EXISTS projection_intents(
+                project TEXT, path TEXT, digest TEXT, PRIMARY KEY(project, path))""")
+            db.execute("CREATE TABLE IF NOT EXISTS key_scans(project TEXT, digest TEXT, PRIMARY KEY(project, digest))")
             db.execute("""CREATE TABLE IF NOT EXISTS projection_conflicts(
                 project TEXT, path TEXT, change TEXT, found TEXT, baseline TEXT, detected TEXT,
                 PRIMARY KEY(project, path))""")
@@ -393,7 +398,10 @@ class Disk:
 
     def verify(self, db, key, data, token):
         """Called by Projects.save under the project lock before publishing."""
-        needed = media_digests(data)
+        try:
+            needed = media_digests(data)
+        except (ValueError, TypeError, KeyError, AttributeError, binascii.Error):
+            raise HTTPException(422, "Check the project's image records.") from None
         if not needed:
             return
         if not token:
@@ -404,6 +412,16 @@ class Disk:
         missing = [d for d in needed if not self.intact(db, key, d)]
         if missing:
             raise HTTPException(409, f"{len(missing)} image(s) are not on disk yet. Save again to upload them.")
+        # Every record, repeats included, must describe the file it names, or a standalone restore would refuse it.
+        for image in images(data):
+            digest = image.get("sha256")
+            if digest not in needed or "src" in image:
+                continue
+            path = self.media(key, digest)
+            with open(path, "rb") as stream:
+                kind = sniff(stream.read(16))
+            if image.get("bytes") != path.stat().st_size or image.get("type") != kind:
+                raise HTTPException(422, "An image's size or type does not match its file.")
 
     @staticmethod
     def release(db, token):
@@ -438,12 +456,13 @@ class Disk:
             revision = self.store.current(db, key)[0]
             unused = self.unused(db, key)
             conflicts = self.conflicts(db, key)
-        media = [p for p in (folder / "media").glob("*") if HEX.match(p.name)] if (folder / "media").is_dir() else []
-        revisions = list((folder / "revisions").glob("*/project.json"))
-        return {"revision": revision, "revisions": len(revisions), "media": len(media),
-                "bytes": sum(p.stat().st_size for p in [*media, *revisions]),
-                "unused": unused, "unused_bytes": sum(self.media(key, d).stat().st_size for d in unused),
-                "conflicts": conflicts}
+            # Collection takes the same lock, so these files stay put while they are measured.
+            media = [p for p in (folder / "media").glob("*") if HEX.match(p.name)] if (folder / "media").is_dir() else []
+            revisions = list((folder / "revisions").glob("*/project.json"))
+            size = sum(p.stat().st_size for p in [*media, *revisions])
+            unused_size = sum(self.media(key, d).stat().st_size for d in unused)
+        return {"revision": revision, "revisions": len(revisions), "media": len(media), "bytes": size,
+                "unused": unused, "unused_bytes": unused_size, "conflicts": conflicts}
 
     def collect(self, key, revision):
         with self.store.lock(key), closing(self.store.connect()) as db, db:
@@ -475,6 +494,15 @@ class Disk:
                 files = build(self.store, key, raw, data, db)
                 base = {r[0]: r[1] for r in db.execute(
                     "SELECT path,digest FROM projection_files WHERE project=?", (str(key),))}
+                intents = {r[0]: r[1] for r in db.execute(
+                    "SELECT path,digest FROM projection_intents WHERE project=?", (str(key),))}
+            # Resume an interrupted refresh: a file holding the bytes Studio meant to write is Studio's.
+            for path, digest in intents.items():
+                current = file_digest(root / path)
+                if current is not None and current == digest:
+                    base[path] = digest
+                elif current is None and digest is None:
+                    base.pop(path, None)
             for path in files:
                 assert ".." not in path.split("/") and not path.startswith("/")
             found = {}
@@ -496,27 +524,38 @@ class Disk:
                 changes.append(("INSERT OR REPLACE INTO projection_files VALUES (?,?,?)", (str(key), path, digest)))
                 changes.append(("DELETE FROM projection_conflicts WHERE project=? AND path=?", (str(key), path)))
 
+            writes, removals = [], []
             for path, content in files.items():
                 target, want = root / path, sha(content)
                 current = file_digest(target)
                 if path in base and current != base[path]:
                     conflict(path, "edited" if current else "deleted", current)
-                    continue
-                if path not in base and current is not None and current != want:
+                elif path not in base and current is not None and current != want:
                     conflict(path, "unknown", current)
-                    continue
-                if current == want:
-                    clean(path, want)
-                    continue
-                if self.replace(root, target, content, base.get(path)):
+                elif current == want:
                     clean(path, want)
                 else:
-                    conflict(path, "edited", file_digest(target))
+                    writes.append((path, content, want))
             for path in set(base) - set(files):
                 current = file_digest(root / path)
                 if current is None:
                     changes.append(("DELETE FROM projection_files WHERE project=? AND path=?", (str(key), path)))
-                elif current == base[path] and self.remove(root, root / path, base[path]):
+                elif current == base[path]:
+                    removals.append(path)
+                else:
+                    conflict(path, "edited", current)
+            with closing(self.store.connect()) as db, db:
+                db.execute("DELETE FROM projection_intents WHERE project=?", (str(key),))
+                db.executemany("INSERT INTO projection_intents VALUES (?,?,?)",
+                               [(str(key), path, want) for path, _, want in writes] +
+                               [(str(key), path, None) for path in removals])
+            for path, content, want in writes:
+                if self.replace(root, root / path, content, base.get(path)):
+                    clean(path, want)
+                else:
+                    conflict(path, "edited", file_digest(root / path))
+            for path in removals:
+                if self.remove(root, root / path, base[path]):
                     changes.append(("DELETE FROM projection_files WHERE project=? AND path=?", (str(key), path)))
                     changes.append(("DELETE FROM projection_conflicts WHERE project=? AND path=?", (str(key), path)))
                 else:
@@ -526,6 +565,7 @@ class Disk:
             with closing(self.store.connect()) as db, db:
                 for sql, args in changes:
                     db.execute(sql, args)
+                db.execute("DELETE FROM projection_intents WHERE project=?", (str(key),))
         return revision
 
     def hold(self, root, target, baseline):
@@ -582,9 +622,27 @@ class Disk:
             held.unlink(missing_ok=True)
         return ok
 
+    def backfill(self, key):
+        """Record browser copy keys from revisions saved before Phase 1B, so their jobs and analysis project too."""
+        folder = self.store.folder(key) / "revisions"
+        with closing(self.store.connect()) as db, db:
+            scanned = {r[0] for r in db.execute("SELECT digest FROM key_scans WHERE project=?", (str(key),))}
+            for path in folder.glob("*/project.json") if folder.is_dir() else []:
+                digest = path.parent.name
+                if digest in scanned or not HEX.match(digest):
+                    continue
+                try:
+                    found = json.loads(path.read_bytes()).get("key")
+                except (ValueError, AttributeError):
+                    found = None
+                if isinstance(found, str) and found:
+                    db.execute("INSERT OR IGNORE INTO project_keys VALUES (?,?)", (str(key), found))
+                db.execute("INSERT OR IGNORE INTO key_scans VALUES (?,?)", (str(key), digest))
+
     def project_all(self):
         for item in self.store.list():
             try:
+                self.backfill(item["id"])
                 self.project(item["id"])
             except Exception:
                 # A missing or modified revision stays reported by read(), and an unusual older project must not
