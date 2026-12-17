@@ -80,7 +80,7 @@ Configure providers, keys, endpoints and models by task. Add connection checks a
 
 See the [Phase 3 delivery plan](PHASE-3.md) for milestones 3A–3G and their acceptance tests.
 
-On the 3A branch, Studio preserves UTF-8 sources and indexes passages locally. Manual narrative boundaries leave illustration frames unchanged. Restore discards boundary overrides if an external edit invalidated the working checksum. Revision matching is available in the parser. Editing an existing manuscript and selective reanalysis remain in 3F. Next is 3B, resumable provider analysis.
+On the 3A branch, Studio preserves UTF-8 sources and indexes passages locally. Manual narrative boundaries leave illustration frames unchanged. Blank restores discard derived passages. Draft prompt handles CR, LF and CRLF consistently with Reader. Restore discards boundary overrides if an external edit invalidated the working checksum. Revision matching is available in the parser. Editing an existing manuscript and selective reanalysis remain in 3F. Next is 3B, resumable provider analysis.
 
 Accept Markdown, plain text, pasted manuscripts, Studio projects and eventually production checkouts. Support NanoGPT and OpenAI-compatible text endpoints with configurable model IDs. Analyze chapters, beats, aliases, characters, physical details, wardrobe changes, locations, recurring objects, relationships, continuity and suggested anchors. Present editable counts and records. Allow merging, removing and regenerating entries before committing an analysis.
 

@@ -239,13 +239,14 @@ function scene(f){
  <section><h2>Reference order</h2>Adding or removing a reference saves the current edits. Update prompt tags to match.${inputs(f)}</section>`
 }
 function outline(){
+ if(!p.manuscript.trim())return ''
  const data=p.structure
- if(!data)return p.manuscript.trim()?btn('buildOutline','Build manuscript outline'):''
+ if(!data)return btn('buildOutline','Build manuscript outline')
  const {chapters,scenes,passages}=data
  if(!passages.length)return ''
  return `<details class=outline id=manuscriptOutline><summary>Manuscript outline</summary>
  <p>${chapters.length} chapters · ${scenes.length} narrative scenes · ${passages.length} passages · ~${Math.ceil(p.manuscript.length/4).toLocaleString()} tokens</p>
- <label>Passage<select id=passage>${passages.map(x=>`<option value="${x.id}">${x.chapter} · ${x.id} · ${esc(p.manuscript.slice(x.start,Math.min(x.end,x.start+45)))}</option>`).join('')}</select></label>
+ <label>Passage<select id=passage>${passages.map(x=>`<option value="${esc(x.id)}">${esc(x.chapter)} · ${esc(x.id)} · ${esc(p.manuscript.slice(x.start,Math.min(x.end,x.start+45)))}</option>`).join('')}</select></label>
  <p id=sourceRange></p><div class=prose id=excerpt></div>
  <label>Start here<select id=boundary><option value=auto>Automatic</option><option value=chapter>Chapter</option><option value=scene>Narrative scene</option><option value=paragraph>Continue previous</option></select></label>
  ${btn('boundary','Save boundary')}</details>`
@@ -359,7 +360,7 @@ async function exported(){
 async function install(q){
  if(Array.isArray(q))q={format:'vns/1',title:'Imported manifest',manuscript:'',assets:[],frames:q,queue:[],provider:'SpicyAPI'}
  check(q)
- if(q.manuscript.trim())q.structure=await structure(q.manuscript,q.structure)
+ q.structure=await structure(q.manuscript,q.structure)
  const media=await extract(q)
  q.key=uid();q.rev=0
  await save(q,media);view='Storyboard';idx=0

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {submit} from '../web/generation.js'
 import {createHash} from 'node:crypto'
 import {readSources,combine,structure,revise} from '../web/manuscript.js'
 
@@ -35,4 +36,21 @@ assert.equal(legacy.passages[2].first,4)
 await assert.rejects(readSources([new File([new Uint8Array([255])],'bad.txt')]),/UTF-8/)
 await assert.rejects(structure(text,{sources:[{...sources[0],sha256:'bad'}]}),/checksum/)
 assert.deepEqual(await structure(text,{...initial,passages:[{start:-1}]}),initial)
+// Inspect the actual serialized prompt body without contacting a provider.
+globalThis.document={querySelector:()=>({value:''})}
+for(const newline of ['\r','\r\n','\n']){
+ const manuscript=['First.','','Second.'].join(newline)
+ const project={key:'test',manuscript}
+ const sent=[]
+ const capture=async(path,method,body)=>{
+  sent.push(JSON.parse(JSON.parse(await body.text()).text).passage)
+  return {json:async()=>({id:'fixture'})}
+ }
+ for(const line of [1,3]){
+  await submit(capture,project,{id:'F'+line,inputs:[],source_lines:[line,line]},'prompts',{})
+ }
+ assert.deepEqual(sent,['First.','Second.'])
+ assert.equal(project.manuscript,manuscript)
+}
+delete globalThis.document
 console.log('PASS manuscript ingestion, evidence offsets, revisions, boundaries and restore')

@@ -183,13 +183,25 @@ with sync_playwright() as pw:
     expect(prose).to_have_count(3)
     assert prose.all_text_contents()==['They wrote ', '# North\nSouth\nThen ', '# East']
     expect(prose.locator('strong')).to_have_text(['South'])
+    # A blank restore must never display controls from an imported index.
+    for blank in ['', ' \r\n\t']:
+        click('Library')
+        forged=dict(project,manuscript=blank,frames=[],structure=dict(
+            chapters=[],scenes=[],passages=[dict(id='"></option></select><button data-act="fake">Bogus</button>',
+                                                 chapter='CH001',start=0,end=1)]))
+        t.set_input_files('input[data-file=import]',dict(name='blank.json',mimeType='application/json',
+                                                        buffer=json.dumps(forged).encode()))
+        expect(t.locator('h1')).to_have_text('Storyboard')
+        click('Story')
+        expect(t.locator('h1')).to_have_text('Story')
+        expect(t.locator('#manuscriptOutline, [data-act=fake]')).to_have_count(0)
     # Ordered chapter files, preserved CRLF and non-destructive boundary edits.
     click('Library')
     t.set_input_files('input[data-file=text]',[
         dict(name='second.txt',mimeType='text/plain',buffer=b'Last.'),
-        dict(name='first.md',mimeType='text/markdown',buffer='# Dawn\r\nBlue 🌊'.encode())])
+        dict(name='first.md',mimeType='text/markdown',buffer='\ufeff# Dawn\r\nBlue 🌊'.encode())])
     click('Move up')
-    expect(t.locator('#story')).to_have_value('# Dawn\nBlue 🌊\n\nLast.')
+    expect(t.locator('#story')).to_have_value('\ufeff# Dawn\nBlue 🌊\n\nLast.')
     click('Plan scenes')
     click('Story')
     t.locator('#manuscriptOutline summary').click()
@@ -204,7 +216,10 @@ with sync_playwright() as pw:
     click('Settings')
     with t.expect_download() as d:click('Export project')
     ordered=json.loads(d.value.path().read_text())
-    assert ordered['manuscript']=='# Dawn\r\nBlue 🌊\n\nLast.'
+    assert ordered['manuscript']=='\ufeff# Dawn\r\nBlue 🌊\n\nLast.'
+    assert ordered['frames'][0]['title']=='Dawn'
+    click('Reader')
+    expect(t.locator('.reader .prose strong')).to_have_text(['Dawn'])
     assert [f['name'] for f in ordered['structure']['sources']]==['first.md','second.txt']
     assert len(ordered['structure']['chapters'])==1
     assert len(ordered['structure']['scenes'])==2
