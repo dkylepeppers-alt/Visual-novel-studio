@@ -1,3 +1,4 @@
+import * as engine from './analysis.js'
 import {combine,normalizeLines,readSources,structure} from './manuscript.js'
 let sources=[]
 import {generateButton,monitor,receipts,submit} from './generation.js'
@@ -275,7 +276,7 @@ function draw(){
  if(view==='Story'){
   const words=p.manuscript.match(/\S+/g)?.length||0
   html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>
-   ${outline()}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
+   ${outline()}${engine.panel(p,settings)}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
     ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
     ${btn('saveAnalysis','Save analysis')}</section>
    <details class=outline id=sceneIndex><summary>Scene index</summary>
@@ -324,6 +325,7 @@ function draw(){
  }
  $('main').innerHTML=html
  if($("#passage"))excerpt()
+ if(view==='Story')engine.refresh(p,settings,api,digest).catch(e=>toast(e.message))
  if(view==='Queue'&&server)receipts(api,p,btn).catch(e=>toast(e.message))
 }
 async function imageData(blob){
@@ -457,6 +459,9 @@ async function act(action,id,blob){
   if(p&&view==='Settings')draw()
   return
  }
+ if(action==='engine'&&p&&view==='Story'&&settings){
+  return engine.action(id,p,settings,api,save,digest)
+ }
  if(action==='jobs')return receipts(api,p,btn)
  if(action==='generate'){
   if(!settings)return
@@ -522,6 +527,10 @@ async function act(action,id,blob){
   await save(q,[],true)
   const panel=$('#manuscriptOutline')||$('[data-act=buildOutline]')
   panel.outerHTML=outline()
+  if($('#engine')){
+   $('#engine').outerHTML=engine.panel(p,settings)
+   await engine.refresh(p,settings,api,digest)
+  }
   if($('#passage')){
    $('#manuscriptOutline').open=true
    if(selected)$('#passage').value=selected

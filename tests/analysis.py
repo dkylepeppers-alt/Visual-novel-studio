@@ -1,0 +1,186 @@
+"""Run with synthetic sources, a fake transport and disposable local servers."""
+import json
+import tempfile
+from threading import Event
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import backend
+import generation
+from studio_inference import Rejected
+from studio_records import Options, Run, consolidate, segments, units, verify
+
+
+def request(*texts,options=None):
+    parts=[]
+    source=""
+    for i,text in enumerate(texts,1):
+        start=units(source)
+        source+=text
+        parts.append(dict(id=f"P{i:06}",chapter=f"CH{i:03}",scene=f"SC{i:03}",start=start,end=units(source)))
+        source+="\r\n"
+    return dict(id=str(uuid4()),revision=1,project="test",manuscript=source,passages=parts,options=options or {})
+
+
+def fact(**changes):
+    return dict(dict(kind="character",name="Ada",field="hair",value="black",passage="P000001",
+                     quote="Ada",provenance="explicit",confidence=1,scope="persistent",timeline="main",time=None),**changes)
+
+
+def wait(url,state):
+    for _ in range(250):
+        job=json.loads(backend.call(url+"?project=test"))
+        if job["state"]==state:
+            return job
+        time.sleep(.02)
+    raise AssertionError(job)
+
+
+class EngineTests(unittest.TestCase):
+    def test_unicode_segments(self):
+        text="🌊 Ada. "+"Repeat this long sentence. "*4000
+        run=Run.model_validate(request(text,options={"target":1024}))
+        chunks=segments(run,4096)
+        self.assertGreater(len(chunks),50)
+        self.assertEqual("".join(p["text"] for chunk in chunks for p in chunk),text)
+        valid,bad=verify(json.dumps(dict(facts=[fact(),fact(quote="invented"),fact(passage="P009999"),
+            fact(provenance="proposed"),fact(confidence="high")])),chunks[0],Options(gaps="Strict"))
+        self.assertEqual((len(valid),bad,valid[0]["start"],valid[0]["end"]),(1,3,3,6))
+        with self.assertRaises(ValueError):
+            segments(run,50000)
+        run.passages[0].start=1
+        with self.assertRaises(ValueError):
+            list(run.parts())
+
+    def test_identity_and_state(self):
+        facts=[fact(field="alias",value="A"),fact(name="A"),fact(name="Ada",value="red"),
+               fact(name="Ada",value="white",timeline="flashback",time=-1),
+               fact(name="Ada",value="blue",scope="change"),
+               fact(name="Ada",value="green",provenance="proposed"),
+               fact(name="B",field="age",value="30"),fact(kind="relationship",name="A",field="sister",value="B"),
+               fact(kind="wardrobe",name="A",field="coat",value="blue"),
+               fact(kind="wardrobe",field="shoes",value="tan"),
+               fact(kind="object",name="Key",field="owner",value="A"),
+               fact(kind="object",name="Key",field="owner",value="B",scope="change")]
+        result=consolidate([dict(f,start=i) for i,f in enumerate(facts)])
+        self.assertEqual(len(result["conflicts"]),1)
+        self.assertEqual(len(result["entities"]),5)
+        relationship=result["entities"][2]
+        self.assertEqual((relationship["source"],relationship["target"]),("CHAR001","CHAR002"))
+        self.assertFalse(any(f["value"] in ("red","green") for f in result["timeline"]))
+        self.assertEqual(len(result["entities"][3]["facts"]),2)
+        ambiguous=consolidate([dict(fact(field="alias",value="A"),start=0),
+            dict(fact(name="Alex",field="alias",value="A"),start=2),dict(fact(name="A"),start=4)])
+        self.assertEqual(ambiguous["conflicts"][0]["reason"],"Ambiguous alias")
+
+    def test_https_and_interrupted(self):
+        with tempfile.TemporaryDirectory() as home,generation.local_provider() as (endpoint,calls):
+            data=request("🌊 pond","The pond.")
+            with backend.running(home) as base:
+                generation.configure(base,endpoint)
+                url=base+"/api/analysis"
+                backend.call(url,json.dumps(data).encode(),202)
+                self.assertEqual(wait(url,"complete")["total"],2)
+                result=json.loads(backend.call(url+"/"+data["id"]))
+                self.assertEqual(result["entities"][0]["facts"][0]["start"],3)
+                self.assertEqual(len(calls),2)
+            import sqlite3
+            from contextlib import closing
+            with closing(sqlite3.connect(home+"/studio.sqlite3")) as db,db:
+                db.execute("UPDATE analysis_runs SET state='running',result=NULL")
+                db.execute("UPDATE analysis_parts SET done=0,facts='[]' WHERE position=1")
+            with backend.running(home) as base:
+                url=base+"/api/analysis"
+                self.assertEqual(wait(url,"interrupted")["done"],1)
+                self.assertEqual(len(calls),2)
+                backend.call(url+"/"+data["id"]+"/retry",b"")
+                wait(url,"complete")
+                self.assertEqual(len(calls),3)
+
+    def test_pause_restart_and_retry(self):
+        entered,release=Event(),Event()
+        calls=[]
+        def transport(settings,job,note,**kw):
+            p=json.loads(job.text)["passages"][0]
+            calls.append(p["id"])
+            if len(calls)==1:
+                entered.set()
+                release.wait(4)
+            if len(calls)==2:
+                raise TimeoutError("secret")
+            note("cost","0.012")
+            return dict(text=json.dumps(dict(facts=[fact(passage=p["id"],quote=p["text"])])))
+        data=request("Ada","Next")
+        with tempfile.TemporaryDirectory() as home,patch("studio_analysis.text_result",transport):
+            with backend.running(home) as base:
+                generation.configure(base,"https://example.invalid/v1")
+                url=base+"/api/analysis"
+                backend.call(url,json.dumps(data).encode(),202)
+                self.assertTrue(entered.wait(2))
+                backend.call(url,json.dumps(data).encode(),409)
+                backend.call(url+"/"+data["id"]+"/pause",b"")
+                release.set()
+                self.assertEqual(wait(url,"paused")["done"],1)
+            with backend.running(home) as base:
+                url=base+"/api/analysis"
+                key=url+"/"+data["id"]
+                backend.call(key+"/resume",b"")
+                failed=wait(url,"failed")
+                self.assertNotIn("secret",failed["error"])
+                self.assertEqual(len(calls),2)
+                backend.call(key+"/retry",b"")
+                done=wait(url,"complete")
+                self.assertEqual(done["cost"],"0.024")
+                self.assertEqual(calls,["P000001","P000002","P000002"])
+                result=json.loads(backend.call(key))
+                self.assertEqual(len(result["entities"][0]["facts"]),2)
+                self.assertNotIn("test-only",json.dumps(result))
+
+    def test_repairs_cancel_and_limits(self):
+        data=request("Ada")
+        with tempfile.TemporaryDirectory() as home,backend.running(home) as base:
+            generation.configure(base,"https://example.invalid/v1")
+            url=base+"/api/analysis"
+            backend.call(url,json.dumps(dict(data,revision=0)).encode(),409)
+            backend.call(url,json.dumps(dict(data,passages=[])).encode(),422)
+            answers=[dict(text=json.dumps(dict(facts=[fact(),fact(quote="missing")]))),
+                     dict(text="bad json"),dict(text="bad json"),dict(text='{"facts":[]}')]
+            with patch("studio_analysis.text_result",side_effect=answers) as mock:
+                backend.call(url,json.dumps(data).encode(),202)
+                wait(url,"failed")
+                self.assertEqual(mock.call_count,3)
+                key=url+"/"+data["id"]
+                backend.call(key+"/retry",b"")
+                wait(url,"complete")
+                self.assertEqual(len(json.loads(backend.call(key))["entities"]),1)
+            with patch("studio_analysis.text_result",side_effect=Rejected(401)):
+                data=request("Ada")
+                backend.call(url,json.dumps(data).encode(),202)
+                wait(url,"failed")
+                backend.call(url+"/"+data["id"]+"/cancel",b"")
+                wait(url,"cancelled")
+                backend.call(url+"/"+data["id"]+"/retry",b"",409)
+
+    def test_context_split_and_throttle(self):
+        data=request("Ada. "*100,"End.")
+        calls=[]
+        def transport(settings,job,note,**kw):
+            calls.append(json.loads(job.text)["passages"][0]["text"])
+            if len(calls)==1:
+                raise Rejected(413)
+            if len(calls)==2:
+                raise Rejected(429)
+            return dict(text='{"facts":[]}')
+        with tempfile.TemporaryDirectory() as home,backend.running(home) as base,patch("studio_analysis.text_result",transport):
+            generation.configure(base,"https://example.invalid/v1")
+            url=base+"/api/analysis"
+            backend.call(url,json.dumps(data).encode(),202)
+            done=wait(url,"complete")
+            self.assertGreater(done["done"],2)
+            self.assertEqual("".join(calls[2:]),"Ada. "*100+"End.")
+
+
+if __name__=="__main__":
+    unittest.main()

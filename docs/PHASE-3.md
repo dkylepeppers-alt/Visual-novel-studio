@@ -21,6 +21,8 @@ Merged in [PR #9](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/9
 
 One run takes a complete manuscript through extraction and continuity checks to an evidence-backed draft.
 
+**Implementation branch** — Story now runs one serial analysis using the selected profile. Results are browsable by record, evidence and passage. The [operating guide](../TOOLS.md#structured-analysis) records the actual API and limits. Settings retain the configured sampling and output limits instead of overriding the profile with the planning defaults below. Local matching uses exact names and explicit aliases. The model must distinguish namesakes and supply chronology. Explicit save keeps a portable draft. Record editing and reference planning remain in 3C. Verify on main before marking delivered.
+
 #### Resumable analysis
 
 - Reuse text profiles and durable jobs. Offer Quick, Standard (default), Detailed and Custom settings with categories, instructions and project overrides. Provide progress, pause, resume, cancellation and retry from the phone.

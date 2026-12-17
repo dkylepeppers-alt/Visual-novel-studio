@@ -81,7 +81,9 @@ class Jobs:
 
     @staticmethod
     def capacity(db,settings):
-        if db.execute("SELECT COUNT(*) FROM jobs WHERE state='running'").fetchone()[0]>=settings.defaults.concurrency:
+        busy=db.execute("""SELECT (SELECT COUNT(*) FROM jobs WHERE state='running') +
+                         (SELECT COUNT(*) FROM analysis_runs WHERE state IN ('running','pausing','cancelling'))""").fetchone()[0]
+        if busy>=settings.defaults.concurrency:
             raise HTTPException(409,"All generation slots are busy. Check Generation history.")
 
     def resume(self,key,background):
@@ -140,7 +142,9 @@ class Jobs:
 
 
 def install_jobs(app,store,preferences,body):
+    from studio_analysis import install_analysis
     jobs=Jobs(store,preferences)
+    install_analysis(app,jobs,body,STALE)
 
     @app.post("/api/jobs",status_code=202)
     async def create_job(request: Request,background: BackgroundTasks):

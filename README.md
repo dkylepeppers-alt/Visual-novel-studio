@@ -36,13 +36,14 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 
 | Location | Action | Result |
 | --- | --- | --- |
+| Story | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft adds records to the project. |
 | Story | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
 | Assets | Generate reference | New image in the project asset library |
 | Scenes → Editor | Draft prompt | Editable draft from the passage, title, notes and reference labels |
 | Scenes → Editor | Generate scene | New take in History with the current master preserved |
 | More → Queue | Refresh jobs | Provider receipts, reported costs, saved results and resumable SpicyAPI downloads |
 
-Each action starts one request. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically repeats a generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
+Structured analysis sends one segment at a time and can make several calls including [bounded repairs](TOOLS.md#structured-analysis). The other generation actions each start one job. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically resubmits an uncertain generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
 
 ## Browser-only mode
 
@@ -104,6 +105,7 @@ python -m unittest discover -s "$S/scripts"
 python tests/check.py
 node tests/manuscript.mjs  # Node 22.18+ for this test only
 python tests/providers.py
+python tests/analysis.py
 python tests/mobile.py
 ```
 

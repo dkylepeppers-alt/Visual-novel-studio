@@ -9,6 +9,16 @@
 3. In **Text**, choose providers and models separately for analysis and prompt writing. In **Images**, set reference and scene profiles, resolution and framing. For each task, select a provider, tap **Load models**, then pick a **Model** or type a **Model ID**. Use **Jobs** for concurrency and status-check retries. Tap **Save settings**. These preferences apply across projects.
 4. Connection checks do not generate content. Back up the [encryption key](TOOLS.md#protecting-settings) separately.
 
+## Analyze a complete manuscript
+
+1. Check **Story → Manuscript outline** and correct chapter breaks before starting. Select the analysis provider under **More → Settings → Provider settings → Text**.
+2. Open **Story → Structured analysis**. Choose Quick for highlights, Standard for regular coverage, Detailed for minor details or Custom for your instructions. Strict and Manual leave unverified details out. Assisted permits labeled inferences. Automatic asks for proposed visual details. These remain draft records.
+3. Under **Analysis settings**, choose categories and set the model context to the window supported by your model. Leave room for instructions and the output limit configured in Text. Tap **Start structured analysis** once. The selected provider receives the story in segments. There may be multiple billable calls.
+4. Keep the local server running. Return to the same browser project and open **Structured analysis** to check progress. **Pause analysis** and **Cancel analysis** take effect between requests. Resume a paused run. After an interruption check provider activity before tapping **Retry unfinished segment**. If settings changed, cancel and start again with the current profile.
+5. Tap **Save production draft** before starting another run or moving devices. This replaces the project's previous machine draft. Choose a record and open **Evidence** for the exact source quote. **Continuity by passage** shows ongoing traits for a timeline through a selected passage. Review flagged conflicts before relying on the draft. Production notes, illustration prompts and approved images remain separate.
+
+Save a disk revision or export the project to carry the draft with you. The browser can reopen saved records offline. An outline change can make a draft stale. Structured analysis does not generate illustrations.
+
 ## Generate from your phone
 
 - **Story → Analyze manuscript** sends the manuscript to the selected text profile. Edit the notes and tap **Save analysis**. Production notes stay editable without the server; they are saved with the project and its exports.
