@@ -13,8 +13,8 @@ from fastapi import BackgroundTasks, HTTPException, Request
 from pydantic import Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from studio_settings import ASPECTS, Strict
-from studio_inference import (GAZE, check_limits, custom_result, effective, estimate, image_result,
+from studio_settings import ASPECTS, LIMITS, Strict
+from studio_inference import (Final, GAZE, check_limits, custom_result, effective, estimate, image_result,
                               options_of, require, spicy_result, text_result)
 
 
@@ -218,6 +218,12 @@ class Jobs:
             if job.task in ("references","scenes"):
                 detail["settings"]=dict(provider=profile.provider,model=profile.model,aspect=profile.aspect,
                                         resolution=profile.resolution,options=options_of(job))
+                if profile.provider=="openai":
+                    # The request carries a fixed size. Record it instead of a resolution that was not sent.
+                    detail["settings"].update(resolution=None,size=LIMITS["openai"]["sizes"].get(profile.aspect))
+                if profile.provider=="custom_image":
+                    # A task ID belongs to the endpoint that issued it. Resume polls only that endpoint.
+                    detail["endpoint"]=settings.credentials("custom_image")[0]
             db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs,detail)
                        VALUES(?,?,?,?,?,?,?,'running',?,?,?,?)""",
                        (job.id,job.project,job.target,job.task,profile.provider,profile.model,int(time.time()),
@@ -239,6 +245,10 @@ class Jobs:
             row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
             require(row and row["state"] in ("interrupted","failed") and row["remote"] and row["provider"] in ("spicy","custom_image"),
                     "No resumable provider receipt.")
+            detail=json.loads(row["detail"]) if row["detail"] else {}
+            require(detail.get("outcome")!="final","The provider ended this task without an image. Start a new request.")
+            if row["provider"]=="custom_image" and detail.get("endpoint")!=settings.credentials("custom_image")[0]:
+                raise HTTPException(409,"The Custom image URL changed after this task was created. Restore it to resume.")
             self.held(db,row["project"],row["target"])
             self.capacity(db,settings)
             db.execute("UPDATE jobs SET state='running',session=?,error=NULL WHERE id=?",(self.session,key))
@@ -274,6 +284,12 @@ class Jobs:
             error=exc.detail if isinstance(exc,HTTPException) else "Generation interrupted. Check provider records before resubmitting."
             with self.db() as db:
                 db.execute("UPDATE jobs SET state='failed',error=? WHERE id=?",(error,key))
+                if isinstance(exc,Final):
+                    # A provider-confirmed end is not uncertain. Merge and Resume can tell it apart.
+                    row=db.execute("SELECT detail FROM jobs WHERE id=?",(key,)).fetchone()
+                    detail=json.loads(row[0]) if row and row[0] else {}
+                    detail["outcome"]="final"
+                    db.execute("UPDATE jobs SET detail=? WHERE id=?",(json.dumps(detail),key))
 
     def get(self,key):
         with self.db() as db:

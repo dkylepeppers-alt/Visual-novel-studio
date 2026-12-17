@@ -258,4 +258,93 @@ assert.deepEqual(back.storyboard.aliases,{})
 const edited=structuredClone(merged)
 frame(edited,'F002').notes='later note'
 assert.match(S.undoPreview(edited).conflicts[0].change,/Edited since/)
+// Review follow-ups.
+// Undo of a split keeps a take, selection, approval and prompt added after it. The split itself is reverted.
+{
+ const s1=await fresh()
+ SC.addTake(frame(s1,'F001'),png('1'),{job:'job-early'},now());SC.selectTake(frame(s1,'F001'),'v1',now())
+ const sp=SC.applySplit(s1,'F001',SC.splitOptions(s1,frame(s1,'F001'))[0],now()).project,k=frame(sp,'F001')
+ SC.addTake(k,png('7'),{job:'job-late'},now());SC.selectTake(k,'v2',now());SC.approveTake(k,'v2',now())
+ SC.setPrompt(k,'@image1 later',{provenance:'manual'},now())
+ assert.match(S.undoPreview(sp).conflicts[0].change,/keeps later takes/)
+ const u=frame(S.undo(sp),'F001')
+ assert.deepEqual(u.takes.map(t=>[t.version,t.image.sha256,!!t.approvedAt]),[['v1',sha('1'),false],['v2',sha('7'),true]])
+ assert.deepEqual([u.selected,u.master.sha256,u.prompt,u.clip],['v2',sha('7'),'@image1 later',undefined])
+ assert.deepEqual(u.source_lines,frame(s1,'F001').source_lines)
+ assert.ok(u.decisions.some(d=>d.action==='approve'&&d.version==='v2'))
+ assert.ok(!S.undo(sp).frames.some(f=>f.id==='F001A'))
+}
+// A split inside a line keeps the exact boundary for both halves.
+{
+ const sp=frame(split.project,'F001'),ins=frame(split.project,'F001A')
+ assert.deepEqual([sp.clip,ins.clip,ins.source_lines],[{through:'Ada opened the door.'},{after:'Ada opened the door.'},[3,3]])
+ assert.equal(SC.excerpt(split.project,sp),'Ada opened the door.')
+ assert.equal(SC.excerpt(split.project,ins),'Bea waited by the lamp.')
+ assert.equal(JSON.parse(SC.promptSource(split.project,ins,'draft')).passage,'Bea waited by the lamp.')
+ SC.validateFrame(ins)
+ assert.throws(()=>SC.validateFrame({...legacy,clip:{before:'x'}}),/split boundary/)
+}
+// Saving an untouched frame without a plan creates no brief.
+{
+ const x={id:'X',source_lines:[1,1],inputs:[],takes:[],prompt:''}
+ assert.equal(SC.editBrief(x,{instant:'',framing:'',camera:'',lighting:'',location:'',props:'',cast:[]},now()),false)
+ assert.equal(x.brief,undefined)
+ assert.equal(S.protection(x).includes('brief'),false)
+ assert.ok(SC.editBrief(x,{instant:'A door opens'},now()))
+ assert.equal(x.brief.instant,'A door opens')
+}
+// The previous frame stays last.
+assert.throws(()=>SC.moveInput(f2,1,1),/last slot/)
+assert.throws(()=>SC.moveInput(f2,2,-1),/last slot/)
+// Timelines separate continuity. A reset between the frames stops a bound previous input at submission.
+{
+ const bound=q=>{frame(q,'F003').inputs=[{previous:{frame:'F001',version:'v2',digest:sha('2')},slot:1,role:'Continuity'}];frame(q,'F003').prompt='@image1';return q}
+ SC.sendable(bound(structuredClone(q)),frame(q,'F003'))
+ const reset=bound(structuredClone(q));frame(reset,'F002').reset=true
+ assert.throws(()=>SC.sendable(reset,frame(reset,'F003')),/no longer a reliable/)
+ const flash=bound(structuredClone(q));frame(flash,'F002').plan.timeline='flashback'
+ assert.throws(()=>SC.sendable(flash,frame(flash,'F003')),/no longer a reliable/)
+ assert.equal(SC.previousFor(flash,frame(flash,'F003')).frame,null)
+ // Plans saved before the timeline field recover it from their beat records.
+ const old=structuredClone(q);old.production={records:[{id:'BEAT9',facts:[{scene:'SC001',timeline:'flashback'}]}]}
+ frame(old,'F002').plan.beats=['BEAT9']
+ assert.equal(SC.where(old,frame(old,'F002')).timeline,'flashback')
+}
+// Resolve plan drops planner inputs whose masters are not approved and keeps bindings made by hand.
+{
+ const r=await fresh(),g=frame(r,'F001')
+ g.inputs=[{asset:'A-HALL',slot:1,role:'Location'},{asset:'A-KEY',slot:2,role:'Prop'}]
+ SC.resolvePlan(r,g)
+ assert.deepEqual(g.inputs.map(i=>i.asset),['A-ADA','A-BEA','A-KEY'])
+}
+// A move into the next narrative scene updates the frame's scene and chapter.
+{
+ const mv=await fresh(),o=SC.moveOptions(mv,frame(mv,'F004')).find(o=>o.quote==='# Chapter Two')
+ const out=frame(SC.applyMove(mv,'F004',o,now()),'F004'),dest=mv.structure.passages.find(x=>x.id===o.passage)
+ assert.deepEqual([out.plan.scene,out.plan.chapter],[dest.scene,dest.chapter])
+ assert.notEqual(dest.scene,frame(mv,'F004').plan.scene)
+}
+// A provider-confirmed failure does not block a merge.
+assert.deepEqual(SC.mergeBlockers(m,'F002',[job('failed',{remote:'task-2',detail:{outcome:'final'}})]),[])
+// The merged frame takes the later frame's explicit Reader anchor.
+{
+ const m2=structuredClone(m);frame(m2,'F003').insert_after=[7,'Ada turned the key.'.length]
+ const out=SC.applyMerge(m2,'F002',now(),[])
+ assert.deepEqual(frame(out,'F002').insert_after,[7,'Ada turned the key.'.length])
+ assert.equal(at(out,'F002'),at(m2,'F003'))
+ assert.ok(at(out,'F002')<at(m,'F003'))
+}
+// Merge preview names continuity links that need attaching again. A second merge keeps the earlier merge history.
+assert.deepEqual(SC.previewMerge(m,'F002').relink,['F004'])
+{
+ const twice=SC.applyMerge(merged,'F001',now(),[])
+ assert.equal(frame(twice,'F001').merged[0].frame,'F002')
+ assert.equal(frame(twice,'F001').merged[0].merged[0].frame,'F003')
+}
+// Unlocking a pinned frame records the removed pin.
+{
+ const pin=structuredClone(base);frame(pin,'F002').pinned=true
+ SC.unlock(frame(pin,'F002'),now())
+ assert.equal(frame(pin,'F002').decisions.at(-1).unpinned,true)
+}
 console.log('PASS Phase 6 scenes: provenance, inputs, dedupe, previous frame, takes, limits, contract, split, move, merge, undo')

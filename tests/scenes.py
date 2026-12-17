@@ -60,6 +60,8 @@ def adapter():
         def do_GET(self):
             calls.append(("GET", self.path, None))
             task = self.path.rsplit("/", 1)[-1]
+            if task == "t-fail":
+                return self.reply(200, dict(task_id=task, status="failed"))
             if task == "t-down" and state["down"]:
                 return self.reply(503, {})
             state["polls"] += 1
@@ -79,6 +81,8 @@ def adapter():
             prompt = data["prompt"]
             if "ERROR" in prompt:
                 return self.reply(500, {"error": "synthetic"})
+            if "FAIL" in prompt:
+                return self.reply(200, dict(task_id="t-fail"))
             if "POLL" in prompt:
                 return self.reply(200, dict(task_id="t-poll"))
             if "DOWN" in prompt:
@@ -217,9 +221,25 @@ def server():
             assert down["state"] == "failed" and down["remote"] == "t-down" and down["cost"] == "0.02"
             sent = len(posts())
             state["down"] = False
+            # A task belongs to the endpoint that issued it. After a URL change, Resume is refused until it is restored.
+            generation.configure(base, endpoint.replace("127.0.0.1", "localhost"))
+            body = json.loads(backend.call(base + "/api/jobs/" + down["id"] + "/resume", status=409, method="POST"))
+            assert "Custom image URL changed" in body["detail"]
+            generation.configure(base, endpoint)
             backend.call(base + "/api/jobs/" + down["id"] + "/resume", status=202, method="POST")
             resumed = wait(base, down["id"])
             assert resumed["state"] == "complete" and len(posts()) == sent
+            # A task the provider reports failed is final: it does not block a merge and cannot be resumed.
+            final = job(base, target="F003", **scene("@image1 FAIL"))
+            assert final["state"] == "failed" and final["remote"] == "t-fail" and final["detail"]["outcome"] == "final"
+            body = json.loads(backend.call(base + "/api/jobs/" + final["id"] + "/resume", status=422, method="POST"))
+            assert "without an image" in body["detail"]
+            # OpenAI sends a fixed size. The job records it instead of a resolution that was not sent.
+            image = {"data": [{"b64_json": base64.b64encode(RESULT).decode()}]}
+            with patch.object(studio_inference, "call", return_value=image) as api:
+                sized = job(base, target="F004", **scene("@image1 sized", render=dict(provider="openai", model="image-test", aspect="3:2", resolution="4k")))
+            assert sized["state"] == "complete" and b'1536x1024' in api.call_args.kwargs["multipart"][0]
+            assert sized["detail"]["settings"]["size"] == "1536x1024" and sized["detail"]["settings"]["resolution"] is None
             # An HTTP error fails the job with no task receipt.
             error = job(base, target="F004", **scene("@image1 ERROR"))
             assert error["state"] == "failed" and error["remote"] is None and "HTTP 500" in error["error"]
@@ -275,7 +295,8 @@ def server():
 def browser():
     from playwright.sync_api import sync_playwright, expect
     # F004 arrives with an imported expression binding, to be refused before any request.
-    project = fixture("q.frames[3].inputs=[{asset:'A-ADA',slot:1,role:'Expression'}];q.frames[3].prompt='@image1 Ada bows.'")
+    project = fixture("q.frames[3].inputs=[{asset:'A-ADA',slot:1,role:'Expression'}];q.frames[3].prompt='@image1 Ada bows.';"
+                      "q.frames[4].review=['<img src=x id=pwn>']")
     with tempfile.TemporaryDirectory() as home, adapter() as (endpoint, calls, _), backend.running(home) as base, \
             sync_playwright() as pw:
         generation.configure(base, endpoint)
@@ -320,6 +341,11 @@ def browser():
         t.set_input_files("input[data-file=import]", dict(name="scenes.json", mimeType="application/json",
                                                           buffer=json.dumps(project).encode()))
         expect(t.locator("h1")).to_have_text("Storyboard")
+        # Imported review flags are text, never markup.
+        t.locator("#more").click()
+        click("Diagnostics")
+        expect(t.locator("main")).to_contain_text("<img src=x id=pwn>")
+        expect(t.locator("#pwn")).to_have_count(0)
         edit("F001")
         head = t.locator(".framehead")
         expect(head).to_contain_text("CH001 · SC001 · lines 3–3")
@@ -356,8 +382,13 @@ def browser():
         click("Rewrite")
         expect(t.locator("#draftBox h3")).to_have_text("Rewrite · tighter framing")
         expect(t.locator("#promptDraft")).to_have_value("@image1 @image2 rewritten tighter")
+        # Edits to a draft survive a redraw of the editor.
+        t.fill("#promptDraft", "@image1 @image2 my own edit")
+        click("Save settings", panel("Render"))
+        expect(t.locator("#promptDraft")).to_have_value("@image1 @image2 my own edit")
         click("Discard draft")
         expect(t.locator("#promptDraft")).to_have_count(0)
+        t.fill("#rewrite", "tighter framing")
         click("Rewrite")
         click("Use draft")
         expect(t.locator("#prompt")).to_have_value("@image1 @image2 rewritten tighter")
@@ -370,6 +401,21 @@ def browser():
         render.locator("#roptions").fill("seed = 7")
         click("Save settings", render)
         expect(panel("Render").locator("summary")).to_contain_text("custom_image · 3:2")
+        expect(panel("Render").locator(".generate span")).to_contain_text("custom_image · fiction-image")
+        # The button names the scene's own provider. Unsaved overrides are saved and shown before anything is sent.
+        sent = len(calls)
+        render = panel("Render")
+        render.locator("#rprovider").select_option("nano")
+        render.locator("#rmodel").fill("nano-model")
+        click("Generate scene")
+        expect(t.locator("output")).to_contain_text("Check the provider on Generate scene")
+        expect(panel("Render").locator(".generate span")).to_contain_text("nano · nano-model")
+        assert len(calls) == sent
+        render = panel("Render")
+        render.locator("#rprovider").select_option("")
+        render.locator("#rmodel").fill("")
+        click("Save settings", render)
+        expect(panel("Render").locator(".generate span")).to_contain_text("custom_image · fiction-image")
         sent = len(images())
         click("Generate scene")
         expect(t.locator("output")).to_contain_text("New take", timeout=12000)
@@ -433,6 +479,11 @@ def browser():
         t.locator("#structOption").select_option(label=choice[0])
         click("Preview")
         expect(t.locator(".struct")).to_contain_text("Takes, master and ID stay")
+        # Choosing another sentence after the preview needs a new preview before Apply.
+        t.locator("#structOption").select_option(index=0)
+        expect(t.get_by_role("button", name="Apply", exact=True)).to_be_disabled()
+        t.locator("#structOption").select_option(label=choice[0])
+        click("Preview")
         click("Apply")
         expect(t.locator("output")).to_contain_text("Anchor moved · F003")
         expect(card("F003")).to_contain_text("Anchor moved · review")
@@ -450,6 +501,11 @@ def browser():
         c.set_offline(True)
         t.reload()
         click("Open story")
+        # Offline, Studio cannot check jobs for a merge, so it refuses rather than guessing.
+        board()
+        click("Merge with next", card("F003"))
+        expect(t.locator("output")).to_contain_text("cannot reach the local server")
+        expect(t.locator(".struct")).to_have_count(0)
         edit("F001")
         expect(panel("Takes")).to_contain_text("Prompt v2")
         expect(panel("Prompt")).to_contain_text("Earlier versions")

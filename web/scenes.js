@@ -67,6 +67,7 @@ export function validateFrame(f){
   if(t.origin!=null&&(!plain(t.origin)||typeof t.origin.frame!=='string'))bad('take origin')
  }
  if(f.merged!=null&&!Array.isArray(f.merged))bad('merge history')
+ if(f.clip!=null&&(!plain(f.clip)||Object.keys(f.clip).some(k=>!['after','through'].includes(k)||typeof f.clip[k]!=='string'||f.clip[k].length>4000)))bad('split boundary')
 }
 
 // Prompt text, provenance and history.
@@ -139,7 +140,7 @@ const BRIEF_TEXT=['instant','framing','camera','lighting']
 const CAST_TEXT=['name','position','wardrobe','expression','gaze','posture']
 // Fields: instant, framing, camera, lighting, location (name), props (comma list), cast[] by index, castAdd (name).
 export function editBrief(f,fields,now){
- const target=f.plan?.brief||(f.brief??=blankBrief())
+ const target=f.plan?.brief||f.brief||blankBrief()
  const edited=new Set(target.manual?.fields||[])
  let changed=false
  const mark=label=>{edited.add(label);changed=true}
@@ -169,6 +170,7 @@ export function editBrief(f,fields,now){
   mark('cast')
  }
  if(!changed)return false
+ if(!f.plan?.brief)f.brief=target
  target.positions=(target.cast||[]).map(c=>c.name+(c.position?' '+c.position:'')).join(', ')
  target.manual={fields:[...edited],provenance:'manual',date:now}
  return true
@@ -202,6 +204,7 @@ export function dedupe(project,inputs){
 export function moveInput(f,index,dir){
  const j=index+dir
  if(index<0||j<0||index>=f.inputs.length||j>=f.inputs.length)throw Error('No reference '+(dir<0?'before':'after')+' this one.')
+ if(f.inputs[index].previous||f.inputs[j].previous)throw Error('The previous frame stays in the last slot.')
  ;[f.inputs[index],f.inputs[j]]=[f.inputs[j],f.inputs[index]]
  renumber(f.inputs)
  changed(f)
@@ -238,8 +241,18 @@ export function acceptMaster(project,f,index){
 }
 
 // Where a frame sits in the story: narrative scene, chapter and timeline.
+// Plans from before Phase 6 carry no timeline. Recover it from the plan's beat records where possible.
+function timelineOf(project,plan){
+ if(plan.timeline)return plan.timeline
+ for(const id of plan.beats||[]){
+  const r=(project.production?.records||[]).find(x=>x.id===id)
+  const fact=r?.facts?.find(x=>!x.stale&&x.scene===plan.scene&&x.timeline)
+  if(fact)return fact.timeline
+ }
+ return 'main'
+}
 export function where(project,f){
- if(f.plan?.scene)return {scene:f.plan.scene,chapter:f.plan.chapter||null,timeline:f.plan.timeline||'main'}
+ if(f.plan?.scene)return {scene:f.plan.scene,chapter:f.plan.chapter||null,timeline:timelineOf(project,f.plan)}
  const passages=project.structure?.passages||[]
  if(!passages.length||!Array.isArray(f.source_lines))return {scene:null,chapter:null,timeline:'main'}
  const at=S.fromReader(project.manuscript,f,project.numbered)
@@ -253,6 +266,16 @@ const reliable=(project,g)=>{
  if(g.anchor_review||flags(project,g).length)return 'Review pending · '+(flags(project,g).map(x=>FLAG_TEXT[x]||x).join(', ')||'anchor')
  if(briefOf(g)&&g.plan?.template==='prop')return 'Insert shot · no blocking to carry'
  return null
+}
+// True when nothing between g and f breaks the scene: same narrative scene and timeline, no reset.
+function continuous(project,g,f){
+ const list=project.frames,gi=list.indexOf(g),fi=list.indexOf(f),here=where(project,f)
+ if(gi<0||fi<0||gi>=fi||!here.scene||f.reset===true)return false
+ for(let j=fi-1;j>=gi;j--){
+  const x=list[j],there=where(project,x)
+  if(there.scene!==here.scene||there.timeline!==here.timeline||x.reset===true)return false
+ }
+ return true
 }
 // The last reliable selected render in the same continuous scene and timeline. Never crosses a reset.
 export function previousFor(project,f){
@@ -318,8 +341,9 @@ export function resolvePlan(project,f){
   if(!R.approved(asset)){missing.push({name,need:dep.need,asset:asset.id,reason:'Master not approved'});continue}
   attached.push({asset:asset.id,slot:0,role:dep.role,digest:R.masterDigest(asset)})
  }
- const planned=new Set(attached.map(x=>x.asset))
- const manual=f.inputs.filter(x=>x.asset&&!planned.has(x.asset)),previous=f.inputs.filter(x=>x.previous)
+ // Inputs the planner attached for a dependency are replaced by what resolved now. Bindings made by hand stay.
+ const fromPlan=new Set([...attached.map(x=>x.asset),...missing.map(m=>m.asset).filter(Boolean),...(deps.bindings||[]).map(b=>b.asset).filter(Boolean)])
+ const manual=f.inputs.filter(x=>x.asset&&!fromPlan.has(x.asset)),previous=f.inputs.filter(x=>x.previous)
  const before=JSON.stringify(f.inputs)
  f.inputs=dedupe(project,[...attached,...manual,...previous])
  if(JSON.stringify(f.inputs)!==before)changed(f)
@@ -338,9 +362,7 @@ export function sendable(project,f){
    if(matches.length!==1)throw Error('Previous frame '+i.previous.frame+' is '+(matches.length?'ambiguous':'missing')+'. Attach continuity again.')
    const g=matches[0]
    if(g.selected!==i.previous.version||g.master?.sha256!==i.previous.digest)throw Error('Previous frame '+g.id+' changed its selected take. Attach continuity again.')
-   const now=previousFor(project,f)
-   const eligible=now.frame?.id===g.id||(()=>{const r=reliable(project,g);const a=where(project,g),b=where(project,f);return !r&&a.scene&&a.scene===b.scene&&a.timeline===b.timeline&&project.frames.indexOf(g)<project.frames.indexOf(f)})()
-   if(!eligible)throw Error('Previous frame '+g.id+' is no longer a reliable continuity input. Attach continuity again or describe the carried state.')
+   if(reliable(project,g)||!continuous(project,g,f))throw Error('Previous frame '+g.id+' is no longer a reliable continuity input. Attach continuity again or describe the carried state.')
    digest=g.master.sha256;image=g.master;source={source:'previous',id:g.id,version:g.selected}
   }else{
    const asset=(project.assets||[]).find(a=>a.id===i.asset)
@@ -408,8 +430,7 @@ export function limitProblems(settings,profile,inputs){
 // Text for Draft prompt and Rewrite. Uses the brief, the bindings and the passage. Everything is data.
 export function promptSource(project,f,mode,instruction=''){
  if(f.inputs.some(i=>GAZE.test(i.role||'')))throw Error('Describe expression and gaze in the prompt, not as a reference. Remove that binding before generating.')
- const [a,b]=f.source_lines
- const passage=project.manuscript.replace(/\r\n?/g,'\n').split('\n').slice(a-1,b).join('\n')
+ const passage=excerpt(project,f)
  const brief=briefOf(f)
  const label=i=>{
   if(i.previous)return 'previous frame '+i.previous.frame+' '+i.previous.version
@@ -451,6 +472,15 @@ export function addTake(f,image,info,now){
  f.takes.push(take)
  return take
 }
+// The frame's passage as written: its source lines, clipped at a split boundary when one is saved.
+export function excerpt(project,f){
+ const [a,b]=f.source_lines
+ let out=String(project.manuscript||'').replace(/\r\n?/g,'\n').split('\n').slice(a-1,b).join('\n')
+ const after=f.clip?.after,through=f.clip?.through
+ if(after){const k=out.indexOf(after);if(k>=0)out=out.slice(k+after.length)}
+ if(through){const k=out.lastIndexOf(through);if(k>=0)out=out.slice(0,k+through.length)}
+ return out.trim()
+}
 export function inputRecord(project,f){
  return f.inputs.map(i=>({slot:i.slot,role:i.role||'Reference',...(i.previous?{previous:{...i.previous}}:{asset:i.asset}),digest:inputDigest(project,i)}))
 }
@@ -464,10 +494,12 @@ export function structuralBlock(f){
  return out
 }
 export function unlock(f,now){
+ // A removed pin is recorded with the unlock, so the writer can pin the frame again.
+ const pinned=!!f.pinned
  f.locked=false
  delete f.pinned
  f.unlocked=now
- ;(f.decisions??=[]).push({action:'unlock',date:now})
+ ;(f.decisions??=[]).push({action:'unlock',date:now,...(pinned?{unpinned:true}:{})})
 }
 export function lock(f,now){
  f.locked=true
@@ -506,6 +538,9 @@ function place(f,project,option){
  const [line]=S.toReader(text,end,project.numbered)
  f.insert_after=S.toReader(text,end,project.numbered)
  if(f.plan?.placement)f.plan.placement={passage:option.passage,quote:option.quote,start:option.start,end,position:'after',manual:true}
+ // The destination passage may sit in the next narrative scene or chapter.
+ const dest=project.structure?.passages?.find(x=>x.id===option.passage)
+ if(f.plan&&dest){f.plan.scene=dest.scene;f.plan.chapter=dest.chapter}
  const first=f.source_lines?.[0]??line
  f.source_lines=line>=first?[first,line]:[project.structure.passages.find(x=>x.id===option.passage)?.first??line,line]
 }
@@ -564,10 +599,15 @@ export function applySplit(project,id,option,now){
  const before=[structuredClone(f)]
  const insert=S.allocate(id,taken(q),false)
  const text=q.manuscript,end=option.start+option.quote.length,[line]=S.toReader(text,end,q.numbered)
- const n={id:insert,title:(f.title||id)+' · insert',source_lines:[Math.min(line+1,f.source_lines[1]),f.source_lines[1]],
+ // A sentence boundary inside a line keeps that line in both halves, clipped at the quote.
+ const map=S.lines(text),li=Math.max(0,line-1),rest=text.slice(end,map.ends[li]??text.length).trim()
+ const startLine=rest?line:line+1
+ const n={id:insert,title:(f.title||id)+' · insert',source_lines:[Math.min(startLine,f.source_lines[1]),f.source_lines[1]],
   insert_after:f.insert_after?[...f.insert_after]:S.toReader(text,offsetOf(q,f),q.numbered),
   inputs:f.inputs.filter(x=>x.asset).map(x=>({...x})),master:null,takes:[],prompt:'',notes:''}
  renumber(n.inputs)
+ n.clip={after:option.quote,...(f.clip?.through?{through:f.clip.through}:{})}
+ f.clip={...(f.clip?.after?{after:f.clip.after}:{}),through:option.quote}
  if(f.plan){
   n.plan={...structuredClone(f.plan),candidate:null,beats:[],split:{from:id,date:now}}
   delete n.plan.revision
@@ -600,7 +640,7 @@ export function mergeBlockers(project,id,jobs=[]){
  for(const j of jobs){
   if(![a.id,b.id].includes(j.target)||!['scenes','prompts'].includes(j.task))continue
   if(j.state==='running')out.push(j.target+' has an active job.')
-  else if(j.state==='interrupted'||(j.state==='failed'&&j.remote))out.push(j.target+' has an uncertain job. Check Queue first.')
+  else if(j.state==='interrupted'||(j.state==='failed'&&j.remote&&j.detail?.outcome!=='final'))out.push(j.target+' has an uncertain job. Check Queue first.')
   else if(j.state==='complete'&&j.task==='scenes'&&!project.frames.find(f=>f.id===j.target)?.takes.some(t=>t.job===j.id))out.push(j.target+' has a finished result that is not registered. Open it from Queue first.')
  }
  return [...new Set(out)]
@@ -610,8 +650,11 @@ export function previewMerge(project,id){
  if(!a||!b)throw Error('Choose a frame with a next frame.')
  const next=structuredClone(a),map={}
  for(const t of b.takes){const v=nextVersion(next);map[t.version]=v;next.takes.push({version:v,image:t.image})}
+ const master=a.master?a.selected:b.master?map[b.selected]:null
+ // A continuity link to the removed frame follows its take, but approval never transfers, so it needs attaching again.
+ const relink=allFrames(project).filter(f=>f!==a&&f!==b&&f.inputs.some(x=>x.previous?.frame===b.id)).map(f=>f.id)
  return {keep:a.id,remove:b.id,versions:map,instants:[briefOf(a)?.instant||a.title,briefOf(b)?.instant||b.title],
-  master:a.master?a.selected:b.master?map[b.selected]:null,approvals:b.takes.filter(t=>t.approvedAt).length}
+  master,approvals:b.takes.filter(t=>t.approvedAt).length,relink}
 }
 export function applyMerge(project,id,now,jobs=[]){
  const blockers=mergeBlockers(project,id,jobs)
@@ -629,10 +672,17 @@ export function applyMerge(project,id,now,jobs=[]){
  }
  // The surviving master stays. With none, the next frame's selection follows its mapped version. No approval moves.
  if(!a.master&&b.master&&map[b.selected]){a.master=b.master;a.selected=map[b.selected];(a.decisions??=[]).push({action:'select',version:a.selected,date:now,origin:{frame:b.id,version:b.selected}})}
+ // The removed frame's whole history stays, including frames it absorbed earlier.
  ;(a.merged??=[]).push({frame:b.id,date:now,versions:map,title:b.title,prompt:b.prompt,prompt_source:b.prompt_source||null,prompts:b.prompts||[],
-  notes:b.notes,inputs:b.inputs,source_lines:b.source_lines,insert_after:b.insert_after||null,plan:b.plan||null,
+  notes:b.notes,revisions:b.revisions||[],inputs:b.inputs,source_lines:b.source_lines,insert_after:b.insert_after||null,plan:b.plan||null,
+  brief:b.brief||null,render:b.render||null,review:b.review||[],structure:b.structure||[],merged:b.merged||[],selected:b.selected||null,
   decisions:(b.decisions||[]).map(d=>({...d,mapped:map[d.version]||null}))})
  a.source_lines=[Math.min(a.source_lines[0],b.source_lines[0]),Math.max(a.source_lines[1],b.source_lines[1])]
+ // The merged frame sits where the later one did in Reader.
+ if(b.insert_after)a.insert_after=[...b.insert_after];else delete a.insert_after
+ if(a.plan){if(b.plan?.placement)a.plan.placement=structuredClone(b.plan.placement);else delete a.plan.placement}
+ const clip={...(a.clip?.after?{after:a.clip.after}:{}),...(b.clip?.through?{through:b.clip.through}:{})}
+ if(Object.keys(clip).length)a.clip=clip;else delete a.clip
  if(a.plan?.coverage&&b.plan?.coverage)a.plan.coverage={...a.plan.coverage,passages:[...new Set([...a.plan.coverage.passages,...b.plan.coverage.passages])],lines:[...a.source_lines]}
  ;(a.structure??=[]).push({action:'merge',frame:b.id,date:now})
  for(const f of linked)for(const x of f.inputs)if(x.previous?.frame===b.id){x.previous={frame:a.id,version:map[x.previous.version]||x.previous.version,digest:x.previous.digest}}

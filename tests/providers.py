@@ -84,7 +84,18 @@ class ProviderTest(unittest.TestCase):
         q['frames'][0]['selected'] = 'v1'
         with self.assertRaisesRegex(ValueError, 'Changed previous frame F000'):
             sp.references(q, f)
+        # The exporter embeds each digest once; the bytes may sit only on an asset's take.
+        bare = {k: v for k, v in image.items() if k != 'src'}
         q['frames'][0]['selected'] = 'v2'
+        q['frames'][0]['master'] = bare
+        q['frames'][0]['takes'][0]['image'] = bare
+        q['assets'][0]['takes'] = [dict(version='v9', image=dict(image))]
+        self.assertEqual(sp.references(q, f)[1][1].raw, prior)
+        # A source that does not come earlier in the manifest is refused.
+        q['frames'].reverse()
+        with self.assertRaisesRegex(ValueError, 'must come before'):
+            sp.references(q, f)
+        q['frames'].reverse()
         f['inputs'][1]['role'] = 'Gaze'
         with self.assertRaisesRegex(ValueError, 'not as a reference'):
             sp.references(q, f)

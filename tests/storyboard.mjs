@@ -23,6 +23,11 @@ assert.deepEqual(adds(balanced).map(c=>c.group.beats[0]),['BEAT001','BEAT006','B
 assert.deepEqual(adds(balanced).map(c=>c.frame),['F001','F002','F003'])
 assert.equal(balanced.omitted.filter(o=>o.type==='dialogue').length,4)
 assert.match(balanced.omitted.find(o=>o.id==='C-BEAT002').reason,/composition held/)
+// Phase 6. Plans keep the group's timeline, and a merged-away ID stays reserved through its alias.
+assert.deepEqual(adds(balanced).map(c=>c.plan.timeline),['main','main','main'])
+const aliased=base()
+aliased.storyboard={version:1,settings:{density:'Balanced'},revisions:[],retired:[],undo:[],aliases:{F001:{frame:'F000',versions:{},date:'2026-01-01'}}}
+assert.ok(!adds(S.preview(aliased,{...one,settings:{density:'Balanced'}},rules)).some(c=>c.frame==='F001'))
 // The witness reaction sits after the recognition.
 const reaction=adds(balanced)[2].plan.placement,recognized=text.indexOf('Wren recognized the signature')
 assert.ok(S.anchorOffset(reaction)>=recognized+'Wren recognized the signature'.length)

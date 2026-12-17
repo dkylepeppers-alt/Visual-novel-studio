@@ -27,6 +27,12 @@ TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 GAZE = re.compile(r"expression|gaze|eyeline", re.I)
 
 
+class Final(HTTPException):
+    """The provider reported the task finished without an image. Polling it again cannot produce one."""
+    def __init__(self,state):
+        super().__init__(422,"Provider task "+str(state)+".")
+
+
 def require(ok, message):
     if not ok:
         raise HTTPException(422, message)
@@ -256,7 +262,8 @@ def spicy_result(settings,task_id,note=None):
                 time.sleep(2)
         require(record.get("taskId",task_id)==task_id,"Mismatched provider task.")
         reported=cost(record,note)
-        require(record["state"] not in ("failed","expired","canceled"),"Provider task "+str(record["state"])+".")
+        if record["state"] in ("failed","expired","canceled"):
+            raise Final(record["state"])
         assets=(record.get("output") or {}).get("assets") or []
         if record["state"]=="succeeded" and assets and not assets[0].get("pending"):
             return dict(image=image_data(transfer(assets[0]["url"],external=True)),cost=reported)
@@ -338,7 +345,8 @@ def custom_result(settings,task_id,note=None):
         require(isinstance(record,dict) and record.get("task_id",task_id)==task_id,"Mismatched provider task.")
         reported=cost(record,note)
         state=record.get("status")
-        require(state not in ("failed","expired","canceled"),"Provider task "+str(state)+".")
+        if state in ("failed","expired","canceled"):
+            raise Final(state)
         if state=="succeeded" and record.get("data"):
             return dict(image=image_from(record),cost=reported)
         time.sleep(POLL)
@@ -415,7 +423,7 @@ def image_result(settings,job,note=None):
     files=None
     if name=="openai":
         require(profile.aspect in LIMITS["openai"]["aspects"],"openai does not offer "+profile.aspect+".")
-        body["size"]={"1:1":"1024x1024","3:2":"1536x1024","2:3":"1024x1536"}[profile.aspect]
+        body["size"]=LIMITS["openai"]["sizes"][profile.aspect]
         if refs:
             path="images/edits"
             files=multipart(body,refs)

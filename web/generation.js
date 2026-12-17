@@ -6,8 +6,8 @@ const active=new Set()
 const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const label={analysis:'Analyze manuscript',prompts:'Draft prompt',references:'Generate reference',scenes:'Generate scene'}
 
-export function generateButton(task,settings){
- const profile=settings?.defaults[task]
+// The label names the profile the request will use: a scene's overrides when it has them.
+export function generateButton(task,settings,profile=settings?.defaults[task]){
  if(!profile)return ''
  const endpoint=settings.profiles[profile.provider]?.base
  return `<div class=generate><button class=primary data-act=generate data-id="${task}">${label[task]}</button>
