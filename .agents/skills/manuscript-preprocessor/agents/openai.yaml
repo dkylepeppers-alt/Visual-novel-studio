@@ -1,0 +1,13 @@
+interface:
+  display_name: Manuscript pre-processor
+  short_description: Split a Markdown manuscript into scenes Studio can import
+  default_prompt: Use $manuscript-preprocessor to check my Markdown manuscript's
+    scene headings, repair the ones Studio cannot see and prepare a project with
+    one frame per scene.
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
