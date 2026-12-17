@@ -96,6 +96,8 @@ Load relevant sections of the versioned, replaceable Visual Novel Illustrator sk
 
 Use @image1 as the facial master for a single character, head and bare shoulders for facial references and knees-up for character references by default. Derive expressions and gaze from the manuscript. Keep identity, wardrobe, physique, hair and environments consistent. Skip unnecessary single-use references. Write concise standalone prompts. Preserve existing masters, takes, held frames and placeholders. Continue independent work after a failed generation.
 
+**PR #16 follow-up on the Phase 4 branch.** Applied manual frames retain brief and pin controls after the draft clears. Unpinning alone preserves placement and inputs. A later replan can still propose retirement. Offline cache 22 includes the planner fixes. Verification on main remains pending.
+
 ## 5. Reference workspace
 
 Manage characters, locations and recurring objects. Track aliases, appearance, physique, wardrobes, alternate looks, lighting, camera angles, dependencies and linked scenes. Allow prompt generation and editing, uploads, generation, regeneration, comparison, master selection and locking, history and cost inspection. Use approved masters for dependent images.

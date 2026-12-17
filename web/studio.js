@@ -825,7 +825,10 @@ async function planAction(action,id){
  if(action==='planPin'){
   // Unpin removes a draft pin, or records that an applied pin should be removed.
   const c=planChange(id)
-  if(c?.pinned){if(edits.pins.includes(id))toggle(edits.pins,id,false);else toggle(edits.unpins,id,true)}
+  if(c?.pinned){
+   toggle(edits.pins,id,false)
+   if(p.frames.some(f=>f.id===c.frame&&f.pinned))toggle(edits.unpins,id,true)
+  }
   else if(c?.unpin)toggle(edits.unpins,id,false)
   else{toggle(edits.unpins,id,false);toggle(edits.pins,id,true);toggle(edits.excluded,id,false)}
  }

@@ -116,11 +116,11 @@ function row(p,state,c,i,rules){
   <label>New position<select id="relocate-${esc(c.frame)}">${relocations(p,c).map((x,j)=>`<option value="${j}">${esc(x.passage)} · ${esc(cut(x.quote,50))}</option>`).join('')}</select></label>
   ${btn('planRelocate','Relocate',c.frame)}`:''}
  ${c.plan?.coverage?`<p>Covers ${esc(c.plan.coverage.passages.join(', '))} · lines ${esc(c.plan.coverage.lines.join('–'))} · nonblank ${esc(c.plan.coverage.nonblank.join('–'))}</p>`:''}
- ${['add','move','replace','update','pin','keep'].includes(c.kind)&&c.plan?.brief?brief(c):''}
+ ${['add','move','replace','update','pin','unpin','keep'].includes(c.kind)&&c.plan?.brief?brief(c):''}
  ${tpl?`<p>Template · ${esc(tpl.heading)}</p>`:''}${deps(p,d)}
- ${c.candidate?`<div class=row>${btn('planPin',c.pinned?'Unpin':'Pin',c.candidate)}${c.protected?.length?'':btn('planExclude','Exclude',c.candidate)}
-  ${g?.items?.length>1?btn('planSplit','Split',c.candidate):''}${next&&next.plan?.scene===c.plan?.scene&&next.kind!=='keep'?btn('planCombine','Combine with '+next.frame,c.candidate+'|'+next.candidate):''}
-  ${btn('planMove','Move earlier',c.candidate+'|-1')}${btn('planMove','Move later',c.candidate+'|1')}</div>`:''}</details></article>`
+ ${c.candidate?`<div class=row>${btn('planPin',c.pinned?'Unpin':'Pin',c.candidate)}${c.manualSaved?'':` ${c.protected?.length?'':btn('planExclude','Exclude',c.candidate)}
+  ${g?.items?.length>1?btn('planSplit','Split',c.candidate):''}${next&&!next.manualSaved&&next.plan?.scene===c.plan?.scene&&next.kind!=='keep'?btn('planCombine','Combine with '+next.frame,c.candidate+'|'+next.candidate):''}
+  ${btn('planMove','Move earlier',c.candidate+'|-1')}${btn('planMove','Move later',c.candidate+'|1')}`}</div>`:''}</details></article>`
 }
 
 export function panel(p,state,rules,settings,connected,frame){

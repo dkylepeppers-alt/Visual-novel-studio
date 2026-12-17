@@ -371,3 +371,21 @@ assert.equal(S.classify('dialogue','x'),'dialogue')
  assert.equal(adds(alloc).length,0)
 }
 console.log('PASS storyboard planner: densities, placements, IDs, apply, undo, rules fallback')
+
+// After Apply clears the draft, a manual frame has no production beat to match.
+{
+ const reopen=edits=>S.preview(tq2,{scope:{mode:'all'},edits},null)
+ const saved=tq2.frames[0]
+ assert.equal(reopen({}).changes[0].candidate,'MAN001')
+ const edit=reopen({briefs:{MAN001:{instant:'Revised instant'}},unpins:['MAN001']})
+ const row=edit.changes[0]
+ assert.equal(row.briefOnly,true)
+ const result=S.apply(tq2,edit,[row.id]).project.frames[0]
+ assert.equal(result.plan.brief.instant,'Revised instant')
+ assert.equal(result.pinned,undefined)
+ assert.deepEqual(result.insert_after,saved.insert_after)
+ assert.deepEqual(result.inputs,saved.inputs)
+ const remove=reopen({unpins:['MAN001']})
+ assert.equal(remove.changes[0].kind,'unpin')
+ assert.equal(S.apply(tq2,remove,[remove.changes[0].id]).project.frames.length,1)
+}

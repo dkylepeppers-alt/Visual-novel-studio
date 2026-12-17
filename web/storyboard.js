@@ -536,6 +536,18 @@ export function preview(project,request,rules){
     continue
    }
   }
+  // Applied manual frames outlive the draft that supplied their candidates.
+  const candidate=x.frame.plan?.candidate
+  if(/^MAN[0-9]+$/.test(candidate)&&!all.some(g=>g.id===candidate)&&!relocate){
+   const plan=x.frame.plan,fields=edits.briefs?.[candidate]
+   const brief={...plan.brief,...fields}
+   const briefOnly=!!fields&&!same(brief,plan.brief)
+   const pinned=pins.has(candidate)||!!x.frame.pinned&&!x.unpin
+   const kind=briefOnly?'update':x.unpin?'unpin':pinned&&!x.frame.pinned?'pin':x.protected.length?'keep':'retire'
+   changes.push({id:'X-'+candidate,kind,frame:x.frame.id,candidate,protected:x.protected,title:x.frame.title,
+    offset:x.offset,reader:x.frame.insert_after,plan:{...plan,brief},briefOnly,pinned,unpin:!!x.unpin,manualSaved:true})
+   continue
+  }
   const kind=x.protected.length?'keep':placeholder(x.frame)?'placeholder':'retire'
   changes.push({id:'X-'+x.frame.id,kind,frame:x.frame.id,candidate:null,protected:x.protected,placeholder:placeholder(x.frame),relocate,
    title:x.frame.title,offset:x.offset,reader:toReader(text,x.offset,project.numbered,map),
@@ -593,6 +605,8 @@ export function simulate(project,plan,selected){
   // Inputs still as the old plan attached them follow the new bindings. Edited references stay.
   if(c.kind!=='add'&&target.plan&&!protection(target).includes('references'))target.inputs=bindings
   if(c.briefOnly){
+   if(c.unpin)delete target.pinned
+   else if(c.pinned)target.pinned=true
    target.plan={...structuredClone(target.plan),brief:structuredClone(c.plan.brief),template:c.plan.template,dependencies:structuredClone(c.plan.dependencies),
     revision:plan.id||null,skill:plan.skill}
    continue
