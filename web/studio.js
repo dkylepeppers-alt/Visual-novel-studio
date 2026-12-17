@@ -219,9 +219,10 @@ function inputs(f){
  return f.inputs.map((i,j)=>`<div class=row><b>@image${j+1} · ${esc(i.asset)}</b> ${esc(i.role)} ${btn('unbind','Remove',j)}</div>`).join('')+
  '<select id=asset>'+p.assets.map(a=>`<option value="${esc(a.id)}">${esc(a.label||a.id)}</option>`).join('')+'</select><div class=row><select id=role>'+['Identity','Wardrobe','Location','Prop','Pose','Proportions','Lighting'].map(x=>'<option>'+x+'</option>').join('')+'</select>'+btn('bind','Add reference')+'</div>'
 }
+// Keep the last loaded settings if a reload fails, so generation controls stay usable.
 async function refreshSettings(){
- try{settings=await (await api('settings')).json()}
- catch(e){settings=null;toast(e.message)}
+ try{settings=await (await api('settings')).json();return true}
+ catch(e){toast(e.message);return false}
 }
 function scene(f){
  const [a,b]=f.source_lines
@@ -434,8 +435,8 @@ async function act(action,id,blob){
   catch(e){
    // Another window saved provider settings. Load them without redrawing so drafts stay intact.
    if(e.message.startsWith('Provider settings changed')){
-    await refreshSettings()
-    if(settings)for(const box of document.querySelectorAll('.generate'))box.outerHTML=generateButton(box.querySelector('button').dataset.id,settings)
+    if(!await refreshSettings())throw Error('Provider settings changed in another window, but Studio could not load them. Check the connection and try again.')
+    for(const box of document.querySelectorAll('.generate'))box.outerHTML=generateButton(box.querySelector('button').dataset.id,settings)
    }
    throw e
   }

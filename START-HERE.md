@@ -16,7 +16,7 @@
 - **Scenes → Editor → Draft prompt** sends the passage, scene title, notes and binding labels. Edit the result. **Generate scene** sends the current prompt and ordered reference images. The default Seedream edit model needs at least one bound reference. Use matching @image1, @image2 tags. Expression and gaze belong in the prompt text; an imported binding with an expression, gaze or eyeline role blocks both actions until you remove it.
 - **More → History** lets you choose a generated take as master. **More → Queue** shows recent jobs. Use **Open result** if you navigated away, already had text or lost the connection. For a known SpicyAPI task, **Resume download** checks the same task again.
 
-If provider settings were saved in another window, the first tap reports it and loads them without clearing your edits. Check the provider shown and tap again. Generation starts on tap without a spending check. Some providers charge for each request. Save a new disk revision to include the updated project in your disk backup.
+If provider settings were saved in another window, the first tap reports it and loads them without clearing your edits. Check the provider shown and tap again. If they cannot be loaded, the previous settings stay in place and the next tap tries again. Generation starts on tap without a spending check. Some providers charge for each request. Save a new disk revision to include the updated project in your disk backup.
 
 ## Try browser-only mode on Android
 

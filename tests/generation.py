@@ -133,7 +133,8 @@ def adapter_checks():
                 assert url.endswith("/chat/completions") and headers["Authorization"]=="Bearer dummy"
     from fastapi import HTTPException
     for raw,expected in ((2e-06,"0.000002"),("1E-3","0.001"),(0.035,"0.035"),(3,"3"),("0.50","0.5"),
-                         (-1,None),(True,None),("nan",None),("inf",None),("free",None),(None,None)):
+                         (-1,None),(True,None),("nan",None),("inf",None),("free",None),(None,None),
+                         ("1e1000000000",None),("1e-1000000000",None),("1"*40,None),(0,"0"),("0E-1000000",None)):
         assert studio_inference.cost({"cost":raw})==expected,(raw,expected)
     assert studio_inference.cost({"usage":{"cost":1.5e-05}})=="0.000015"
     seen=[]
@@ -211,6 +212,16 @@ def check():
                 failed=run(base,"references",revision=2)
                 assert failed["remote"]=="demo-task" and failed["state"]=="failed"
                 assert api.call_count==2
+            with patch.object(studio_inference,"call",side_effect=[{"taskId":"created-task","cost":"0.04"},OSError()]):
+                created=run(base,"references",target="created",revision=2)
+                assert created["state"]=="failed" and created["cost"]=="0.04" and created["remote"]=="created-task"
+            from types import SimpleNamespace
+            polls=[{"taskId":"poll-task"},{"state":"running","cost":"0.03"},
+                   {"state":"succeeded","output":{"assets":[{"url":"https://example.org/test.png"}]}}]
+            with patch.object(studio_inference,"call",side_effect=polls),patch.object(studio_inference,"transfer",return_value=png()),\
+                 patch.object(studio_inference,"time",SimpleNamespace(sleep=lambda s:None)):
+                polled=run(base,"references",target="polled",revision=2)
+                assert polled["state"]=="complete" and polled["cost"]=="0.03" and polled["image"].startswith("data:image/png")
             with patch.object(studio_inference,"call",side_effect=[{"taskId":"cost-task"},{"state":"failed","cost":2e-06}]):
                 charged=run(base,"references",target="charged",revision=2)
                 assert charged["state"]=="failed" and charged["cost"]=="0.000002" and charged["remote"]=="cost-task"
@@ -281,8 +292,14 @@ def browser_check():
         backend.call(base+"/api/settings",json.dumps(dict(revision=current["revision"],defaults=current["defaults"],
                      endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
         page.fill("#prompt","A synthetic chapter.")
+        # A failed reload keeps the loaded settings and the controls usable for a retry.
+        page.route("**/api/settings",lambda route:route.abort())
         click("Generate scene")
-        expect(page.locator("output")).to_contain_text("another window")
+        expect(page.locator("output")).to_contain_text("could not load them")
+        page.unroute("**/api/settings")
+        expect(page.locator("[data-act=generate][data-id=scenes]")).to_be_enabled()
+        click("Generate scene")
+        expect(page.locator("output")).to_contain_text("Studio loaded the new settings")
         expect(page.locator("#prompt")).to_have_value("A synthetic chapter.")
         assert len(calls)==sent
         click("Save scene")

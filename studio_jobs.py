@@ -112,6 +112,10 @@ class Jobs:
                 result=text_result(settings,job,note)
             else:
                 result=image_result(settings,job,note)
+            if result.get("cost") is None:
+                # A cost reported by task creation or an earlier poll stays with the saved result.
+                with self.db() as db:
+                    result["cost"]=noted.get("cost") or db.execute("SELECT cost FROM jobs WHERE id=?",(key,)).fetchone()[0]
             self.store.write(self.output(key),json.dumps(result).encode())
             with self.db() as db:
                 db.execute("UPDATE jobs SET state='complete',cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
@@ -128,7 +132,10 @@ class Jobs:
             raise HTTPException(404,"Unknown job.")
         data=dict(row)
         if row["state"]=="complete":
-            data.update(json.loads(self.output(row["id"]).read_bytes()))
+            result=json.loads(self.output(row["id"]).read_bytes())
+            if result.get("cost") is None:
+                result.pop("cost",None)
+            data.update(result)
         return data
 
 

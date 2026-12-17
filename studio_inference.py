@@ -160,7 +160,8 @@ def cost(result,note=None):
         amount=Decimal(str(value).strip())
     except InvalidOperation:
         return None
-    if not amount.is_finite() or amount<0:
+    # Bound the expansion: a short exponent string must not become a huge decimal.
+    if not amount.is_finite() or amount<0 or len(amount.as_tuple().digits)>30 or not -30<=amount.as_tuple().exponent<=12:
         return None
     text=format(amount,"f")
     if "." in text:
@@ -255,6 +256,7 @@ def image_result(settings,job,note=None):
         if refs:
             fields["image_urls"]=[spicy_upload(settings,*ref) for ref in refs]
         task=call(settings,name,"jobs/createTask",dict(model=model,input=fields),"studio-"+job.id)
+        cost(task,note)
         task_id=task["taskId"]
         require(isinstance(task_id,str) and task_id,"No task receipt from provider.")
         if note:
