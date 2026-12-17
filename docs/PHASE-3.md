@@ -21,7 +21,7 @@ Merged in [PR #9](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/9
 
 One run takes a complete manuscript through extraction and continuity checks to an evidence-backed draft.
 
-**Implementation branch** — Story now runs one serial analysis using the selected profile. Results are browsable by record, evidence and passage. The [operating guide](../TOOLS.md#structured-analysis) records the actual API and limits. Settings retain the configured sampling and output limits instead of overriding the profile with the planning defaults below. Local matching uses exact names and explicit aliases. The model must distinguish namesakes and supply chronology. The run tracks provider-reported token totals and costs. Review checks cover overlapping quotes, owner aliases, ambiguous relationship targets and provider changes between tabs. Explicit save keeps a portable draft. Record editing and reference planning remain in 3C. Verify on main before marking delivered.
+**Merged in [PR #10](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/10)** — Story now runs one serial analysis using the selected profile. Results are browsable by record, evidence and passage. The [operating guide](../TOOLS.md#structured-analysis) records the actual API and limits. Settings retain the configured sampling and output limits instead of overriding the profile with the planning defaults below. Local matching uses exact names and explicit aliases. The model must distinguish namesakes and supply chronology. The run tracks provider-reported token totals and costs. Review checks cover overlapping quotes, owner aliases, ambiguous relationship targets and provider changes between tabs. Explicit save keeps a portable draft. Record editing and reference planning remain in 3C.
 
 #### Resumable analysis
 
@@ -59,7 +59,7 @@ Review the draft, maintain it through revisions and hand approved records to Pha
 #### Reference plan and handoff
 
 - Rank reference needs as essential, high, normal, low or excluded. Skip unnecessary one-offs. Record dependencies and link existing masters. For one character use @image1 for facial identity, head and bare shoulders for the facial master and knees-up for build. Take gaze and expression from the manuscript.
-- Export reviewed entities, continuity, beats, anchors and reference requirements. Phase 4 loads the versioned illustrator skill and chooses frame density and placements. Existing image generation remains separate.
+- Export reviewed entities, continuity, beats, anchors and reference requirements. [Phase 4](PHASE-4.md) loads the versioned illustrator skill and chooses frame density and placements. Existing image generation remains separate.
 - Pass an end-to-end synthetic import, interruption, review, revision, export, restore and handoff on phone and desktop. Verify no missing links, duplicated IDs or implicit renders.
 
 ## Data and execution design
