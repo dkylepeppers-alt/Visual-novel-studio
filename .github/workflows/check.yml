@@ -19,6 +19,7 @@ jobs:
       - run: python tests/check.py
       - run: node tests/manuscript.mjs
       - run: node tests/production.mjs
+      - run: node tests/references.mjs
       - run: node tests/storyboard.mjs
       - run: python studio_skill.py --check
       - run: python tests/providers.py
@@ -26,5 +27,6 @@ jobs:
       - run: python tests/analysis.py
       - run: python tests/production.py
       - run: python tests/review.py
+      - run: python tests/references.py
       - run: python tests/mobile.py
       - run: python tests/storyboard.py

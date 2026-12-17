@@ -5,7 +5,8 @@ import * as review from './review.js'
 import * as S from './storyboard.js'
 import * as planner from './planner.js'
 let sources=[]
-import {generateButton,monitor,receipts,submit} from './generation.js'
+import {generateButton,monitor,receipts,submit,submitDraft,submitReference} from './generation.js'
+import * as ref from './references.js'
 import {showProviders} from './providers.js'
 import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe} from './workspace.js'
 const $=s=>document.querySelector(s)
@@ -141,7 +142,19 @@ function decode(b64){
 }
 // Retired frames keep their media for undo and restore.
 const allFrames=q=>[...q.frames,...(q.storyboard?.retired||[]).map(r=>r.frame)]
-function images(q){return [...q.assets,...allFrames(q).flatMap(f=>[f.master,...(f.takes||[]).map(t=>t.image)])].filter(x=>x&&typeof x==='object')}
+function images(q){
+ // The asset itself is the current master. Extra takes and an unsynced master are stored beside it.
+ const out=[]
+ for(const a of q.assets||[]){
+  out.push(a)
+  if(!a||typeof a!=='object')continue
+  const extra=x=>x&&typeof x==='object'&&x!==a&&(!x.sha256||x.sha256!==a.sha256)
+  if(extra(a.master))out.push(a.master)
+  for(const t of a.takes||[])if(extra(t?.image))out.push(t.image)
+ }
+ out.push(...allFrames(q).flatMap(f=>[f.master,...(f.takes||[]).map(t=>t.image)]))
+ return out.filter(x=>x&&typeof x==='object')
+}
 async function extract(q){
  const media=new Map()
  for(const x of images(q)){
@@ -228,12 +241,14 @@ function check(q){
   f.takes??=[];f.prompt??='';f.notes??='';if(typeof f.prompt!=='string'||typeof f.notes!=='string'||!Array.isArray(f.inputs)||!Array.isArray(f.takes)||!Array.isArray(f.source_lines)||f.inputs.some(i=>typeof i.asset!=='string')||f.takes.some(t=>!t.image))throw Error('Invalid frame '+f.id)
  }
  if(!Array.isArray(q.queue))throw Error('Invalid queue')
+ const patches=ref.normalize(q).patches
  if(q.production!=null)production.validate(q.production)
  S.validate(q.storyboard)
  if(images(q).some(x=>x.sha256!=null&&!/^[0-9a-f]{64}$/.test(x.sha256)))throw Error('Invalid image hash')
+ return patches
 }
 async function save(q,media=[],preserveDraft=false,background=false){
- check(q)
+ const patches=check(q)||[]
  const tx=db.transaction(['projects','media'],'readwrite'),s=tx.objectStore('projects')
  const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error||Error('Storage full'))})
  const old=await request(s.get(q.key))
@@ -245,6 +260,16 @@ async function save(q,media=[],preserveDraft=false,background=false){
  if(!preserveDraft)dirty=false
  for(const x of media)if(!urls.get(x.sha256))urls.set(x.sha256,URL.createObjectURL(x.blob))
  toast('Saved on this device')
+ if(patches.length)await syncMirrors(patches)
+}
+// Face and single-need links are mirrored onto the production record. Build and look links are not.
+let mirroring=false
+async function syncMirrors(patches){
+ if(mirroring||!server||!p)return
+ mirroring=true
+ try{
+  for(const item of patches)await send('entities/'+item.kind+'/'+item.id,'PATCH',{asset:item.asset})
+ }finally{mirroring=false}
 }
 function photo(a,alt='No image yet'){
  // A data URL remains only on a project still waiting to convert.
@@ -260,7 +285,7 @@ function refs(f){return '<div class=strip>'+f.inputs.map(i=>{
 }).join('')+'</div>'}
 function label(f){return esc(f.id)+' · '+esc(f.title)}
 function card(f){
- return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}${f.pinned?' · Pinned':''}${f.status==='held'?' · Held':''}${f.plan?' · '+esc(f.plan.revision||'Planned'):''}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id)}${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</div></article>`
+ return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}${f.pinned?' · Pinned':''}${f.status==='held'?' · Held':''}${f.plan?' · '+esc(f.plan.revision||'Planned'):''}${ref.flagged(f,p.assets)?' · '+esc(ref.FLAG):''}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id)}${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</div></article>`
 }
 function problems(f){
  let out=[]
@@ -271,6 +296,7 @@ function problems(f){
  const tags=new Set(Array.from((f.prompt||'').matchAll(/@image(\d+)/g),x=>+x[1]))
  if(tags.size!==f.inputs.length||f.inputs.some((i,j)=>i.slot!==j+1||!tags.has(i.slot)))out.push('Check @image order')
  if(f.inputs.some(i=>/expression|gaze|eyeline/i.test(i.role)))out.push('Describe expression in text')
+ if(ref.flagged(f,p.assets))out.push(ref.FLAG)
  if(f.inputs.some(i=>!p.assets.some(a=>a.id===i.asset&&(urls.get(a.sha256)||DATA.test(a.src||'')||a.drive))))out.push('Unresolved references')
  if(f.inputs.length>10)out.push('More than ten references')
  return out
@@ -311,7 +337,7 @@ async function refreshSettings(){
 }
 function scene(f){
  const [a,b]=f.source_lines
- return `<section><small>Manuscript · lines ${esc(a)}–${esc(b)}</small><div class=prose>${esc(normalizeLines(p.manuscript).split('\n').slice(a-1,b).join('\n'))}</div>
+ return `<section><small>Manuscript · lines ${esc(a)}–${esc(b)}${ref.flagged(f,p.assets)?' · '+esc(ref.FLAG):''}</small><div class=prose>${esc(normalizeLines(p.manuscript).split('\n').slice(a-1,b).join('\n'))}</div>
  ${photo(f.master,f.title)}${refs(f)}<label>Scene title<input id=title value="${esc(f.title)}"></label>
  <label>Prompt · describe each visible face’s expression<textarea id=prompt>${esc(f.prompt)}</textarea></label>
  <label>Notes<textarea id=notes>${esc(f.notes)}</textarea></label>
@@ -596,6 +622,7 @@ async function applyRevision(ws){
 }
 function draw(){
  sources=[]
+ const openRefs=[...document.querySelectorAll('details[data-ref][open]')].map(x=>x.dataset.ref)
  const f=p?.frames[idx]
  const nav=$('nav')
  nav.hidden=!p
@@ -660,8 +687,7 @@ function draw(){
   html+=review.tabs(review.assetTabs,assetTab,'Assets')
   if(assetTab!=='Reference images')html+=review.records(p,assetTab,recordFilter,settings,!!server)
  }
- if(view==='Assets'&&assetTab==='Reference images')html+=review.plan(p)+'<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+(settings?`<label>Reference prompt<textarea id=refPrompt></textarea></label>
- <label>Framing<select id=framing><option value=free>Use prompt</option><option value=face>Face</option><option value=figure>Figure</option></select></label>${generateButton('references',settings)}`:'')+'</section><div class=grid>'+p.assets.map(a=>`<article>${photo(a,a.label||a.id)}<h3>${esc(a.label||a.id)}</h3>Used in ${p.frames.filter(x=>x.inputs.some(i=>i.asset===a.id)).map(x=>esc(x.id)).join(', ')||'no scenes'}</article>`).join('')+'</div>'
+ if(view==='Assets'&&assetTab==='Reference images')html+=ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+problems(x).join(' · ')+'</p>':'').join('')||'No issues detected.'
@@ -677,6 +703,7 @@ function draw(){
   if(link)html+=`<section><h2>Disk storage</h2><p>Revisions and image files kept for this project on the server.</p>${btn('diskStorage','Check disk storage')}<div id=diskStorage></div></section>`
  }
  $('main').innerHTML=html
+ for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
  if($("#passage"))excerpt()
  if(view==='Story'&&sub.Story==='Analysis')engine.refresh(p,settings,api,digest,showDraft).catch(e=>toast(e.message))
  if(view==='Story'&&sub.Story==='Timeline'&&server)review.showState(p,api)
@@ -706,7 +733,11 @@ async function exported(disk=false){
   if(disk&&x?.sha256&&RASTER.has(x.type)){delete x.src;if(!linked(x)||urls.get(x.sha256))media.set(x.sha256,x.bytes);return}
   if(x?.sha256&&urls.get(x.sha256)&&(always||!seen.has(x.sha256))){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}
  }
- q.assets.forEach(x=>mark(x,true))
+ q.assets.forEach(a=>{
+  mark(a,true)
+  if(a.master)mark(a.master={...a.master})
+  ;(a.takes||[]).forEach(t=>{if(t?.image)mark(t.image={...t.image})})
+ })
  // The master may be the same object as its selected take, so mark copies.
  allFrames(q).forEach(f=>{
   if(f.master)mark(f.master={...f.master})
@@ -798,6 +829,14 @@ function reviewText(result){
  field.value=result.text
  dialog.querySelector('button').onclick=()=>dialog.close()
  dialog.querySelector('.primary').onclick=()=>{
+  const asset=result.task==='prompts'&&p.assets.find(a=>a.id===result.target)
+  if(asset){
+   const q=structuredClone(p)
+   ref.applyText(q.assets.find(a=>a.id===asset.id),field.value,field.value===result.text?result.id:'manual')
+   dialog.close()
+   run('refApply','',q)
+   return
+  }
   const index=p.frames.findIndex(f=>f.id===result.target)
   if(result.task==='prompts'&&index<0){dialog.close();toast('Scene no longer available.');return}
   if(result.task==='prompts')idx=index
@@ -817,26 +856,27 @@ async function registerImage(result){
  const q=structuredClone(p)
  const match=result.image.match(DATA)
  if(!match)throw Error('Invalid generated image.')
- const {ref,media}=await imageData(new Blob([decode(match[2])],{type:match[1]}))
+ const packed=await imageData(new Blob([decode(match[2])],{type:match[1]}))
+ const refImage=packed.ref,media=[packed.media]
  if(result.task==='references'){
-  if(!q.assets.some(a=>a.job===result.id))q.assets.push({id:'R'+uid(),label:result.target,job:result.id,...ref})
-  else{toast('Reference already saved.');return}
+  const asset=q.assets.find(a=>a.id===result.target)
+  if(!asset){toast('Reference no longer available.');return}
+  let inputs=[]
+  if(Array.isArray(result.inputs))inputs=result.inputs
+  else if(typeof result.inputs==='string'){try{const parsed=JSON.parse(result.inputs);if(Array.isArray(parsed))inputs=parsed}catch{inputs=[]}}
+  const added=ref.addTake(asset,refImage,{job:result.id,cost:result.cost??null,inputs},new Date().toISOString())
+  if(!added){toast('Take already saved.');return}
  }else{
   const frame=q.frames.find(f=>f.id===result.target)
   if(!frame)throw Error('Scene no longer available.')
   if(frame.takes.some(t=>t.job===result.id)){toast('Take already saved.');return}
   let n=1
   while(frame.takes.some(t=>t.version==='v'+n))n++
-  frame.takes.push({version:'v'+n,image:ref,job:result.id})
+  frame.takes.push({version:'v'+n,image:refImage,job:result.id})
  }
- await save(q,[media],true)
- if(view==='History')draw()
- if(view==='Assets'){
-  const values=['#refname','#refPrompt','#framing'].map(id=>[id,$(id)?.value])
-  draw()
-  for(const [id,value] of values)if($(id))$(id).value=value
- }
- toast(result.task==='references'?'Reference added to Assets.':'New take in History. Master unchanged.')
+ await save(q,media,true)
+ if(view==='History'||view==='Assets')draw()
+ toast(result.task==='references'?'Take added. Master unchanged.':'New take in History. Master unchanged.')
 }
 // Refresh only provider labels. Keep draft inputs intact and never replay the request.
 async function withCurrentProvider(send){
@@ -1021,6 +1061,91 @@ async function planAction(action,id){
  return true
 }
 
+function referenceField(key,name){
+ return document.querySelector(`[data-${name}="${CSS.escape(key)}"]`)
+}
+function referenceAsset(q,key,apply){
+ const plan=ref.listing(q).plan
+ const need=plan.needs.find(n=>n.id===key)
+ let asset=q.assets.find(a=>a.id===key)||(need&&q.assets.find(a=>a.need===need.id&&!a.archived))
+ if(!asset&&need)asset=ref.ensure(q,need,'R'+uid())
+ if(!asset)throw Error('Unknown reference')
+ if(!apply)return asset
+ const prompt=referenceField(key,'refprompt'),light=referenceField(key,'light'),angle=referenceField(key,'angle'),preset=referenceField(key,'preset')
+ if(prompt)ref.applyText(asset,prompt.value,prompt.dataset.draftJob&&prompt.value===prompt.dataset.draftText?prompt.dataset.draftJob:'manual')
+ if(light)asset.lighting=light.value||null
+ if(angle)asset.angle=angle.value||null
+ if(preset&&['free','face','figure'].includes(preset.value))asset.preset=preset.value
+ return asset
+}
+async function referenceAction(action,id,blob){
+ if(action==='refApply'){await save(blob);view='Assets';sub.Assets='Reference images';draw();return}
+ const now=()=>new Date().toISOString()
+ if(action==='refManual'){
+  const q=structuredClone(p)
+  ref.manual(q,$('#refname')?.value,'R'+uid())
+  await save(q);draw();return
+ }
+ if(action==='refCompare'){compare(p.assets.find(a=>a.id===id),photo);return}
+ const q=structuredClone(p)
+ const key=action==='refUnbind'||action==='refSelect'||action==='refApprove'?id.split(':')[0]:id
+ const apply=['refSave','refBind','refUnbind','refUpload','refDraft','refGenerate'].includes(action)
+ const asset=referenceAsset(q,key,apply)
+ const names=new Map(ref.listing(q).plan.needs.map(n=>[n.id,n.name+' · '+n.purpose]))
+ if(action==='refSave'||action==='refBind'||action==='refUnbind'){
+  if(action==='refBind')ref.bindDependency(asset,q.assets.find(a=>a.id===referenceField(id,'refdep')?.value))
+  if(action==='refUnbind'){
+   const need=ref.listing(q).plan.needs.find(n=>n.id===asset.need)
+   ref.unbindDependency(asset,+id.split(':')[1],need?.depends||[])
+  }
+  await save(q);draw();return
+ }
+ if(action==='refUpload'){
+  const packed=await imageData(blob)
+  if(!ref.addTake(asset,packed.ref,{upload:true},now()))throw Error('Take already saved.')
+  await save(q,[packed.media])
+  toast('Take added. Master unchanged.')
+  draw();return
+ }
+ if(action==='refSelect'){
+  ref.selectMaster(asset,id.split(':')[1],now())
+  await save(q)
+  toast('Master selected. Nothing was approved.')
+  draw();return
+ }
+ if(action==='refApprove'){
+  const version=id.split(':')[1]
+  if(!confirm('Record your approval of '+asset.id+' '+version+'?'))return
+  ref.approve(asset,version,now())
+  await save(q)
+  toast('Approval recorded. The master was not changed.')
+  draw();return
+ }
+ if(action==='refLock'){ref.setLock(asset,!asset.locked,now());await save(q);draw();return}
+ if(action==='refArchive'){ref.archive(q,asset);await save(q);draw();return}
+ if(action==='refRestore'){ref.restore(asset);await save(q);draw();return}
+ if(action==='refDraft'||action==='refGenerate'){
+  if(!settings)throw Error('Open the local server link to generate.')
+  if(action==='refGenerate'&&!ref.tagsMatch(asset.prompt.text,asset.depends.length))throw Error('Match @image tags to the dependency slots.')
+  const preview=action==='refGenerate'?ref.slots(asset.depends,q.assets,names).map(s=>s.digest):null
+  const promptText=asset.prompt.text
+  await save(q)
+  const live=p.assets.find(a=>a.id===asset.id)
+  if(action==='refDraft'){
+   const text=ref.draftSource(p,live,ref.listing(p).plan.needs.find(n=>n.id===live.need))
+   const job=await withCurrentProvider(()=>submitDraft(api,p,live,text,settings))
+   toast('Started. Results are available in Queue.')
+   draw()
+   monitor(api,job,result=>run('received','',{result,key:p.key,field:'[data-refprompt="'+CSS.escape(live.id)+'"]',original:promptText}),toast)
+   return
+  }
+  ref.assertCurrent(live.depends,p.assets,preview,names)
+  const job=await withCurrentProvider(()=>submitReference(api,p,live,live.depends,settings,assetBytes,preview,names))
+  toast('Started. Results are available in Queue.')
+  monitor(api,job,result=>run('received','',{result,key:p.key}),toast)
+  return
+ }
+}
 async function act(action,id,blob){
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
@@ -1063,9 +1188,11 @@ async function act(action,id,blob){
   if(!p||result.project!==p.key||result.state!=='complete'){toast('Result saved in the original project’s Queue.');return}
   if(view==='Queue')receipts(api,p,btn).catch(e=>toast(e.message))
   if(result.text){
-   if(blob?.field&&$(blob.field)&&$(blob.field).value===blob.original&&
-     (result.task==='analysis'||p.frames[idx]?.id===result.target)&&!blob.original){
-    $(blob.field).value=result.text
+   const drafted=$(blob?.field)
+   const onAsset=result.task==='prompts'&&p.assets.some(a=>a.id===result.target)
+   if(drafted&&drafted.value===blob.original&&(result.task==='analysis'||p.frames[idx]?.id===result.target||onAsset)&&!blob.original){
+    drafted.value=result.text
+    if(onAsset){drafted.dataset.draftJob=result.id;drafted.dataset.draftText=result.text}
     dirty=true
     toast('Draft ready. Review and save it.')
    }else if(action==='retrieve')reviewText(result)
@@ -1134,6 +1261,7 @@ async function act(action,id,blob){
  }
  if(p&&await planAction(action,id))return
  if(p&&await reviewAction(action,id))return
+ if(p&&(action.startsWith('ref')||action==='refUpload'))return referenceAction(action,id,blob)
  const q=structuredClone(p),f=q?.frames[idx]
  if(['save','queue','bind','unbind'].includes(action)){
   const prompt=$('#prompt').value,notes=$('#notes').value
@@ -1153,7 +1281,8 @@ async function act(action,id,blob){
   if(action==='bind'){
    const asset=$('#asset').value
    if(!asset||f.inputs.some(i=>i.asset===asset))throw Error('Choose an unused reference')
-   f.inputs.push({asset,slot:f.inputs.length+1,role:$('#role').value})
+   const bound=q.assets.find(a=>a.id===asset)
+   f.inputs.push({asset,slot:f.inputs.length+1,role:$('#role').value,digest:ref.masterDigest(bound)})
   }
   if(action==='unbind'){f.inputs.splice(+id,1);f.inputs.forEach((i,j)=>i.slot=j+1)}
   if(action==='queue'&&!q.queue.includes(f.id))q.queue.push(f.id)
@@ -1163,7 +1292,14 @@ async function act(action,id,blob){
   if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
   if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id}
-  if(action==='open'){p=books.find(b=>b.key===id);view='Reader';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'}
+  if(action==='open'){
+  p=books.find(b=>b.key===id);view='Reader';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'
+  const snap=q=>JSON.stringify([q.assets,(q.frames||[]).map(f=>f.inputs),(q.storyboard?.retired||[]).map(r=>r?.frame?.inputs),(q.production?.records||[]).map(r=>r?.reference)])
+  const before=snap(p)
+  const patches=ref.normalize(p).patches
+  if(before!==snap(p))await save(p)
+  if(patches.length)await syncMirrors(patches)
+ }
   if(action==='demo')await install(await (await fetch('./example.json')).json())
   if(action==='diskOpen'){
    const response=await api('projects/'+id)
@@ -1186,11 +1322,6 @@ async function act(action,id,blob){
    story.frames=passages().map((group,i)=>({...group,id:'F'+String(i+1).padStart(3,'0'),inputs:[],master:null,takes:[],prompt:'',notes:''}))
    if(!story.frames.length)throw Error('Enter a manuscript')
    await install(story)
-  }
-  if(action==='reference'){
-   const {ref,media}=await imageData(blob)
-   q.assets.push({id:'R'+uid(),label:$('#refname').value||blob.name,...ref})
-   await save(q,[media])
   }
   if(['edit','history','read'].includes(action)){
    idx=p.frames.findIndex(x=>x.id===id);view={edit:'Scenes',history:'History',read:'Reader'}[action]
@@ -1237,7 +1368,7 @@ onSceneSwipe(delta=>{
 document.onclick=e=>{
  if(e.target.matches('main img.shot')){previewImage(e.target);return}
  const b=e.target.closest('[data-act]')
- if(b?.dataset.act==='generate'||b?.dataset.act==='engine'){
+ if(b?.dataset.act==='generate'||b?.dataset.act==='engine'||b?.dataset.act==='refGenerate'||b?.dataset.act==='refDraft'){
   b.disabled=true
   run(b.dataset.act,b.dataset.id).finally(()=>{b.disabled=false})
  }else if(b)run(b.dataset.act,b.dataset.id)
@@ -1255,11 +1386,11 @@ function editing(t){
 }
 document.oninput=e=>{
  if(['story','split'].includes(e.target.id))preview()
- if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||e.target.dataset?.brief||editing(e.target))dirty=true}
+ if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||e.target.dataset?.brief||e.target.dataset?.refprompt!=null||e.target.dataset?.light!=null||e.target.dataset?.angle!=null||editing(e.target))dirty=true}
 document.onchange=e=>{
  const t=e.target
  if(t.id==='passage')excerpt()
- if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',['text','import'].includes(t.dataset.file)?[...t.files]:t.files[0]);t.value=''}
+ if(t.dataset.file&&t.files[0]){run(t.dataset.file,t.dataset.id||'',['text','import'].includes(t.dataset.file)?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
  // Any control that changes the plan invalidates the preview, so Apply always matches the visible settings.
  if(['planScope','planDensity','planFrom','planTo'].includes(t.id)||t.classList.contains('planChapter'))run('planForm')

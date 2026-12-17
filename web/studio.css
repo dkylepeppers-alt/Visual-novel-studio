@@ -130,6 +130,11 @@ body:has(dialog[open]){overflow:hidden}
 .prefFooter button{flex:none}
 body:has(#providers[open]){overflow:hidden}
 @media(max-width:365px){#providers .prefTabs button{font-size:12px;padding:6px}}
+.refrow summary{display:flex;gap:10px;align-items:center}
+.refrow .thumb{flex:none;width:64px}
+.refrow .thumb .shot,.refrow .thumb .empty{width:64px;height:64px;aspect-ratio:1}
+.refmeta{min-width:0;flex:1}
+.refmeta b,.refmeta span{display:block;overflow-wrap:anywhere}
 .generate{display:flex;align-items:center;gap:12px;margin:12px 0;flex-wrap:wrap}
 .generate span{font-size:13px;color:var(--muted)}
 #analysis{min-height:240px}

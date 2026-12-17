@@ -14,7 +14,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 4 | Delivered in [PR #16](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/16) | [Storyboard planning](PHASE-4.md), illustration density, exact placements and continuity. Verified on main; Debian PRoot testing remains. |
 | Pre-processor | Merged in [PR #17](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/17) | [Manuscript pre-processor skill](../.agents/skills/manuscript-preprocessor/SKILL.md) for scene headings and likely breaks before import |
 | 1B | Delivered in [PR #19](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/19) | [Content-addressed media files](PHASE-1B.md), save reservations, collection, readable projections with external-edit detection and snapshot restore with media. Verified on main; Debian PRoot testing remains. |
-| 5 | Started, planned in [PHASE-5.md](PHASE-5.md) | Generate references exists. Reference takes, masters, locks and automated dependencies remain. |
+| 5 | On branch, not merged. Implemented in [PHASE-5.md](PHASE-5.md) | Reference takes, approved dependencies, locks and the phone workspace. Phase 6 still shows a master change. Not delivered until this branch is merged and verified on main. |
 | 6 | Started, planned in [PHASE-6.md](PHASE-6.md) | Draft prompts and alternate takes exist. Brief-driven prompts, rewrites, reference resolution, structural edits and a custom image adapter remain. |
 | 7 | Started, planned in [PHASE-7.md](PHASE-7.md) | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling, pausing, cancellation and reconciliation remain. |
 | 8 | Started, planned in [PHASE-8.md](PHASE-8.md) | Reader hides draft controls and frames without masters. Alternate takes in Reader, round-trip export checks and a reading copy remain. |
@@ -120,9 +120,13 @@ Use @image1 as the facial master for a single character, head and bare shoulders
 
 ## 5. Reference workspace
 
-**Planned in [PHASE-5.md](PHASE-5.md).** One implementation PR. The section below keeps the original goals.
+**On branch, not merged.** One implementation PR for [PHASE-5.md](PHASE-5.md). The goals below stay the original ones. This branch is not a delivered release until it is merged and verified on main. Phase 6 is not in this branch.
 
 Manage characters, locations and recurring objects. Track aliases, appearance, physique, wardrobes, alternate looks, lighting, camera angles, dependencies and linked scenes. Allow prompt generation and editing, uploads, generation, regeneration, comparison, master selection and locking, history and cost inspection. Use approved masters for dependent images.
+
+**What this branch ships.** Assets → Reference images follows the reference plan: priority, then character, wardrobe, location and object. An alternate look is a character fact whose field is `look`, `disguise`, `injury`, `scar` or `variant` and whose scope is `temporary` or `change`. Each row shows purpose, framing, mentions, linked records, the master, take count, lock and readiness. **Draft prompt** uses the text profile. **Generate reference** and **Upload take** add a take and leave the master unchanged. **Compare takes** reuses History. **Select master**, **Lock**, **Unlock** and **Record approval** are explicit. Nothing selects or approves by itself. Generate reference stays disabled until every dependency has a selected master and an approval of that asset ID, take version and digest. The server checks that claim again, and the image hash, before it writes a receipt or calls a provider. A replaced master keeps no approval. Frames store the master digest they were bound with and, when it differs, Scenes shows **Reference updated · review**. Frame prompts, inputs, takes and masters are not rewritten. A reference with no bindings can be archived and restored. Takes are not deleted. An older asset becomes one take that is its master. For a character, `record.reference.asset` stays the face. Build and look assets do not write that field. A wardrobe, location or object keeps that single legacy link. Service worker cache is 26.
+
+**What remains.** Phase 6 shows the difference between the stored digest and the new master, and it is not started here. The server checks the submitted approval claim and image bytes; it does not keep a second copy of the decision log. Reanalysis still preserves `reference.asset` through the existing 3C adopt path, and takes stay on the asset because analysis does not rewrite `project.assets`. Merge retargets a need ID onto the surviving record and keeps that asset's takes. Debian PRoot was not tested. This phase is delivered only after merge and verification on main.
 
 ## 6. Scene production
 

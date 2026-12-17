@@ -67,9 +67,25 @@ def frames(data):
     return [*data["frames"], *(r["frame"] for r in retired if isinstance(r, dict) and isinstance(r.get("frame"), dict))]
 
 
+def extra_image(asset, image):
+    """A take or master that is not the asset's own current image."""
+    if not isinstance(image, dict) or image is asset:
+        return None
+    digest = image.get("sha256")
+    if digest and digest == asset.get("sha256"):
+        return None
+    return image
+
+
 def images(data):
     """Every image record, mirroring images() in web/studio.js."""
-    found = list(data["assets"])
+    found = []
+    for asset in data["assets"]:
+        found.append(asset)
+        if not isinstance(asset, dict):
+            continue
+        found.append(extra_image(asset, asset.get("master")))
+        found.extend(extra_image(asset, t.get("image")) for t in asset.get("takes") or [] if isinstance(t, dict))
     for frame in frames(data):
         found.append(frame.get("master"))
         found.extend(t.get("image") for t in frame.get("takes") or [] if isinstance(t, dict))
@@ -142,6 +158,32 @@ def plain(image):
     return out
 
 
+LOOK = re.compile(r"^(look|disguise|injury|scar|variant)$", re.I)
+
+
+def _slug(value):
+    return re.sub(r"(^-|-*$)", "", re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()))[:40]
+
+
+def looks_of(record):
+    """Port of looksOf() in web/production.js. A later disguise or injury, not persistent appearance."""
+    groups = {}
+    for fact in record.get("facts") or []:
+        if fact.get("stale") or fact.get("scope") not in ("temporary", "change") or not LOOK.match(str(fact.get("field") or "")):
+            continue
+        timeline = fact.get("timeline") or "main"
+        name = str(fact.get("value") or "").strip()
+        key = "REQ-" + record["id"] + "-LOOK-" + (_slug(str(timeline) + "-" + name) or "look")
+        start, end = fact.get("start") or 0, fact.get("end") or 0
+        group = groups.get(key)
+        if not group:
+            groups[key] = {"id": key, "name": name, "timeline": timeline, "start": start, "end": end}
+        else:
+            group["start"] = min(group["start"], start)
+            group["end"] = max(group["end"], end)
+    return list(groups.values())
+
+
 def reference_plan(ws, assets):
     """Port of referencePlan() in web/production.js. tests/disk.py checks both agree."""
     rank = {p: i for i, p in enumerate(PRIORITIES)}
@@ -172,6 +214,10 @@ def reference_plan(ws, assets):
             faces[r["id"]] = face["id"]
             needs += [face, {**base, "asset": None, "id": "REQ-" + r["id"] + "-BUILD", "purpose": "Build",
                              "framing": "Knees-up", "slot": None, "role": "Proportions", "depends": [face["id"]]}]
+            for look in looks_of(r):
+                needs.append({**base, "asset": None, "id": look["id"], "purpose": "Alternate look", "framing": "Knees-up",
+                              "slot": None, "role": "Identity", "look": look["name"], "timeline": look["timeline"],
+                              "range": [look["start"], look["end"]], "depends": [face["id"], face["id"].replace("-FACE", "-BUILD")]})
         else:
             wearer = faces.get(r.get("source")) if r["kind"] == "wardrobe" else None
             needs.append({**base, "id": "REQ-" + r["id"],
@@ -260,10 +306,17 @@ def build(store, key, raw, data, db):
         if not SAFE.match(asset["id"]):
             continue
         using = [f for f in data["frames"] if any(i.get("asset") == asset["id"] for i in f["inputs"])]
-        put(f"references/{asset['id']}.json", plain(asset) | {
+        body = plain(asset)
+        if isinstance(body.get("master"), dict):
+            body["master"] = plain(body["master"])
+        if isinstance(body.get("takes"), list):
+            body["takes"] = [{**t, "image": plain(t.get("image"))} if isinstance(t, dict) else t for t in body["takes"]]
+        linked = [r["id"] for r in records if (r.get("reference") or {}).get("asset") == asset["id"]]
+        extra = [x for x in asset.get("records") or [] if isinstance(x, str) and x not in linked]
+        put(f"references/{asset['id']}.json", body | {
             "roles": sorted({i.get("role") for f in using for i in f["inputs"] if i.get("asset") == asset["id"] and isinstance(i.get("role"), str)}),
             "frames": [f["id"] for f in using],
-            "records": [r["id"] for r in records if (r.get("reference") or {}).get("asset") == asset["id"]]})
+            "records": linked + extra})
     for frame in data["frames"]:
         if not SAFE.match(frame["id"]):
             continue

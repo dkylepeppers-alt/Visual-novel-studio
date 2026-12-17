@@ -89,7 +89,24 @@ export function sequence(ws){
   .map(r=>({record:r,fact:r.facts.find(f=>!f.stale)})).sort((a,b)=>a.fact.start-b.fact.start)
 }
 
+// A later disguise or injury is its own reference. Persistent appearance stays on the facial master.
+const LOOK=/^(look|disguise|injury|scar|variant)$/i
+const slug=s=>String(s??'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40)
+export function looksOf(r){
+ const groups=new Map()
+ for(const f of r.facts||[]){
+  if(f.stale||(f.scope!=='temporary'&&f.scope!=='change')||!LOOK.test(f.field||''))continue
+  const timeline=f.timeline||'main',name=String(f.value??'').trim()
+  const id='REQ-'+r.id+'-LOOK-'+(slug(timeline+'-'+name)||'look')
+  const g=groups.get(id)||{id,name,timeline,start:f.start??0,end:f.end??0}
+  g.start=Math.min(g.start,f.start??0);g.end=Math.max(g.end,f.end??0)
+  groups.set(id,g)
+ }
+ return [...groups.values()]
+}
+
 // Reference needs. Faces use @image1 and head and bare shoulders, builds knees-up. Expressions and gaze stay in text.
+// Alternate looks follow that character's build. Priority sort is stable, so kind order survives inside a priority.
 export function referencePlan(ws,assets=[]){
  const rank=Object.fromEntries(PRIORITIES.map((p,i)=>[p,i]))
  const linked=new Set(assets.map(a=>a.id))
@@ -110,6 +127,8 @@ export function referencePlan(ws,assets=[]){
    const face={...base,id:'REQ-'+r.id+'-FACE',purpose:'Facial master',framing:'Head and bare shoulders',slot:'@image1',role:'Identity'}
    faces.set(r.id,face.id)
    needs.push(face,{...base,asset:null,id:'REQ-'+r.id+'-BUILD',purpose:'Build',framing:'Knees-up',slot:null,role:'Proportions',depends:[face.id]})
+   for(const look of looksOf(r))needs.push({...base,asset:null,id:look.id,purpose:'Alternate look',framing:'Knees-up',slot:null,role:'Identity',
+    look:look.name,timeline:look.timeline,range:[look.start,look.end],depends:[face.id,face.id.replace('-FACE','-BUILD')]})
   }else{
    const wearer=r.kind==='wardrobe'&&faces.get(r.source)
    needs.push({...base,id:'REQ-'+r.id,purpose:{wardrobe:'Wardrobe',location:'Location plate',object:'Recurring object'}[r.kind],
