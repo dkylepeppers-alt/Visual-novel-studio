@@ -25,7 +25,10 @@ const ws={version:1,revision:3,fingerprint:'fp',next:{CHAR:3,OBJ:2,REL:2,CONFLIC
 // Shape checks for imported copies.
 assert.equal(P.validate(structuredClone(ws)).revision,3)
 for(const broken of [{...ws,revision:-1},{...ws,records:[{...ws.records[0],kind:'monster'}]},
- {...ws,records:[ws.records[0],ws.records[0]]},{...ws,issues:[{id:'CHAR001',reason:'x'}]}])
+ {...ws,records:[ws.records[0],ws.records[0]]},{...ws,issues:[{id:'CHAR001',reason:'x'}]},
+ {...ws,records:[{...ws.records[1],reference:undefined}]},{...ws,records:[{...ws.records[1],locked:undefined}]},
+ {...ws,records:[{...ws.records[1],reference:{priority:'urgent',asset:null}}]},
+ {...ws,records:[{...ws.records[1],merges:[{record:{id:'CHAR009'}}]}]}])
  assert.throws(()=>P.validate(broken),/Invalid production records/)
 
 // A manual edit wins over cited facts and reports its lock.
@@ -68,6 +71,13 @@ assert.deepEqual(later[0].source_lines,[11,11])
 const after=[{id:'F003',title:'End',source_lines:[9,9]}]
 assert.equal(P.remapFrames(text,text.replace('Bea held','Bea held\n'),after),0)
 assert.deepEqual(after[0].source_lines,[10,10])
+// The placement line moves on its own when it sits after the edit, apart from its source lines.
+const placed=[{id:'F004',title:'Late',source_lines:[3,3],insert_after:[9,null]}]
+assert.equal(P.remapFrames(text,text.replace('Bea held the brass key.','Bea held the brass key.\n\nA pause.'),placed),0)
+assert.deepEqual([placed[0].source_lines,placed[0].insert_after],[[3,3],[11,null]])
+const inside=[{id:'F005',title:'Late',source_lines:[3,3],insert_after:[5,null]}]
+assert.equal(P.remapFrames(text,text.replace('Bea held','Bea dropped'),inside),1)
+assert.equal(inside[0].anchor_review,true)
 
 // Narrative threads named by the cited facts.
 assert.deepEqual(P.threads(ws),['main'])

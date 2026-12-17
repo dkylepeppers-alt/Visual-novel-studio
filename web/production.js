@@ -10,7 +10,18 @@ const fold=x=>String(x??'').toLowerCase()
 
 export const active=r=>ACTIVE.has(r.status)
 
-// Imported projects are untrusted. Reject shapes that later code would trust.
+// Imported projects are untrusted. Reject shapes that later code would trust. Mirrors validate() on the server.
+const str=x=>typeof x==='string',maybe=x=>x==null||str(x)
+function shape(r){
+ return str(r?.id)&&/^[A-Z]+\d+$/.test(r.id)&&KINDS.includes(r.kind)&&STATUSES.includes(r.status)&&str(r.name)&&
+  typeof r.locked==='boolean'&&maybe(r.source)&&maybe(r.target)&&maybe(r.into)&&
+  [r.facts,r.aliases,r.locks].every(Array.isArray)&&[...r.aliases,...r.locks].every(str)&&
+  r.edits&&typeof r.edits==='object'&&!Array.isArray(r.edits)&&Object.values(r.edits).every(str)&&
+  r.reference&&typeof r.reference==='object'&&(r.reference.priority==null||PRIORITIES.includes(r.reference.priority))&&maybe(r.reference.asset)&&
+  (r.merges===undefined||Array.isArray(r.merges))&&
+  r.facts.every(f=>['field','value','passage','quote','provenance','scope','timeline'].every(k=>str(f?.[k]))&&
+   Number.isInteger(f.start)&&Number.isInteger(f.end)&&f.start>=0&&f.end>=f.start)
+}
 export function validate(ws){
  const bad=()=>{throw Error('Invalid production records')}
  if(!ws||typeof ws!=='object'||ws.version!==1||!Number.isInteger(ws.revision)||ws.revision<0)bad()
@@ -18,11 +29,9 @@ export function validate(ws){
  if(!ws.next||typeof ws.next!=='object')bad()
  const ids=new Set()
  for(const r of ws.records){
-  if(typeof r?.id!=='string'||!/^[A-Z]+\d+$/.test(r.id)||ids.has(r.id)||!KINDS.includes(r.kind)||
-     !STATUSES.includes(r.status)||typeof r.name!=='string'||!Array.isArray(r.facts)||!Array.isArray(r.aliases)||
-     !Array.isArray(r.locks)||!r.edits||typeof r.edits!=='object')bad()
-  for(const f of r.facts)if(typeof f?.field!=='string'||typeof f.value!=='string'||typeof f.passage!=='string'||
-     !Number.isInteger(f.start)||!Number.isInteger(f.end)||f.end<f.start)bad()
+  if(!shape(r)||ids.has(r.id))bad()
+  for(const m of r.merges||[])if(!shape(m?.record)||typeof m.asset!=='boolean'||
+   !['facts','aliases','edits','links'].every(k=>Array.isArray(m[k])))bad()
   ids.add(r.id)
  }
  for(const i of ws.issues)if(typeof i?.id!=='string'||ids.has(i.id)||typeof i.reason!=='string')bad();else ids.add(i.id)
@@ -54,16 +63,22 @@ export function remapFrames(oldText,newText,frames){
  let flagged=0
  for(const f of frames){
   const [first,last]=f.source_lines
-  if(last<=head)continue
-  if(first>limit){
-   f.source_lines=[first+delta,last+delta]
-   if(f.insert_after)f.insert_after=[f.insert_after[0]+delta,f.insert_after[1]]
-   continue
+  let review=false
+  if(last>head){
+   if(first>limit)f.source_lines=[first+delta,last+delta]
+   else{
+    review=true
+    f.source_lines=[Math.min(first,b.length),Math.min(Math.max(last+delta,first),b.length)]
+    if(f.insert_after)f.insert_after=[f.source_lines[1],null]
+   }
   }
-  f.anchor_review=true
-  f.source_lines=[Math.min(first,b.length),Math.min(Math.max(last+delta,first),b.length)]
-  if(f.insert_after)f.insert_after=[f.source_lines[1],null]
-  flagged++
+  // Reader places the illustration after insert_after, which can sit apart from the source lines.
+  const at=f.insert_after?.[0]
+  if(!review&&Number.isInteger(at)&&at>head){
+   if(at>limit)f.insert_after=[at+delta,f.insert_after[1]]
+   else{review=true;f.insert_after=[Math.min(Math.max(at+delta,head+1),b.length),null]}
+  }
+  if(review){f.anchor_review=true;flagged++}
  }
  return flagged
 }

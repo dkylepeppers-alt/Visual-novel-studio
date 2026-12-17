@@ -89,6 +89,21 @@ def follow(ws, r):
     return r
 
 
+def shape(r):
+    assert isinstance(r["id"], str) and r["id"].rstrip("0123456789").isalpha()
+    assert r["kind"] in KINDS and r["status"] in STATUSES and isinstance(r["name"], str)
+    assert isinstance(r["locked"], bool) and all(isinstance(r.get(k), (str, type(None))) for k in ("source", "target", "into"))
+    assert isinstance(r["edits"], dict) and all(isinstance(v, str) for v in r["edits"].values())
+    assert all(isinstance(x, list) for x in (r["facts"], r["aliases"], r["locks"]))
+    assert all(isinstance(x, str) for x in r["aliases"] + r["locks"])
+    ref = r["reference"]
+    assert isinstance(ref, dict) and ref["priority"] in (None, *PRIORITIES) and isinstance(ref["asset"], (str, type(None)))
+    assert "merges" not in r or isinstance(r["merges"], list)
+    for f in r["facts"]:
+        assert all(isinstance(f[k], str) for k in ("field", "value", "passage", "quote", "provenance", "scope", "timeline"))
+        assert isinstance(f["start"], int) and isinstance(f["end"], int) and 0 <= f["start"] <= f["end"]
+
+
 def validate(ws):
     """Imported records are untrusted. Reject shapes later code relies on."""
     try:
@@ -98,13 +113,14 @@ def validate(ws):
             assert isinstance(ws[key], list)
         ids = set()
         for r in ws["records"]:
-            assert isinstance(r["id"], str) and r["id"] not in ids and r["id"].rstrip("0123456789").isalpha()
-            assert r["kind"] in KINDS and r["status"] in STATUSES and isinstance(r["name"], str)
-            assert isinstance(r["edits"], dict) and all(isinstance(v, str) for v in r["edits"].values())
-            assert all(isinstance(x, list) for x in (r["facts"], r["aliases"], r["locks"]))
-            for f in r["facts"]:
-                assert all(isinstance(f[k], str) for k in ("field", "value", "passage", "quote"))
-                assert isinstance(f["start"], int) and isinstance(f["end"], int) and f["end"] >= f["start"]
+            shape(r)
+            assert r["id"] not in ids
+            for m in r.get("merges", []):
+                assert isinstance(m, dict) and isinstance(m["asset"], bool)
+                shape(m["record"])
+                assert all(isinstance(m[k], list) for k in ("facts", "aliases", "edits", "links"))
+                assert all(isinstance(x, list) and len(x) == 4 for x in m["facts"])
+                assert all(isinstance(x, list) and len(x) == 2 and all(isinstance(y, str) for y in x) for x in m["links"])
             ids.add(r["id"])
         for i in ws["issues"]:
             assert isinstance(i["id"], str) and i["id"] not in ids and isinstance(i["reason"], str)
@@ -165,23 +181,102 @@ def adopt(ws, draft):
                 r["review"] = True
             elif r["status"] == "draft":
                 r["status"] = "removed"
-    for e in draft.get("entities", []):
-        r = find(out, ids.get(e["id"]))
-        if r and not r["locked"]:
-            for link in ("source", "target"):
-                if e.get(link) in ids:
-                    r[link] = ids[e[link]]
+    aliases(out)
     known = {(i["reason"], i["passage"], fold(i["name"]), fold(i["field"])) for i in out["issues"]}
-    for c in draft.get("conflicts", []):
-        key = (c["reason"], c["passage"], fold(c["name"]), fold(c["field"]))
+
+    def flag(reason, passage, name, field, previous=None):
+        key = (reason, passage, fold(name), fold(field))
         if key not in known:
             known.add(key)
-            out["issues"].append(dict(id=allocate(out, "CONFLICT"), reason=c["reason"], passage=c["passage"], name=c["name"],
-                                      field=c["field"], previous=c.get("previous"), status="open"))
+            out["issues"].append(dict(id=allocate(out, "CONFLICT"), reason=reason, passage=passage, name=name,
+                                      field=field, previous=previous, status="open"))
+    for e in draft.get("entities", []):
+        r = find(out, ids.get(e["id"]))
+        if not r or r["locked"]:
+            continue
+        for link in ("source", "target"):
+            if e.get(link) in ids:
+                r[link] = ids[e[link]]
+            elif not r.get(link) and (link == "source" and e["kind"] in ("relationship", "wardrobe")
+                                      or link == "target" and e["kind"] == "relationship"):
+                # A category-only run has no character entities. Link to the committed character by name or alias.
+                name = e["name"] if link == "source" else e["facts"][0]["value"]
+                found = characters(out, name)
+                if len(found) == 1:
+                    r[link] = found[0]["id"]
+                elif len(found) > 1:
+                    first = e["facts"][0]
+                    flag("Ambiguous relationship target" if link == "target" else "Ambiguous character link",
+                         first["passage"], first["name"], first["field"])
+    for c in draft.get("conflicts", []):
+        flag(c["reason"], c["passage"], c["name"], c["field"], c.get("previous"))
+    if scope or focus or categories != set(KINDS):
+        recheck(out, flag)
     out["changed"] = [p for p in out["changed"] if scope and p not in scope]
     out["runs"] = ([x for x in out["runs"] if x != draft.get("run")] + [draft.get("run")])[-50:]
     out["fingerprint"] = draft.get("fingerprint")
     return out
+
+
+def characters(ws, name):
+    return [r for r in ws["records"] if r["kind"] == "character" and r["status"] in ("draft", "approved")
+            and fold(name) in names(r)]
+
+
+def aliases(ws):
+    """Explicit alias citations join the record's names unless locked or claimed by another character."""
+    for r in ws["records"]:
+        if r["kind"] != "character" or r["status"] not in ("draft", "approved") or locked(r, "alias"):
+            continue
+        for f in r["facts"]:
+            if (fold(f["field"]) == "alias" and f["provenance"] == "explicit" and not f.get("stale")
+                    and fold(f["value"]) not in names(r) and not characters(ws, f["value"])):
+                r["aliases"].append(f["value"])
+
+
+def recheck(ws, flag):
+    """A partial run saw only its own passages. Check persistent values against all retained evidence."""
+    owners = {}
+    for r in ws["records"]:
+        if r["kind"] == "character" and r["status"] in ("draft", "approved"):
+            for n in names(r):
+                owners.setdefault(n, set()).add(r["id"])
+    for r in ws["records"]:
+        if r["status"] not in ("draft", "approved"):
+            continue
+        prior = {}
+        for f in sorted(r["facts"], key=lambda f: f["start"]):
+            if (not f.get("state") or f.get("stale") or f["provenance"] != "explicit"
+                    or f["scope"] not in ("persistent", "change") or fold(f["field"]) == "alias"):
+                continue
+            value = fold(f["value"])
+            if r["kind"] == "object" and fold(f["field"]) == "owner" and len(owners.get(value, ())) == 1:
+                value = next(iter(owners[value]))
+            key = (f["timeline"], fold(f["field"]))
+            if key in prior and prior[key][0] != value and f["scope"] != "change":
+                flag("Unexplained change", f["passage"], f["name"], f["field"], prior[key][1]["passage"])
+                if not r["locked"] and not locked(r, f["field"]):
+                    f["state"] = False
+                continue
+            prior[key] = (value, f)
+
+
+def quoted(text, start, end, quote):
+    """Citation offsets count UTF-16 code units."""
+    units = text.encode("utf-16-le", "surrogatepass")
+    return 0 <= start <= end and 2 * end <= len(units) and units[2 * start:2 * end].decode("utf-16-le", "surrogatepass") == quote
+
+
+def moved(f, old, new, text):
+    """A fact moves with its passage after an exact quote check. Returns False when it becomes stale."""
+    a, b = old.get(f["passage"]), new.get(f["passage"])
+    start = b["start"] + f["start"] - a["start"] if a and b else -1
+    end = start + f["end"] - f["start"]
+    if start < 0 or not quoted(text, start, end, f["quote"]):
+        f["stale"] = True
+        return False
+    f.update(start=start, end=end, chapter=b["chapter"], scene=b["scene"])
+    return True
 
 
 # Move citations after a manuscript revision. A fact moves with its passage after an exact quote check.
@@ -190,17 +285,21 @@ def rebase(ws, before, after, text):
     old = {p["id"]: p for p in before}
     new = {p["id"]: p for p in after}
     for r in ws["records"]:
+        renamed = {}
         for f in r["facts"]:
             if f.get("stale"):
                 continue
-            a, b = old.get(f["passage"]), new.get(f["passage"])
-            start = b["start"] + f["start"] - a["start"] if a and b else -1
-            end = start + f["end"] - f["start"]
-            if start < 0 or text[start:end] != f["quote"]:
-                f["stale"] = True
+            was = sig(f)
+            if moved(f, old, new, text):
+                renamed[was] = sig(f)
+            else:
                 r["review"] = True
-                continue
-            f.update(start=start, end=end, chapter=b["chapter"], scene=b["scene"])
+        # Keep merge undo data in step with the moved citations.
+        for m in r.get("merges", []):
+            m["facts"] = [list(renamed.get(tuple(x), x)) for x in m["facts"]]
+            for f in m["record"]["facts"]:
+                if not f.get("stale"):
+                    moved(f, old, new, text)
     for i in ws["issues"]:
         if i["status"] == "open" and i["passage"] not in new:
             i["status"] = "stale"
@@ -521,15 +620,21 @@ class Production:
             if kind == "conflict":
                 issue = next((i for i in ws["issues"] if i["id"] == key), None)
                 check(issue and body.resolution, "Unknown issue or resolution.")
-                if body.resolution == "change":
-                    # Accept the later value as an explicit transition from this passage on.
-                    for r in ws["records"]:
-                        if r["locked"] or fold(issue["name"]) not in names(r):
+                for r in ws["records"]:
+                    if fold(issue["name"]) not in names(r):
+                        continue
+                    for f in r["facts"]:
+                        if (f["passage"] != issue["passage"] or fold(f["field"]) != fold(issue["field"])
+                                or f["provenance"] != "explicit"):
                             continue
-                        for f in r["facts"]:
-                            if (f["passage"] == issue["passage"] and fold(f["field"]) == fold(issue["field"])
-                                    and f["provenance"] == "explicit"):
-                                f.update(scope="change", state=True)
+                        if "accepted" in f:
+                            # A different decision replaces an earlier acceptance: restore the cited fact.
+                            f.update(f.pop("accepted"))
+                        if body.resolution == "change":
+                            check(not locked(r, issue["field"]), f"Unlock {issue['field']} on {r['id']} first.")
+                            # Accept the later value as an explicit transition from this passage on.
+                            f["accepted"] = dict(scope=f["scope"], state=bool(f.get("state")))
+                            f.update(scope="change", state=True)
                 issue["status"] = "open" if body.resolution == "open" else "dismissed" if body.resolution == "dismiss" else "resolved"
                 issue["resolution"] = {"change": "Accepted as a change", "keep": "Kept earlier state",
                                        "dismiss": "Dismissed", "open": None}[body.resolution]

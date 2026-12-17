@@ -161,14 +161,17 @@ function check(q){
  if(q.production!=null)production.validate(q.production)
  if(images(q).some(x=>x.sha256!=null&&!/^[0-9a-f]{64}$/.test(x.sha256)))throw Error('Invalid image hash')
 }
-async function save(q,media=[],preserveDraft=false){
+async function save(q,media=[],preserveDraft=false,background=false){
  check(q)
  const tx=db.transaction(['projects','media'],'readwrite'),s=tx.objectStore('projects')
  const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error||Error('Storage full'))})
  const old=await request(s.get(q.key))
  if((old?.rev??0)!==q.rev)throw Error('Changed in another tab. Reload before saving.')
  media.forEach(x=>tx.objectStore('media').put(x))
- q.rev++;s.put(q);await done;p=q;if(!preserveDraft)dirty=false
+ q.rev++;s.put(q);await done
+ // A background sync must not reopen a project the user has since left.
+ if(!background||p?.key===q.key)p=q
+ if(!preserveDraft)dirty=false
  for(const x of media)if(!urls.get(x.sha256))urls.set(x.sha256,URL.createObjectURL(x.blob))
  toast('Saved on this device')
 }
@@ -284,27 +287,36 @@ function redraw(){
 const json=data=>new Blob([JSON.stringify(data)],{type:'application/json'})
 const picked=selector=>[...document.querySelectorAll(selector)].filter(x=>x.checked).map(x=>x.value)
 // The server owns production records. The project keeps the committed copy for export and offline reading.
-async function keep(ws){
+// Responses are bound to the project that asked. Navigation in the meantime discards them.
+async function keep(ws,key){
+ if(p?.key!==key)return false
+ // Another tab may have saved this project since. Build on the stored copy so the save is accepted.
+ const stored=await request(db.transaction('projects').objectStore('projects').get(key))
+ if(p?.key!==key)return false
+ const base=stored&&stored.rev>p.rev?stored:p
  // A slower read that started before a change must not overwrite the newer revision.
- if((ws.revision||0)<(p.production?.revision||0)||JSON.stringify(ws)===JSON.stringify(p.production))return false
- const q=structuredClone(p)
+ if((ws.revision||0)<(base.production?.revision||0)||(base===p&&JSON.stringify(ws)===JSON.stringify(p.production)))return false
+ const q=structuredClone(base)
  q.production=ws
- await save(q,[],true)
- return true
+ if(base!==p)await hydrate(images(q))
+ await save(q,[],true,true)
+ return p?.key===key
 }
 async function pull(){
  if(!server||!p)return false
- const query='entities?project='+encodeURIComponent(p.key)
+ const project=p,key=p.key,query='entities?project='+encodeURIComponent(key)
  let ws=await (await api(query)).json()
+ if(p?.key!==key)return false
  // A restored or reopened copy seeds the server once from its own committed records.
- if(!ws.revision&&p.production?.revision)ws=await (await api(query,'PUT',json(p.production))).json()
- return ws.revision?keep(ws):false
+ if(!ws.revision&&project.production?.revision)ws=await (await api(query,'PUT',json(project.production))).json()
+ return ws.revision?keep(ws,key):false
 }
 async function send(path,method,body={}){
  if(!server)throw Error('Open the local server link to change production records.')
+ const key=p.key
  try{
-  const reply=await (await api(path,method,json({project:p.key,revision:p.production?.revision||0,...body}))).json()
-  await keep(reply.production)
+  const reply=await (await api(path,method,json({project:key,revision:p.production?.revision||0,...body}))).json()
+  await keep(reply.production,key)
   return reply.result
  }catch(e){
   // Another tab committed first. Load its records and let the user try again.
@@ -312,10 +324,20 @@ async function send(path,method,body={}){
   throw e
  }
 }
+// Records with unsaved field edits. A redraw rebuilds every open form.
+const edited=new Set()
+function discard(except){
+ if(!dirty){edited.clear();return true}
+ const other=[...edited].some(x=>x!==except)||(dirty&&!edited.size)
+ if(other&&!confirm('Discard unsaved changes?'))return false
+ dirty=false;edited.clear()
+ return true
+}
 const kindOf=id=>production.find(p.production,id)?.kind
 const statusWord={approved:'Approve',rejected:'Reject',removed:'Remove',draft:'Restore'}
 async function recordOp(op,ids){
  if(!ids.length)throw Error('Select records first.')
+ if(!discard())return
  if(op==='merge'){
   if(!confirm('Merge '+ids.slice(1).join(', ')+' into '+ids[0]+'? Undo merge restores them.'))return
   await send('entities/merge','POST',{ids})
@@ -324,7 +346,6 @@ async function recordOp(op,ids){
   if(!change)throw Error('Unknown action')
   for(const id of ids)await send('entities/'+kindOf(id)+'/'+id,'PATCH',change)
  }
- dirty=false
  redraw()
 }
 // Start a selected run, then show its progress in Story → Analysis.
@@ -339,8 +360,7 @@ let pendingRevision=null,syncing=false
 const spans=s=>s.passages.map(({id,chapter,scene,start,end})=>({id,chapter,scene,start,end}))
 async function reviewAction(action,id){
  if(action==='tab'||action==='filter'){
-  if(dirty&&!confirm('Discard unsaved changes?'))return true
-  dirty=false
+  if(!discard())return true
   const [where,tab]=id.split(':')
   if(action==='filter'){view='Assets';sub.Assets=where;recordFilter=tab}
   else{view=where;sub[where]=tab}
@@ -348,13 +368,15 @@ async function reviewAction(action,id){
   draw();scrollTo(0,0)
   return true
  }
- if(action==='recordFilter'){recordFilter=id;draw();return true}
+ if(action==='recordFilter'){
+  if(!discard()){$('#recordFilter').value=recordFilter;return true}
+  recordFilter=id;draw();return true
+ }
  if(action==='cite'){
   let [a,b]=id.split(':').map(Number)
   if(id.startsWith('P')){const x=p.structure?.passages.find(r=>r.id===id);[a,b]=[x?.start,x?.end]}
   if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<a||b>p.manuscript.length)throw Error('That citation is not in this manuscript.')
-  if(dirty&&!confirm('Discard unsaved changes?'))return true
-  dirty=false
+  if(!discard())return true
   focus={start:a,end:b};view='Story';sub.Story='Manuscript'
   draw()
   return true
@@ -362,22 +384,24 @@ async function reviewAction(action,id){
  if(action==='bulk'){await recordOp(id,picked('.pick'));return true}
  if(action==='record'){const [op,rec]=id.split(':');await recordOp(op,[rec]);return true}
  if(action==='saveRecord'){
-  await send('entities/'+kindOf(id)+'/'+id,'PATCH',review.form(id))
-  dirty=false
+  if(!discard(id))return true
+  try{await send('entities/'+kindOf(id)+'/'+id,'PATCH',review.form(id))}
+  catch(e){edited.add(id);dirty=true;throw e}
   redraw()
   return true
  }
  if(action==='create'){
   const name=$('#newRecord').value.trim()
   if(!name)throw Error('Enter a name first.')
+  if(!discard())return true
   const made=await send('entities/'+id,'POST',{name})
-  dirty=false
   redraw()
   toast('Added '+made)
   return true
  }
  if(action==='unmerge'){
   const [into,merged]=id.split(':')
+  if(!discard())return true
   await send('entities/split','POST',{id:into,merged})
   redraw()
   toast('Restored '+merged)
@@ -386,9 +410,8 @@ async function reviewAction(action,id){
  if(action==='split'){
   const facts=picked(`.evidence input[data-rec="${CSS.escape(id)}"]`).map(Number)
   const name=prompt('Name for the new record',production.find(p.production,id)?.name||'')
-  if(name==null)return true
+  if(name==null||!discard())return true
   const made=await send('entities/split','POST',{id,facts,name})
-  dirty=false
   redraw()
   toast('Split into '+made)
   return true
@@ -396,6 +419,8 @@ async function reviewAction(action,id){
  if(action==='regenerate'){
   const r=production.find(p.production,id)
   const scope=[...new Set(r.facts.filter(f=>!f.stale).map(f=>f.passage))]
+  // An empty scope would mean the whole manuscript. A targeted action never sends it.
+  if(!scope.length)throw Error(r.id+' has no current citations to reanalyze. Use Analyze selected chapters instead.')
   const focusNames=[...new Set([r.name,...r.aliases])].filter(x=>x.length<=160).slice(0,20)
   const categories=r.kind==='character'?['character','wardrobe','relationship']:[r.kind]
   await startScoped({scope,focus:focusNames,categories},'Targeted analysis started for '+r.id+'. Preview and commit the draft when it completes.')
@@ -424,7 +449,7 @@ async function reviewAction(action,id){
   if(action==='commitRevision'&&pendingRevision?.compare!==key)throw Error('Preview the revision again.')
   const reply=await (await api('analysis/'+key+'/commit?revision='+base,'POST')).json()
   if(action==='commitRevision')return applyRevision(reply.production)
-  await keep(reply.production)
+  await keep(reply.production,p.key)
   draw()
   toast('Production records updated · revision '+reply.production.revision)
   return true
@@ -922,15 +947,20 @@ document.onkeydown=e=>{
   previewImage(e.target)
  }
 }
+function editing(t){
+ if(!t.dataset.rec||t.classList.contains('evidence'))return false
+ edited.add(t.dataset.rec)
+ return true
+}
 document.oninput=e=>{
  if(['story','split'].includes(e.target.id))preview()
- if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||e.target.dataset.rec)dirty=true}
+ if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||editing(e.target))dirty=true}
 document.onchange=e=>{
  const t=e.target
  if(t.id==='passage')excerpt()
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.dataset.file==='text'?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
- if(t.dataset.rec)dirty=true
+ if(editing(t))dirty=true
 }
 // Opening a record reads its citations from GET entities/{type}/{id}/evidence.
 document.addEventListener('toggle',e=>{

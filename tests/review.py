@@ -44,7 +44,8 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     t = c.new_page()
     errors = []
     t.on('pageerror', lambda e: errors.append(str(e)))
-    t.on('dialog', lambda d: d.accept())
+    dialogs = []
+    t.on('dialog', lambda d: (dialogs.append(d.message), d.accept()))
     t.set_default_timeout(10000)
     t.goto(base + '/#studio=' + backend.TOKEN)
 
@@ -160,6 +161,50 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     assert ada_record['edits'] == {'coat': 'green'} and ada_record['status'] == 'approved'
     assert revised['production']['changed'] and any(f.get('stale') for r in revised['production']['records'] for f in r['facts'])
     assert revised['frames'][1].get('anchor_review') and not revised['frames'][0].get('anchor_review')
+
+    # Approving a record with an unsaved field asks before the redraw discards it.
+    click('Assets')
+    click('Characters')
+    ada = t.locator('#rec-CHAR001')
+    ada.locator('details').evaluate('d=>d.open=true')
+    ada.locator('[data-field=action]').fill('waves')
+    dialogs.clear()
+    click('Approve', ada)
+    expect(ada.locator('[data-field=action]')).to_have_value('gives the key')
+    assert 'Discard unsaved changes?' in dialogs, dialogs
+
+    # A record without current citations is never reanalyzed as the whole manuscript.
+    click('Locations')
+    t.fill('#newRecord', 'Harbor')
+    click('Add record')
+    harbor = t.locator('.record', has_text='Harbor')
+    harbor.locator('summary').click()
+    click('Regenerate from citations', harbor)
+    expect(t.locator('output')).to_contain_text('no current citations')
+
+    # A sync response that arrives after switching projects is discarded.
+    click('Library')
+    t.set_input_files('input[data-file=import]', dict(name='other.json', mimeType='application/json',
+                      buffer=json.dumps(dict(project, title='Other copy')).encode()))
+    expect(t.locator('.project small')).to_have_text('Other copy')
+    click('Library')
+    click('Open story', t.locator('article', has_text='Reviewed copy'))
+    held = []
+    t.route('**/api/entities?project=*', lambda route: held.append(route))
+    click('Story')
+    for _ in range(100):
+        if held:
+            break
+        t.wait_for_timeout(50)
+    assert held
+    click('Library')
+    click('Open story', t.locator('article', has_text='Other copy'))
+    expect(t.locator('.project small')).to_have_text('Other copy')
+    for route in held:
+        route.continue_()
+    t.unroute('**/api/entities?project=*')
+    t.wait_for_timeout(1000)
+    assert 'production' not in export(), 'records leaked into another project'
 
     # Reopen offline: committed records stay readable, and review controls are disabled without the server.
     t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
