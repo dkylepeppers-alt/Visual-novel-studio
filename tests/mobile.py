@@ -17,6 +17,8 @@ with sync_playwright() as pw:
     t.set_default_timeout(10000)
     t.goto('http://127.0.0.1:%s/'%server.server_port)
     def click(name):
+        if name in ['History','Diagnostics','References','Settings','Queue'] and t.locator('#more').is_visible():
+            t.locator('#more').click()
         t.get_by_role('button',name=name,exact=True).first.click()
     click('Try demo')
     expect(t.locator('article')).to_have_count(3)
@@ -84,6 +86,29 @@ with sync_playwright() as pw:
     click('Plan scenes')
     t.wait_for_selector('article')
     expect(t.locator('article')).to_have_count(2)
+    for width in [320,360,390,412,768,951,1280]:
+        t.set_viewport_size(dict(width=width,height=800))
+        if width<=950:
+            t.locator('#more').click()
+            expect(t.locator('#tools')).to_be_visible()
+        assert t.evaluate('''() => [...document.querySelectorAll('nav button')].every(b =>
+          b.clientWidth && b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= innerWidth)'''), width
+        t.keyboard.press('Escape')
+    t.set_viewport_size(dict(width=390,height=844))
+    click('Library')
+    manuscript='# North\n\n## Pier\nA gull\ncalls.\n\nSilence.\n## Boat\nWake.'
+    t.set_input_files('input[data-file=text]',dict(name='draft.md',mimeType='text/markdown',buffer=manuscript.encode()))
+    expect(t.locator('#name')).to_have_value('North')
+    expect(t.locator('#count')).to_have_text('3 draft scenes')
+    t.select_option('#split','heading')
+    expect(t.locator('#count')).to_have_text('2 draft scenes')
+    click('Plan scenes')
+    expect(t.locator('h1')).to_have_text('Storyboard')
+    click('Settings')
+    with t.expect_download() as d:click('Export project')
+    project=json.loads(d.value.path().read_text())
+    assert project['manuscript']==manuscript
+    assert [f['source_lines'] for f in project['frames']]==[[4,7],[9,9]]
     # Fresh origin storage: a version 1 library migrates, and an export imports back with every take.
     c2=b.new_context(viewport={'width':390,'height':844})
     m=c2.new_page()
@@ -104,10 +129,12 @@ with sync_playwright() as pw:
     m.get_by_text('Legacy library').wait_for()
     expect(m.locator('article img.shot')).to_have_count(1)
     m.get_by_role('button',name='Open story',exact=True).click()
+    m.locator('#more').click()
     m.get_by_role('button',name='History',exact=True).click()
     expect(m.locator('article img.shot')).to_have_count(2)
     m.get_by_role('button',name='Library',exact=True).click()
     m.set_input_files('input[data-file=import]',dict(name='p.studio.json',mimeType='application/json',buffer=exported))
+    m.locator('#more').click()
     m.get_by_role('button',name='History',exact=True).click()
     expect(m.locator('article img.shot')).to_have_count(2)
     after=m.evaluate('''new Promise(ok=>{const r=indexedDB.open('vn-studio-v1');r.onsuccess=()=>{

@@ -133,17 +133,25 @@ function problems(f){
  if(f.inputs.length>10)out.push('More than ten references')
  return out
 }
+function prose(chars){
+ return chars.join('').split('\n').map(line=>{
+  const match=line.match(heading)
+  return match?'<strong>'+esc(match[1])+'</strong>':esc(line)
+ }).join('\n')
+}
 function reader(){
  const lines=p.manuscript.split(/\r?\n/),chars=Array.from(p.manuscript.replaceAll('\r\n','\n'))
+ const starts=[0]
+ for(const line of lines)starts.push(starts.at(-1)+Array.from(line).length+1)
  let offset=0,html=''
  for(const f of p.frames){
   const [line,col]=f.insert_after||[f.source_lines[1],null]
   const prefix=p.numbered?(lines[line-1]?.match(/^\s*\d+\s*\|/)?.[0]||''):''
-  const pos=lines.slice(0,line-1).reduce((n,l)=>n+Array.from(l).length+1,0)+(col==null?Array.from(lines[line-1]||'').length:col+prefix.length)
+  const pos=(starts[line-1]??chars.length)+(col==null?Array.from(lines[line-1]||'').length:col+prefix.length)
   const end=Math.max(offset,Math.min(pos,chars.length))
-  html+='<div class=prose>'+esc(chars.slice(offset,end).join(''))+'</div>'+card(f);offset=end
+  html+='<div class=prose>'+prose(chars.slice(offset,end))+'</div>'+card(f);offset=end
  }
- return '<div class=reader>'+html+'<div class=prose>'+esc(chars.slice(offset).join(''))+'</div></div>'
+ return '<div class=reader>'+html+'<div class=prose>'+prose(chars.slice(offset))+'</div></div>'
 }
 function inputs(f){
  return f.inputs.map((i,j)=>`<div class=row><b>@image${j+1} · ${esc(i.asset)}</b> ${esc(i.role)} ${btn('unbind','Remove',j)}</div>`).join('')+
@@ -162,14 +170,28 @@ function scene(f){
 }
 function draw(){
  const f=p?.frames[idx]
- $('header span').textContent=p?'Local · v'+p.rev:'Local library'
- $('nav').innerHTML=(p?views:['Library']).map(v=>btn('go',v,v)).join('')
- const active=$('nav button[data-id="'+view+'"]');active.setAttribute('aria-current','true');active.scrollIntoView({block:'nearest',inline:'nearest'})
- let html=p?`<small>${esc(p.title)} / ${p.frames.filter(x=>x.master).length} of ${p.frames.length} rendered</small><h1>${view}</h1>`:'<small>Private workspace</small><h1>Your library</h1>'
- if(!p)html+=`<div class=row>${btn('new','New story','','primary')}${btn('demo','Try demo')}${file('import','Import JSON','.json')}</div>
- <p>Projects stay in this browser. Export a backup before clearing site data.</p>
- <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>
- <section id=create hidden><h2>Start a manuscript</h2><label>Title<input id=name></label><label>Paste manuscript or load UTF-8 text<textarea id=story></textarea></label><div class=row>${file('text','Load text','.txt,.md')}${btn('create','Plan scenes','','primary')}</div>One draft per nonempty line. Split or group passages before creating.</section>`
+ const nav=$('nav')
+ nav.hidden=!p
+ $('header span').innerHTML=p?btn('go','Library','Library'):'Saved locally'
+ nav.innerHTML=p?views.slice(1,4).map(v=>btn('go',v,v)).join('')+
+  '<button id=more aria-controls=tools aria-expanded=false>More ▾</button><div id=tools>'+
+  views.slice(4).map(v=>btn('go',v,v)).join('')+'</div>':''
+ if(p){
+  const active=$('nav button[data-id="'+view+'"]')
+  active.setAttribute('aria-current','page')
+  if(active.closest('#tools'))$('#more').className='primary'
+ }
+ let html=p?`<small>${esc(p.title)} / ${p.frames.filter(x=>x.master).length} of ${p.frames.length} rendered</small><h1>${view}</h1>`:'<h1>Your library</h1>'
+ if(!p)html+=`<div class=start>
+ ${file('text','Import manuscript <span>.md · .txt</span>','.md,.markdown,.txt,text/markdown,text/plain')}
+ ${btn('new','New story')}${btn('demo','Try demo')}</div>
+ <section id=create hidden><h2>New story</h2><label>Title<input id=name></label>
+ <label>Manuscript<textarea id=story placeholder="Paste or edit your story"></textarea></label>
+ <label>Start a scene at each<select id=split><option value=paragraph>Paragraph</option><option value=heading>Markdown heading</option><option value=line>Nonempty line</option></select></label>
+ <p id=count aria-live=polite></p><div class=row>${btn('create','Plan scenes','','primary')}${btn('cancel','Cancel')}</div></section>
+ <div class=backup>${file('import','Restore project (.json)','.json,application/json')}
+ <span>Open a Studio backup or frame list as a new copy. Export from Settings before clearing browser data.</span></div>
+ <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
  if(view==='Reader')html+=reader()
  if(view==='Storyboard')html+='<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div></article>`)).join('')+'</div>'
  if(['Scenes','History'].includes(view)){
@@ -222,9 +244,43 @@ async function install(q){
  q.key=uid();q.rev=0
  await save(q,media);view='Storyboard';idx=0
 }
+const heading=/^ {0,3}#{1,6}[ \t]+(.+?)\s*$/
+function passages(){
+ const mode=$('#split').value,groups=[]
+ let group,title=''
+ $('#story').value.split('\n').forEach((line,i)=>{
+  const match=line.match(heading)
+  if(mode!=='line'&&match){title=match[1];group=null;return}
+  if(!line.trim()){if(mode==='paragraph')group=null;return}
+  if(!group||mode==='line'){
+   group={source_lines:[i+1,i+1],title:(title||line.trim()).slice(0,48)}
+   groups.push(group);title=''
+  }
+  group.source_lines[1]=i+1
+ })
+ return groups
+}
+function preview(){
+ const n=passages().length
+ $('#count').textContent=n?n+' draft scene'+(n===1?'':'s'):'Add story text to plan scenes.'
+}
 async function act(action,id,blob){
- if(action==='text'){$('#story').value=await blob.text();return}
- if(action==='new'){$('#create').hidden=false;$('#name').focus();return}
+ if(action==='cancel'){$('#create').hidden=true;return}
+ if(action==='text'||action==='new'){
+  if(action==='text'){
+   if(!/\.(md|markdown|txt)$/i.test(blob.name))throw Error('Choose a Markdown or text file. Use Restore project for JSON.')
+   const text=await blob.text()
+   if(!text.trim())throw Error('The manuscript is empty.')
+   if($('#story').value&&!confirm('Replace the current manuscript draft?'))return
+   $('#story').value=text
+   $('#name').value=text.match(/^ {0,3}#[ \t]+(.+)$/m)?.[1].trim()||blob.name.replace(/\.[^.]+$/,'')
+   $('#split').value='paragraph'
+  }
+  $('#create').hidden=false;preview()
+  $('#create').scrollIntoView({block:'start'})
+  if(action==='new')$('#name').focus()
+  return
+ }
  if(action==='copy'){await navigator.clipboard.writeText($('#prompt').value);toast('Copied');return}
  if(action==='export'){
   const link=document.createElement('a')
@@ -265,9 +321,7 @@ async function act(action,id,blob){
   if(action==='create'){
    const story=await (await fetch('./blank.json')).json()
    story.title=$('#name').value.trim()||story.title;story.manuscript=$('#story').value
-   story.manuscript.split(/\r?\n/).forEach((line,i)=>{
-    if(line.trim())story.frames.push({id:'F'+String(story.frames.length+1).padStart(3,'0'),source_lines:[i+1,i+1],title:line.slice(0,48),inputs:[],master:null,takes:[],prompt:'',notes:''})
-   })
+   story.frames=passages().map((group,i)=>({...group,id:'F'+String(i+1).padStart(3,'0'),inputs:[],master:null,takes:[],prompt:'',notes:''}))
    if(!story.frames.length)throw Error('Enter a manuscript')
    await install(story)
   }
@@ -305,7 +359,7 @@ async function act(action,id,blob){
  if(p)await hydrate(images(p))
  draw()
  if(action==='read')document.querySelectorAll('.reader article')[idx].scrollIntoView({block:'center'})
- else if(['go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
+ else if(['create','import','demo','go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
 }
 // Actions run one at a time in arrival order. Dropping one while a save was running
 // left the scene picker on a different frame from the editor.
@@ -314,11 +368,24 @@ function run(...args){
  queue=queue.then(()=>act(...args)).catch(e=>toast(e.message||'Save failed. Retry.'))
  return queue
 }
-document.onclick=e=>{const b=e.target.closest('[data-act]');if(b)run(b.dataset.act,b.dataset.id)}
-document.oninput=e=>{if(['title','prompt','notes','image'].includes(e.target.id))dirty=true}
+document.onclick=e=>{
+ const more=$('#more')
+ if(more){
+  const expand=e.target===more&&more.getAttribute('aria-expanded')==='false'
+  more.setAttribute('aria-expanded',String(expand))
+ }
+ const b=e.target.closest('[data-act]');if(b)run(b.dataset.act,b.dataset.id)}
+document.onkeydown=e=>{
+ if(e.key==='Escape'&&$('#more')?.getAttribute('aria-expanded')==='true'){
+  $('#more').setAttribute('aria-expanded','false');$('#more').focus()
+ }
+}
+document.oninput=e=>{
+ if(['story','split'].includes(e.target.id))preview()
+ if(['title','prompt','notes','image'].includes(e.target.id))dirty=true}
 document.onchange=e=>{
  const t=e.target
- if(t.dataset.file&&t.files[0])run(t.dataset.file,'',t.files[0])
+ if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.files[0]);t.value=''}
  if(['choose','provider'].includes(t.id))run(t.id,t.value)
 }
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
