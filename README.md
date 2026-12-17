@@ -12,7 +12,7 @@ From the repository root, with Python 3 installed, run
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Choose **Try demo** for *The Last Signal*, or **New story** for a blank project. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin.
+Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for a Markdown or text file, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin.
 
 | Workspace | What you can do |
 | --- | --- |
