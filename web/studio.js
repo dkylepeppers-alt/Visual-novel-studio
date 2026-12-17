@@ -133,8 +133,11 @@ function problems(f){
  if(f.inputs.length>10)out.push('More than ten references')
  return out
 }
-function prose(chars){
- return chars.join('').split('\n').map(line=>{
+function prose(chars,start,end){
+ // A frame may split a sentence immediately before a literal Markdown marker.
+ const atLineStart=start===0||chars[start-1]==='\n'
+ return chars.slice(start,end).join('').split('\n').map((line,i)=>{
+  if(i===0&&!atLineStart)return esc(line)
   const match=line.match(heading)
   return match?'<strong>'+esc(match[1])+'</strong>':esc(line)
  }).join('\n')
@@ -149,9 +152,9 @@ function reader(){
   const prefix=p.numbered?(lines[line-1]?.match(/^\s*\d+\s*\|/)?.[0]||''):''
   const pos=(starts[line-1]??chars.length)+(col==null?Array.from(lines[line-1]||'').length:col+prefix.length)
   const end=Math.max(offset,Math.min(pos,chars.length))
-  html+='<div class=prose>'+prose(chars.slice(offset,end))+'</div>'+card(f);offset=end
+  html+='<div class=prose>'+prose(chars,offset,end)+'</div>'+card(f);offset=end
  }
- return '<div class=reader>'+html+'<div class=prose>'+prose(chars.slice(offset))+'</div></div>'
+ return '<div class=reader>'+html+'<div class=prose>'+prose(chars,offset)+'</div></div>'
 }
 function inputs(f){
  return f.inputs.map((i,j)=>`<div class=row><b>@image${j+1} · ${esc(i.asset)}</b> ${esc(i.role)} ${btn('unbind','Remove',j)}</div>`).join('')+

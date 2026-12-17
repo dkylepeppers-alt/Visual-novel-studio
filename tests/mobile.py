@@ -111,6 +111,19 @@ with sync_playwright() as pw:
     project=json.loads(d.value.path().read_text())
     assert project['manuscript']==manuscript
     assert [f['source_lines'] for f in project['frames']]==[[4,7],[9,9]]
+    # Illustration anchors can split a line just before a literal hash.
+    click('Library')
+    project['manuscript']='They wrote # North\r\n## South\r\nThen # East'
+    project['frames'][0].update(source_lines=[1,1],insert_after=[1,11])
+    project['frames'][1].update(source_lines=[3,3],insert_after=[3,5])
+    t.set_input_files('input[data-file=import]',dict(name='anchors.json',mimeType='application/json',
+                                                     buffer=json.dumps(project).encode()))
+    expect(t.locator('h1')).to_have_text('Storyboard')
+    click('Reader')
+    prose=t.locator('.reader .prose')
+    expect(prose).to_have_count(3)
+    assert prose.all_text_contents()==['They wrote ', '# North\nSouth\nThen ', '# East']
+    expect(prose.locator('strong')).to_have_text(['South'])
     # Fresh origin storage: a version 1 library migrates, and an export imports back with every take.
     c2=b.new_context(viewport={'width':390,'height':844})
     m=c2.new_page()
