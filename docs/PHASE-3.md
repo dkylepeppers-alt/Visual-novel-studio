@@ -4,49 +4,59 @@ A writer should be able to import an entire novel on a phone, check who appears 
 
 ## Delivery contract
 
-Land 3A through 3G in order as independently testable PRs. Update this plan, the integration roadmap and affected operating guides with each change, including review fixes. Run the README checks with synthetic data, verify CI, address reviews and confirm the result on main before marking a milestone delivered. Test narrow Android layouts and Debian PRoot compatibility. Keep private projects, credentials and receipts outside the checkout. Use fake providers in tests. A deliberate request starts analysis. Show usage and reported costs without a spending check, quote gate or second approval. Never submit a job just because a project was opened.
+Phase 3 has three deliverables. Keep related tasks and their acceptance checks together in one PR per deliverable. Use internal checklists for individual features. Update this plan, the integration roadmap and affected operating guides with each change, including review fixes. Run the README checks with synthetic data, verify CI, address reviews and confirm the result on main before marking a milestone delivered. Test narrow Android layouts and Debian PRoot compatibility. Keep private projects, credentials and receipts outside the checkout. Use fake providers in tests. A deliberate request starts analysis. Show usage and reported costs without a spending check, quote gate or second approval. Never submit a job just because a project was opened.
 
 ## Milestones and acceptance
 
 ### 3A · Local ingestion and stable structure
 
-Branch progress — multi-file import, source checksums, local indexing, manual boundaries and a revision matching helper are implemented. See [storage details](../TOOLS.md#local-manuscript-structure). Existing-project revision editing remains in 3F. Review coverage includes blank restores, BOM-prefixed headings and prompt extraction across CR, CRLF and LF files. Awaiting verification on main.
+Merged in [PR #9](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/9) — multi-file import, source checksums, local indexing, manual boundaries and a revision matching helper are implemented. See [storage details](../TOOLS.md#local-manuscript-structure). Existing-project revision editing remains in 3C. Review coverage includes blank restores, BOM-prefixed headings and prompt extraction across CR, CRLF and LF files.
 
 - Accept UTF-8 Markdown, text, paste, existing Studio projects and multiple ordered chapter files. Defer DOCX, EPUB and PDF. Retain exact sources, filenames, formatting, SHA-256 digests, ordered boundaries and revision history. Keep the original through edits.
 - Parse headings, chapter titles and numbers, scene breaks and paragraphs locally. Show counts, token estimates and a navigable outline. Support manual boundary corrections independently of illustration placement.
 - Extend vns/1 additively. Keep free-text analysis, frame anchors, assets, takes and approvals intact. Offer migration for older projects. Validate or rebuild derived indexes on restore.
 - Pass when CRLF, Unicode, repeated paragraphs, blank sections, reordered files, insertions and corrected boundaries round-trip. Unchanged passages keep their IDs when offsets shift. No provider required.
 
-### 3B · Resumable analysis
+### 3B · Analysis engine
+
+One run takes a complete manuscript through extraction and continuity checks to an evidence-backed draft.
+
+**Implementation branch** — Story now runs one serial analysis using the selected profile. Results are browsable by record, evidence and passage. The [operating guide](../TOOLS.md#structured-analysis) records the actual API and limits. Settings retain the configured sampling and output limits instead of overriding the profile with the planning defaults below. Local matching uses exact names and explicit aliases. The model must distinguish namesakes and supply chronology. The run tracks provider-reported token totals and costs. Review checks cover overlapping quotes, owner aliases, ambiguous relationship targets and provider changes between tabs. Explicit save keeps a portable draft. Record editing and reference planning remain in 3C. Verify on main before marking delivered.
+
+#### Resumable analysis
 
 - Reuse text profiles and durable jobs. Offer Quick, Standard (default), Detailed and Custom settings with categories, instructions and project overrides. Provide progress, pause, resume, cancellation and retry from the phone.
 - Pack by chapter, scene, paragraph, sentence then token. Start with an 8,000-token target, 16,000 ceiling, 400 overlap, 8,192 output reserve, temperature 0.2 where supported, concurrency one and two safe retries. Fit actual provider limits including instructions and schema. Use a tokenizer or conservative estimate. Split further on confirmed context rejection. Give each passage one owner across overlaps.
 - Prefer schema output, then JSON mode, then prompted JSON with validated extraction. Validate types, references and source spans. Preserve valid records and repair only invalid items within retry limits. Checkpoint successful segments by revision, configuration and model. Surface ambiguous submissions for reconciliation without silently resending.
 - Pass when a long synthetic manuscript survives restart, malformed JSON, throttling, context failure and cancellation without losing completed work or duplicating records.
 
-### 3C · Evidence-backed extraction
+#### Evidence-backed extraction
 
 - Extract characters, aliases, age, species, physical traits, appearance variants, wardrobe components and changes, nested locations and layout, recurring objects, ownership and presence. Allow additional attributes.
 - Tag every fact with provenance (explicit, inferred, proposed, user-defined, unknown or conflicting), passage, chapter, quote and range where applicable, confidence, model and revision. Verify exact quotes against the source. Keep guesses separate from confirmed facts. Offer Strict, Assisted (default), Automatic and Manual gap handling.
 - Pass when every claimed quotation can be opened at the exact source and invented evidence is rejected. Missing traits can remain unknown.
 
-### 3D · Identity and continuity
+#### Identity and continuity
 
 - Consolidate aliases, distinguish namesakes, link relationships and track events in narrative and story-time order. Represent dreams, flashbacks, uncertain time and jumps. Separate enduring traits from temporary conditions. Carry state forward until change or uncertainty. Flag contradictory evidence for review.
 - Pass when aliases, similar names, flashbacks, partial outfit changes and object transfers reconstruct the expected state at a selected passage without rewriting the source.
 
-### 3E · Mobile review
+### 3C · Production workspace
+
+Review the draft, maintain it through revisions and hand approved records to Phase 4.
+
+#### Mobile review
 
 - Within Story expose Manuscript, Overview, Chapters, Timeline, Issues and Analysis. In Assets expose Characters, Locations, Wardrobes, Objects and Reference images. Link counts to filtered records and citations to the text.
 - Allow editing, field and record locks, approval, rejection, bulk actions, merge, split, removal, restore and targeted regeneration. Preview changes before committing a draft with a revision check.
 - Pass when a phone user can resolve a conflict, undo a mistaken merge, save and reopen offline, with no lost edits or overlapping navigation.
 
-### 3F · Selective revision
+#### Selective revision
 
 - Compare revisions by passage. Support full, changed or selected chapters, entity, wardrobe, continuity and category runs. Invalidate dependent summaries and downstream state. Show added, changed, stale and removed facts before applying.
 - Pass when editing one chapter reuses unaffected work, flags downstream conflicts, preserves manual edits, locks, masters, takes and approvals, and rejects a stale concurrent commit.
 
-### 3G · Reference plan and handoff
+#### Reference plan and handoff
 
 - Rank reference needs as essential, high, normal, low or excluded. Skip unnecessary one-offs. Record dependencies and link existing masters. For one character use @image1 for facial identity, head and bare shoulders for the facial master and knees-up for build. Take gaze and expression from the manuscript.
 - Export reviewed entities, continuity, beats, anchors and reference requirements. Phase 4 loads the versioned illustrator skill and chooses frame density and placements. Existing image generation remains separate.

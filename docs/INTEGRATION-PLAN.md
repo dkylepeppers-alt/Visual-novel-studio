@@ -10,7 +10,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | --- | --- | --- |
 | 1 | Foundation delivered in [PR #4](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/4) | Optional local server, private snapshots, revision checks and restore |
 | 2 | Workspace and provider configuration implemented in [PR #5](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/5) | Mobile navigation, appearance, previews, subscription checks, API profiles, model discovery, task defaults. |
-| 3 | 3A on the implementation branch | Local multi-file import and correctable outline alongside editable production notes. Resumable analysis and production records remain. |
+| 3 | 3A merged in [PR #9](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/9) | Local import and outline delivered. 3B branch adds resumable analysis and production drafts. 3C covers the production workspace. |
 | 4 | Planned | Skill-driven beat selection and structured continuity |
 | 5–6 | Started | Generate references, draft prompts and render alternate takes. Automated reference dependencies remain. |
 | 7 | Started | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling and cancellation remain. |
@@ -78,9 +78,9 @@ Configure providers, keys, endpoints and models by task. Add connection checks a
 
 ## 3. LLM integration and import
 
-See the [Phase 3 delivery plan](PHASE-3.md) for milestones 3A–3G and their acceptance tests.
+See the [Phase 3 delivery plan](PHASE-3.md) for milestones 3A–3C and their acceptance tests.
 
-On the 3A branch, Studio preserves UTF-8 sources and indexes passages locally. Manual narrative boundaries leave illustration frames unchanged. Blank restores discard derived passages. Draft prompt handles CR, LF and CRLF consistently with Reader. Restore discards boundary overrides if an external edit invalidated the working checksum. Revision matching is available in the parser. Editing an existing manuscript and selective reanalysis remain in 3F. Next is 3B, resumable provider analysis.
+Studio preserves UTF-8 sources and indexes passages locally. Manual narrative boundaries leave illustration frames unchanged. Blank restores discard derived passages. Draft prompt handles CR, LF and CRLF consistently with Reader. Restore discards boundary overrides if an external edit invalidated the working checksum. Revision matching is available in the parser. Editing an existing manuscript and selective reanalysis remain in 3C alongside mobile review and reference planning. On the 3B branch, **Story → Structured analysis** combines resumable provider analysis, validated extraction, alias resolution, relationships and continuity in one engine. It shares provider profiles and concurrency with generation, narrows repairs to identified passages and tracks reported tokens and costs. The 3B review fixes reject overlapping evidence matches, compare object owners by identity and flag ambiguous relationship targets. Provider changes refresh Story controls without resubmitting. A saved draft travels in the project. Long runs use a user-supplied context window and conservative byte estimates. Namesake labels and story-time ranks depend on provider evidence. Review, locks, incremental revision and reference planning remain in 3C.
 
 Accept Markdown, plain text, pasted manuscripts, Studio projects and eventually production checkouts. Support NanoGPT and OpenAI-compatible text endpoints with configurable model IDs. Analyze chapters, beats, aliases, characters, physical details, wardrobe changes, locations, recurring objects, relationships, continuity and suggested anchors. Present editable counts and records. Allow merging, removing and regenerating entries before committing an analysis.
 

@@ -37,7 +37,13 @@ def local_provider():
             data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             received.append((self.path,data,self.headers.get("Authorization")))
             if self.path=="/v1/chat/completions":
-                result={"choices":[{"message":{"content":"A synthetic chapter."}}]}
+                answer="A synthetic chapter."
+                if data["messages"][0]["content"].startswith("Extract illustration"):
+                    part=json.loads(data["messages"][-1]["content"])["passages"][0]
+                    answer=json.dumps({"facts":[dict(kind="location",name="Pond",field="sound",value="quiet",
+                        passage=part["id"],quote="pond",provenance="explicit",confidence=1,
+                        scope="persistent",timeline="main",time=None)]})
+                result={"choices":[{"message":{"content":answer}}],"usage":{"total_tokens":101}}
             else:
                 result={"data":[{"b64_json":base64.b64encode(png()).decode()}],"cost":"0.035"}
             self.send_response(200)
@@ -313,5 +319,36 @@ def browser_check():
         click("Queue")
         expect(page.locator("#jobList article")).to_have_count(4)
         assert len(calls)==4 and not errors,errors
+        click("Story")
+        page.locator("#engine > summary").click()
+        page.fill("#analysis","Preserve these notes")
+        page.select_option("#depth","Detailed")
+        current=json.loads(backend.call(base+"/api/settings"))
+        current["defaults"]["analysis"].update(model="new-fiction-model",tokens=3072)
+        backend.call(base+"/api/settings",json.dumps(dict(revision=current["revision"],defaults=current["defaults"],
+                     endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
+        click("Start structured analysis")
+        expect(page.locator("#engineProvider")).to_contain_text("new-fiction-model")
+        expect(page.locator("#engineReserve")).to_have_text("3072")
+        expect(page.locator(".generate")).to_contain_text("new-fiction-model")
+        expect(page.locator("#analysis")).to_have_value("Preserve these notes")
+        expect(page.locator("#depth")).to_have_value("Detailed")
+        assert len(calls)==4
+        click("Start structured analysis")
+        click("Save production draft")
+        assert calls[-1][1]["model"]=="new-fiction-model"
+        expect(page.locator("#facts")).to_contain_text("quiet")
+        expect(page.locator("#analysis")).to_have_value("Preserve these notes")
+        page.locator("#facts summary").click()
+        expect(page.locator("#facts .prose")).to_have_text("pond")
+        page.locator("#draftRecords > details > summary").click()
+        expect(page.locator("#state")).to_contain_text("quiet")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        click("Save analysis")
+        click("Reader")
+        click("Story")
+        page.locator("#engine > summary").click()
+        expect(page.locator("#facts")).to_contain_text("quiet")
+        assert len(calls)==5 and not errors,errors
         browser.close()
     print("PASS browser to local HTTPS provider, analysis, prompt, asset, take, receipts")

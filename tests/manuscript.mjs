@@ -1,3 +1,4 @@
+import {stateAt} from '../web/analysis.js'
 import assert from 'node:assert/strict'
 import {submit} from '../web/generation.js'
 import {createHash} from 'node:crypto'
@@ -54,3 +55,11 @@ for(const newline of ['\r','\r\n','\n']){
 }
 delete globalThis.document
 console.log('PASS manuscript ingestion, evidence offsets, revisions, boundaries and restore')
+
+const timeline=['coat','shoes','coat','coat','coat'].map((field,i)=>({
+ entity:'OUTFIT001',field,start:i*2,timeline:i===3?'dream':'main',
+ scope:['persistent','persistent','change','change','temporary'][i],value:i
+}))
+assert.deepEqual(stateAt({timeline},4,'main').map(x=>x.value),[0,1])
+assert.deepEqual(stateAt({timeline},10,'main').map(x=>x.value),[2,1])
+assert.deepEqual(stateAt({timeline},10,'dream').map(x=>x.value),[3])

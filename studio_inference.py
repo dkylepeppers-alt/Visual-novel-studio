@@ -26,6 +26,15 @@ def require(ok, message):
         raise HTTPException(422, message)
 
 
+class Rejected(HTTPException):
+    """Expose only the rejection class, never provider bodies."""
+    def __init__(self,status,code=None):
+        self.status=status
+        self.context=status==413 or code=="context_length_exceeded"
+        self.unsupported=code in ("unsupported_response_format","unsupported_parameter")
+        super().__init__(502,f"Provider returned HTTP {status}. Check model, key and input.")
+
+
 def transfer(url, method="GET", payload=None, headers=None, external=False):
     parts = urlsplit(url)
     require(parts.scheme == "https" and parts.hostname and not parts.username, "Invalid HTTPS endpoint.")
@@ -42,7 +51,13 @@ def transfer(url, method="GET", payload=None, headers=None, external=False):
         connection.request(method, parts.path+("?"+parts.query if parts.query else ""), payload, headers or {})
         response = connection.getresponse()
         if not 200 <= response.status < 300:
-            raise HTTPException(502, f"Provider returned HTTP {response.status}. Check model, key and input.")
+            code=None
+            if response.status==400:
+                try:
+                    code=json.loads(response.read(8192))["error"]["code"]
+                except (ValueError,KeyError,TypeError):
+                    pass
+            raise Rejected(response.status,code)
         data = response.read(40_000_001)
         require(len(data)<=40_000_000, "Provider response exceeds 40 MB.")
         return data
@@ -113,10 +128,10 @@ def cli_text(provider, model, message):
         return output
 
 
-def text_result(settings, job, note=None):
+def text_result(settings, job, note=None, *, system=None, response_format=None):
     profile=getattr(settings.defaults,job.task)
     name,model=profile.provider,profile.model.strip()
-    instruction = (
+    instruction = system or (
         "Analyze this manuscript for an illustrated novel. Return an editable production outline with "
         "chapters and beats, named characters and aliases, visual details, wardrobe, locations, props, "
         "continuity issues and suggested illustration anchors with short exact quotes. Distinguish inferences."
@@ -137,6 +152,8 @@ def text_result(settings, job, note=None):
             reported=cost(result,note)
             answer="\n".join(x["text"] for x in result["content"] if x["type"]=="text")
         else:
+            if response_format:
+                body["response_format"]=response_format
             messages.insert(0,{"role":"system","content":instruction})
             if name=="openai":
                 body["max_completion_tokens"]=body.pop("max_tokens")
@@ -145,6 +162,14 @@ def text_result(settings, job, note=None):
             result=call(settings,name,"chat/completions",body)
             reported=cost(result,note)
             answer=result["choices"][0]["message"]["content"]
+        if system and note and isinstance(result.get("usage"),dict):
+            usage=result["usage"]
+            total=usage.get("total_tokens")
+            counts=(usage.get("input_tokens"),usage.get("output_tokens"))
+            if total is None and all(type(n) is int and n>=0 for n in counts):
+                total=sum(counts)
+            if type(total) is int and 0<=total<=10**9:
+                note("tokens",total)
     require(isinstance(answer,str) and answer.strip(),"The provider returned no text.")
     return dict(text=answer.strip(),cost=reported)
 

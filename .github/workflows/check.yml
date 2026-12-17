@@ -18,4 +18,5 @@ jobs:
       - run: python tests/check.py
       - run: node tests/manuscript.mjs
       - run: python tests/providers.py
+      - run: python tests/analysis.py
       - run: python tests/mobile.py

@@ -136,3 +136,7 @@ body:has(#providers[open]){overflow:hidden}
 dialog.draft{padding:4%;max-width:760px;background:var(--paper);color:var(--ink)}
 .draft textarea{flex:1}
 #jobList article{background:var(--paper)}
+#engine fieldset{min-width:0;border:1px solid var(--line);border-radius:10px}
+#engine fieldset label{display:flex;align-items:center;gap:10px;min-height:44px;margin:0}
+#engine input[type=checkbox]{width:20px;min-height:20px;accent-color:var(--accent)}
+#engine details{padding-inline:12px}
