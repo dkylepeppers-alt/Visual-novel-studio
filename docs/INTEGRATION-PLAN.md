@@ -13,7 +13,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 3 | First working flow | Text inference and editable production notes. Structured record editing and long-document splitting remain. |
 | 4 | Planned | Skill-driven beat selection and structured continuity |
 | 5–6 | Started | Generate references, draft prompts and render alternate takes. Automated reference dependencies remain. |
-| 7 | Started | Persistent receipts, concurrency, cost reporting and SpicyAPI resume. Batch scheduling and cancellation remain. |
+| 7 | Started | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling and cancellation remain. |
 | 8 | Started | Reader hides draft controls. Portable production export checks remain. |
 | 9–10 | Planned | Library migration, external agents and assistant |
 
@@ -65,6 +65,8 @@ projects/<id>/
 **Review fixes** preserve the description in image controls, remove inactive controls inside previews and apply consecutive swipe gestures in queue order.
 
 **Current generation behavior** uses the selected text and image profiles from Story, Assets and the scene editor. One tap submits the job. Cost reporting is informational only. No spending check, quote gate or budget approval is part of Studio. Credentials use a separate master key. See [storage and recovery](../TOOLS.md#protecting-settings). Connection checks do not run inference. Regression coverage includes CLI invocation, text and image request formats, and a browser flow with a synthetic local HTTPS provider.
+
+**PR #6 review follow-ups (on branch, not yet merged)** keep Story → Production notes editable and savable in browser-only mode or after a failed settings fetch; only the Analyze button needs provider settings. Provider costs in exponent form such as `2e-06` are normalized to decimal (`0.000002`), and negative, non-numeric or non-finite values are ignored. A reported cost and SpicyAPI task ID are saved as soon as the provider returns them, so Queue keeps them when a later status, download, validation or storage step fails. Reference generation now applies the same `@image` tag check as scene generation and rejects unresolved tags before any request. Draft prompt and Generate scene refuse expression, gaze or eyeline bindings from imported projects before sending anything. When another window has saved provider settings, the server answers 409 and the browser loads the new settings in place without redrawing, so drafts stay intact; the next tap uses them. A second review round bounds cost parsing (at most 30 digits and exponents from −30 to 12, so a short value like `1e1000000000` cannot expand in memory), records a cost returned by SpicyAPI task creation, keeps a cost from an earlier poll in the saved result when the final poll omits it, and keeps the loaded provider settings when a reload fails so the next tap can retry. Regression coverage adds cost notation and bounds, failure-path and multi-poll cost retention, tag rejection, stale settings with a failed reload, the role check and browser-only notes.
 
 **Original goals**
 

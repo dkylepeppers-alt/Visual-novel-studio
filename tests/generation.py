@@ -131,6 +131,24 @@ def adapter_checks():
                 assert url.endswith("/messages") and headers["x-api-key"]=="dummy"
             else:
                 assert url.endswith("/chat/completions") and headers["Authorization"]=="Bearer dummy"
+    from fastapi import HTTPException
+    for raw,expected in ((2e-06,"0.000002"),("1E-3","0.001"),(0.035,"0.035"),(3,"3"),("0.50","0.5"),
+                         (-1,None),(True,None),("nan",None),("inf",None),("free",None),(None,None),
+                         ("1e1000000000",None),("1e-1000000000",None),("1"*40,None),(0,"0"),("0E-1000000",None)):
+        assert studio_inference.cost({"cost":raw})==expected,(raw,expected)
+    assert studio_inference.cost({"usage":{"cost":1.5e-05}})=="0.000015"
+    seen=[]
+    studio_inference.cost({"cost":2e-06},lambda *a:seen.append(a))
+    assert seen==[("cost","0.000002")]
+    untagged=Job(id=str(uuid4()),project="demo",target="Pond",task="references",text="Use @image1 for identity",revision=0)
+    settings.defaults.references.provider="nano"
+    with patch.object(studio_inference,"call") as send:
+        try:
+            studio_inference.image_result(settings,untagged,None)
+            raise AssertionError("Unresolved reference tag accepted")
+        except HTTPException as exc:
+            assert exc.status_code==422 and "@image" in exc.detail
+        assert not send.called
     ref=dict(digest=hashlib.sha256(png()).hexdigest(),data=base64.b64encode(png()).decode())
     job=Job(id=str(uuid4()),project="demo",target="frame",task="scenes",text="@image1",revision=0,references=[ref])
     image={"data":[{"b64_json":ref["data"]}]}
@@ -146,7 +164,7 @@ def adapter_checks():
                 assert png() in send.call_args.kwargs["multipart"][0] and path=="images/edits"
             else:
                 assert body["input_references"]==[result["image"]]
-    print("PASS CLI invocation, text API and image adapter payloads")
+    print("PASS CLI invocation, text API, image adapter payloads, cost notation and reference tags")
 
 
 def check():
@@ -181,6 +199,11 @@ def check():
             assert json.loads(backend.call(base+"/api/jobs/"+scene["id"]))["image"]==scene["image"]
             assert len(json.loads(backend.call(base+"/api/jobs?project=fixture")))==5
             assert b"test-only" not in path.read_bytes()
+            stale=dict(id=str(uuid4()),project="fixture",target="stale",task="analysis",text="Hello",revision=99)
+            assert "another window" in json.loads(backend.call(base+"/api/jobs",json.dumps(stale).encode(),409))["detail"]
+            with patch.object(studio_inference,"image_data",side_effect=studio_inference.HTTPException(422,"Bad image.")):
+                broken=run(base,"scenes",target="broken",text="A scene")
+            assert broken["state"]=="failed" and broken["cost"]=="0.035"
             settings=json.loads(backend.call(base+"/api/settings"))
             settings["defaults"]["references"].update(provider="spicy",model="demo/text-to-image")
             backend.call(base+"/api/settings",json.dumps(dict(revision=1,defaults=settings["defaults"],
@@ -189,6 +212,19 @@ def check():
                 failed=run(base,"references",revision=2)
                 assert failed["remote"]=="demo-task" and failed["state"]=="failed"
                 assert api.call_count==2
+            with patch.object(studio_inference,"call",side_effect=[{"taskId":"created-task","cost":"0.04"},OSError()]):
+                created=run(base,"references",target="created",revision=2)
+                assert created["state"]=="failed" and created["cost"]=="0.04" and created["remote"]=="created-task"
+            from types import SimpleNamespace
+            polls=[{"taskId":"poll-task"},{"state":"running","cost":"0.03"},
+                   {"state":"succeeded","output":{"assets":[{"url":"https://example.org/test.png"}]}}]
+            with patch.object(studio_inference,"call",side_effect=polls),patch.object(studio_inference,"transfer",return_value=png()),\
+                 patch.object(studio_inference,"time",SimpleNamespace(sleep=lambda s:None)):
+                polled=run(base,"references",target="polled",revision=2)
+                assert polled["state"]=="complete" and polled["cost"]=="0.03" and polled["image"].startswith("data:image/png")
+            with patch.object(studio_inference,"call",side_effect=[{"taskId":"cost-task"},{"state":"failed","cost":2e-06}]):
+                charged=run(base,"references",target="charged",revision=2)
+                assert charged["state"]=="failed" and charged["cost"]=="0.000002" and charged["remote"]=="cost-task"
             with patch.object(studio_inference,"call",return_value={"state":"succeeded","output":{"assets":[{"url":"https://example.org/test.png"}]}}) as api, patch.object(studio_inference,"transfer",return_value=png()):
                 url=base+"/api/jobs/"+failed["id"]
                 backend.call(url+"/resume",status=202,method="POST")
@@ -199,7 +235,7 @@ def check():
                     time.sleep(.03)
                 assert job["state"]=="complete"
                 assert api.call_count==1 and api.call_args.args[2].startswith("jobs/recordInfo")
-    print("PASS encrypted migration, local HTTPS inference, ordered references, deduplication, restart, resume")
+    print("PASS encrypted migration, local HTTPS inference, ordered references, deduplication, restart, resume, stale settings, costs kept on failure")
 
 
 if __name__=="__main__":
@@ -234,6 +270,38 @@ def browser_check():
         click("Edit scene")
         click("Draft prompt")
         expect(page.locator("#prompt")).to_have_value("A synthetic chapter.",timeout=8500)
+        click("Save scene")
+        # Imported expression or gaze bindings never reach a provider.
+        sent=len(calls)
+        expect(page.locator("output")).to_contain_text("Saved")
+        page.evaluate("""() => {
+          const s=document.querySelector('#role'),o=document.createElement('option')
+          o.text='Expression';s.add(o);s.value='Expression'
+          document.querySelector('[data-act=bind]').click()
+        }""")
+        expect(page.locator("section b")).to_contain_text("@image1")
+        expect(page.locator("section:has(#role)")).to_contain_text("Expression")
+        click("Draft prompt")
+        expect(page.locator("output")).to_contain_text("not as a reference")
+        click("Generate scene")
+        expect(page.locator("output")).to_contain_text("not as a reference")
+        assert len(calls)==sent
+        click("Remove")
+        # Another window saves provider settings; the next tap reports it and loads them without losing the draft.
+        current=json.loads(backend.call(base+"/api/settings"))
+        backend.call(base+"/api/settings",json.dumps(dict(revision=current["revision"],defaults=current["defaults"],
+                     endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
+        page.fill("#prompt","A synthetic chapter.")
+        # A failed reload keeps the loaded settings and the controls usable for a retry.
+        page.route("**/api/settings",lambda route:route.abort())
+        click("Generate scene")
+        expect(page.locator("output")).to_contain_text("could not load them")
+        page.unroute("**/api/settings")
+        expect(page.locator("[data-act=generate][data-id=scenes]")).to_be_enabled()
+        click("Generate scene")
+        expect(page.locator("output")).to_contain_text("Studio loaded the new settings")
+        expect(page.locator("#prompt")).to_have_value("A synthetic chapter.")
+        assert len(calls)==sent
         click("Save scene")
         click("Generate scene")
         expect(page.locator("output")).to_contain_text("New take",timeout=8500)
