@@ -1,9 +1,9 @@
+import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe} from './workspace.js'
 const $=s=>document.querySelector(s)
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
 const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label class=file>${label}<input type=file data-file="${action}" accept="${accept}"></label>`
 const uid=()=>crypto.randomUUID()
-const views=['Library','Reader','Storyboard','Scenes','References','Queue','History','Diagnostics','Settings']
 let db,p,view='Library',idx=0,books=[],timer,dirty=false
 // The launch secret stays in this tab, outside IndexedDB and project exports.
 let server=null
@@ -162,7 +162,7 @@ async function save(q,media=[]){
 function photo(a,alt='No image yet'){
  // A data URL remains only on a project still waiting to convert.
  const url=a?.sha256&&urls.get(a.sha256)||(typeof a?.src==='string'&&DATA.test(a.src)&&a.src)
- if(url)return `<img class=shot loading=lazy alt="${esc(alt)}" src="${esc(url)}">`
+ if(url)return `<img class=shot loading=lazy role="button" tabindex="0" aria-label="Enlarge image" alt="${esc(alt==='No image yet'?'Illustration':alt)}" src="${esc(url)}">`
  if(/^[\w-]+$/.test(a?.drive||''))return `<a class=empty href="https://drive.google.com/file/d/${a.drive}/view" rel=noreferrer target=_blank>Open in Drive</a>`
  return '<div class=empty>'+esc(alt)+'</div>'
 }
@@ -205,9 +205,11 @@ function reader(){
   const prefix=p.numbered?(lines[line-1]?.match(/^\s*\d+\s*\|/)?.[0]||''):''
   const pos=(starts[line-1]??chars.length)+(col==null?Array.from(lines[line-1]||'').length:col+prefix.length)
   const end=Math.max(offset,Math.min(pos,chars.length))
-  html+='<div class=prose>'+prose(chars,offset,end)+'</div>'+card(f);offset=end
+  const art=f.master?photo(f.master,f.title):''
+  html+='<span class=prose>'+prose(chars,offset,end)+'</span><span class=anchor></span>'+art
+  offset=end
  }
- return '<div class=reader>'+html+'<div class=prose>'+prose(chars,offset)+'</div></div>'
+ return '<div class=reader>'+html+'<span class=prose>'+prose(chars,offset)+'</span></div>'
 }
 function inputs(f){
  return f.inputs.map((i,j)=>`<div class=row><b>@image${j+1} · ${esc(i.asset)}</b> ${esc(i.role)} ${btn('unbind','Remove',j)}</div>`).join('')+
@@ -228,16 +230,25 @@ function draw(){
  const f=p?.frames[idx]
  const nav=$('nav')
  nav.hidden=!p
- $('header span').innerHTML=p?btn('go','Library','Library'):'Saved locally'
- nav.innerHTML=p?views.slice(1,4).map(v=>btn('go',v,v)).join('')+
-  '<button id=more aria-controls=tools aria-expanded=false>More ▾</button><div id=tools>'+
-  views.slice(4).map(v=>btn('go',v,v)).join('')+'</div>':''
- if(p){
-  const active=$('nav button[data-id="'+view+'"]')
-  active.setAttribute('aria-current','page')
-  if(active.closest('#tools'))$('#more').className='primary'
+ closeTools()
+ $('#more').hidden=!p
+ $('#tools').innerHTML=p?tools(view,btn):''
+ nav.innerHTML=p?navigation(view):''
+ const count=p?.frames.filter(x=>x.master).length
+ const title=view==='Scenes'?'Scene editor':view
+ let html=p?`<div class=project><small>${esc(p.title)}</small><span>${count} / ${p.frames.length} rendered</span>
+ <progress aria-label="Rendered frames" value="${count}" max="${p.frames.length||1}"></progress></div>
+ <h1>${view==='Reader'?esc(p.title):title}</h1>`:'<h1>Your library</h1>'
+ if(view==='Story'){
+  const words=p.manuscript.match(/\S+/g)?.length||0
+  html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>
+   <details class=outline><summary>Scene index</summary>
+   ${p.frames.map(x=>btn('edit',x.id+' · '+x.title,x.id)).join('')||'No scenes yet.'}</details>
+   <div class="reader source">${esc(p.manuscript)}</div>`
  }
- let html=p?`<small>${esc(p.title)} / ${p.frames.filter(x=>x.master).length} of ${p.frames.length} rendered</small><h1>${view}</h1>`:'<h1>Your library</h1>'
+ if(view==='Storyboard'||view==='Scenes'){
+  html+=`<div class=segments>${btn('go','Storyboard','Storyboard',view==='Storyboard'?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}</div>`
+ }
  if(!p)html+=`<div class=start>
  ${file('text','Import manuscript <span>.md · .txt</span>','.md,.markdown,.txt,text/markdown,text/plain')}
  ${btn('new','New story')}${btn('demo','Try demo')}</div>
@@ -253,14 +264,16 @@ function draw(){
  if(view==='Storyboard')html+='<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div></article>`)).join('')+'</div>'
  if(['Scenes','History'].includes(view)){
   html+='<select aria-label="Choose frame" id=choose>'+p.frames.map((x,i)=>`<option value="${i}" ${idx===i?'selected':''}>${label(x)}</option>`).join('')+'</select>'
+  if(f)html+=`<div class=pager><button data-act="choose" data-id="${idx-1}" ${idx===0?'disabled':''}>Previous</button>
+   <span>${idx+1} / ${p.frames.length}</span><button data-act="choose" data-id="${idx+1}" ${idx===p.frames.length-1?'disabled':''}>Next</button></div>`
   if(!f)html+='No scenes yet. Create a story from the library.'
   else if(view==='Scenes')html+=scene(f)
-  else html+='<div class=grid>'+f.takes.map((t,i)=>`<article>${photo(t.image)}<h3>${esc(t.version)}</h3>${f.selected===t.version?'Selected':btn('select','Select master',i)} ${btn('approve','Record approval',i)}<p>${esc(t.approvedAt)}</p></article>`).join('')+'</div>'+(f.takes.length?'':'No recorded takes.')
+  else html+=(f.takes.length>1?btn('compare','Compare takes','','primary'):'')+'<div class=grid>'+f.takes.map((t,i)=>`<article>${photo(t.image)}<h3>${esc(t.version)}</h3>${f.selected===t.version?'Selected':btn('select','Select master',i)} ${btn('approve','Record approval',i)}<p>${esc(t.approvedAt)}</p></article>`).join('')+'</div>'+(f.takes.length?'':'No recorded takes.')
  }
- if(view==='References')html+='<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+'</section><div class=grid>'+p.assets.map(a=>`<article>${photo(a)}<h3>${esc(a.label||a.id)}</h3>Used in ${p.frames.filter(x=>x.inputs.some(i=>i.asset===a.id)).map(x=>esc(x.id)).join(', ')||'no scenes'}</article>`).join('')+'</div>'
+ if(view==='Assets')html+='<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+'</section><div class=grid>'+p.assets.map(a=>`<article>${photo(a)}<h3>${esc(a.label||a.id)}</h3>Used in ${p.frames.filter(x=>x.inputs.some(i=>i.asset===a.id)).map(x=>esc(x.id)).join(', ')||'no scenes'}</article>`).join('')+'</div>'
  if(view==='Queue')html+=`<p>${esc(p.provider)} · Local planning only. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+problems(x).join(' · ')+'</p>':'').join('')||'No issues detected.'
- if(view==='Settings')html+=`<section><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>Keep credentials outside the browser. Use the companion tools to transfer snapshots to private Git or Drive.</p>${btn('export','Export project','','primary')}</section>`
+ if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Keep API keys outside the browser.</p>${btn('export','Export project','','primary')}</section>`
  if(view==='Settings'&&server){
   const link=diskLink()
   html+=`<section><h2>Local server</h2>
@@ -330,6 +343,7 @@ function preview(){
  $('#count').textContent=n?n+' draft scene'+(n===1?'':'s'):'Add story text to plan scenes.'
 }
 async function act(action,id,blob){
+ if(action==='compare'){compare(p.frames[idx],photo);return}
  if(action==='diskList')return diskList()
  if(action==='diskSave'||action==='diskFork')return diskSave(action==='diskFork')
  if(action==='cancel'){$('#create').hidden=true;return}
@@ -381,7 +395,7 @@ async function act(action,id,blob){
  }else{
   if(dirty&&!confirm('Discard unsaved scene changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
-  if(action==='go'){if(id==='Library')return library();view=id}
+  if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id}
   if(action==='open'){p=books.find(b=>b.key===id);view='Reader'}
   if(action==='demo')await install(await (await fetch('./example.json')).json())
   if(action==='diskOpen'){
@@ -405,7 +419,7 @@ async function act(action,id,blob){
   if(['edit','history','read'].includes(action)){
    idx=p.frames.findIndex(x=>x.id===id);view={edit:'Scenes',history:'History',read:'Reader'}[action]
   }
-  if(action==='choose')idx=+id
+  if(action==='choose'&&q.frames[+id])idx=+id
   if(action==='provider'){q.provider=id;await save(q)}
   if(action==='remove'||action==='missing'){
    q.queue=action==='remove'?q.queue.filter(k=>k!==id):q.frames.filter(x=>!x.master||q.queue.includes(x.id)).map(x=>x.id)
@@ -430,7 +444,7 @@ async function act(action,id,blob){
  }
  if(p)await hydrate(images(p))
  draw()
- if(action==='read')document.querySelectorAll('.reader article')[idx].scrollIntoView({block:'center'})
+ if(action==='read')document.querySelectorAll('.reader .anchor')[idx].scrollIntoView({block:'center'})
  else if(['create','import','diskOpen','demo','go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
 }
 // Actions run one at a time in arrival order. Dropping one while a save was running
@@ -440,16 +454,20 @@ function run(...args){
  queue=queue.then(()=>act(...args)).catch(e=>toast(e.message||'Save failed. Retry.'))
  return queue
 }
+onSceneSwipe(delta=>{
+ if(!['Scenes','History'].includes(view))return
+ const next=idx+delta
+ if(p.frames[next])run('choose',String(next))
+})
 document.onclick=e=>{
- const more=$('#more')
- if(more){
-  const expand=e.target===more&&more.getAttribute('aria-expanded')==='false'
-  more.setAttribute('aria-expanded',String(expand))
- }
- const b=e.target.closest('[data-act]');if(b)run(b.dataset.act,b.dataset.id)}
+ if(e.target.matches('main img.shot')){previewImage(e.target);return}
+ const b=e.target.closest('[data-act]')
+ if(b)run(b.dataset.act,b.dataset.id)
+}
 document.onkeydown=e=>{
- if(e.key==='Escape'&&$('#more')?.getAttribute('aria-expanded')==='true'){
-  $('#more').setAttribute('aria-expanded','false');$('#more').focus()
+ if(['Enter',' '].includes(e.key)&&e.target.matches('main img.shot')){
+  e.preventDefault()
+  previewImage(e.target)
  }
 }
 document.oninput=e=>{

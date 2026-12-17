@@ -1,5 +1,5 @@
-const cache='vns-'+self.registration.scope+'-7'
-const assets=['./','index.html','icon.svg','studio.css','studio.js','manifest.webmanifest','example.json','blank.json']
+const cache='vns-'+self.registration.scope+'-8'
+const assets=['./','index.html','icon.svg','studio.css','studio.js','workspace.js','manifest.webmanifest','example.json','blank.json']
 self.oninstall=e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(assets.map(a=>new Request(a,{cache:'reload'})))).then(()=>self.skipWaiting()))
 self.onactivate=e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('vns-'+self.registration.scope+'-')&&k!==cache).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))
 self.onfetch=e=>{

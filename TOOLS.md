@@ -23,7 +23,7 @@ This captures the selected checkout plus live text. It does not scan for new mas
 
 ## Backups
 
-Export from Settings. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
+Choose More → Export project. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
 
 ```sh
 python studio.py snapshot ../private/project.studio.json ../private/story-vault
@@ -31,19 +31,19 @@ python studio.py snapshot ../private/project.studio.json ../private/story-vault
 
 ## Rendering
 
-**Manual** works entirely in the browser. Copy the prompt, attach references in the displayed order in your preferred tool and import the resulting image in Scenes. The queue is a plan. Provider preferences travel with exports. Explicit CLI arguments determine what runs.
+**Manual** works entirely in the browser. Copy the prompt, attach references in the displayed order in your preferred tool and import the resulting image in Scenes → Editor. The queue is a plan. Provider preferences travel with exports. Explicit CLI arguments determine what runs.
 
-**CLI rendering** works the same way for every provider. Export the project from Settings, then name a frame and a new take ID. The provider defaults to the project's render preference in Settings; `--provider` overrides it. Use a separate private state directory per project. Receipts and downloaded takes (`take-F001-v1-01.png`) are written there.
+**CLI rendering** works the same way for every provider. Choose More → Export project, then name a frame and a new take ID. The provider defaults to the project's render preference in Settings; `--provider` overrides it. Use a separate private state directory per project. Receipts and downloaded takes (`take-F001-v1-01.png`) are written there.
 
 ```sh
 python studio_render.py F001 v1 --project ../private/project.studio.json --state ../private/state
 ```
 
-That default `check` action runs offline. It validates the prompt, @image tags, slot order and reference hashes, and sends nothing. Add `--action submit` to send the request. That uploads the references and can incur a charge. Then import the downloaded image in Scenes for review. Repeating a submit for the same take is refused; use a new take ID for a new render. After a timeout or lost connection, use `--action resume` for a known SpicyAPI task, or check provider records and use `--action retry`. A retry resends the identical request, and SpicyAPI's idempotency key means a replay is never charged twice.
+That default `check` action runs offline. It validates the prompt, @image tags, slot order and reference hashes, and sends nothing. Add `--action submit` to send the request. That uploads the references and can incur a charge. Then import the downloaded image in Scenes → Editor for review. Repeating a submit for the same take is refused; use a new take ID for a new render. After a timeout or lost connection, use `--action resume` for a known SpicyAPI task, or check provider records and use `--action retry`. A retry resends the identical request, and SpicyAPI's idempotency key means a replay is never charged twice.
 
 **SpicyAPI** (`spicy`) is the default. Put SPICYAPI_API_KEY in your shell environment. It renders Seedream 5.5 Edit at 16:9, 3k, PNG and needs at least one reference. Submissions go straight to createTask, and the held amount is printed and saved in the receipt. Spend caps on your SpicyAPI key are the simplest budget guard. Quoting is optional: run `--action quote` to see the exact price first, then `--action submit --ceiling "$MAX_USD"` to bind the task to that quote and maximum. A quote expires after five minutes.
 
-**Reference images.** SpicyAPI can also create character, location and prop references. With only `--prompt` it uses Seedream 5.5 Text-to-Image, for subjects that do not exist yet: a new face master, a location plate, a prop. Add `--input FILE` once per `@imageN` tag, in slot order, to build from existing images with Seedream 5.5 Edit: a wardrobe reference from its face master, or a creature form from its pelt. The prompt's tags must match the inputs exactly. Inputs are hashed, uploaded once per SHA-256 and recorded in the receipt. The default `check` sends nothing; `--action submit` generates the image as `ref-ASSET-TAKE-01.png` in the state directory, with `resume` and `retry` working as for scenes. Add the result in Studio under References. Use 3:4 for character sheets and 16:9 for locations.
+**Reference images.** SpicyAPI can also create character, location and prop references. With only `--prompt` it uses Seedream 5.5 Text-to-Image, for subjects that do not exist yet: a new face master, a location plate, a prop. Add `--input FILE` once per `@imageN` tag, in slot order, to build from existing images with Seedream 5.5 Edit: a wardrobe reference from its face master, or a creature form from its pelt. The prompt's tags must match the inputs exactly. Inputs are hashed, uploaded once per SHA-256 and recorded in the receipt. The default `check` sends nothing; `--action submit` generates the image as `ref-ASSET-TAKE-01.png` in the state directory, with `resume` and `retry` working as for scenes. Add the result in Studio under Assets. Use 3:4 for character sheets and 16:9 for locations.
 
 ```sh
 python studio_render.py reference L01-A v1 --state ../private/state --aspect 16:9 \

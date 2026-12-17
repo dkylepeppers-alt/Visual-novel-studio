@@ -17,14 +17,29 @@ with sync_playwright() as pw:
     t.set_default_timeout(10000)
     t.goto('http://127.0.0.1:%s/'%server.server_port)
     def click(name):
-        if name in ['History','Diagnostics','References','Settings','Queue'] and t.locator('#more').is_visible():
+        if name in ['History','Diagnostics','Settings','Queue'] and t.locator('#more').is_visible():
             t.locator('#more').click()
         t.get_by_role('button',name=name,exact=True).first.click()
     click('Try demo')
     expect(t.locator('article')).to_have_count(3)
-    click('Reader')
     expect(t.locator('.strip img')).to_have_count(3)
+    t.select_option('#theme','dark')
+    assert t.evaluate("getComputedStyle(document.documentElement).colorScheme") == 'dark'
+    click('Reader')
+    expect(t.locator('.reader img')).to_have_count(1)
+    expect(t.locator('.reader .empty, .reader article')).to_have_count(0)
+    t.locator('.reader img').click()
+    expect(t.locator('#preview')).to_be_visible()
+    click('Close')
+    click('Story')
+    t.locator('.outline summary').click()
+    expect(t.locator('.outline button')).to_have_count(3)
+    click('Scenes')
     click('Edit scene')
+    click('Next')
+    expect(t.locator('#choose')).to_have_value('1')
+    click('Previous')
+    expect(t.locator('#choose')).to_have_value('0')
     t.fill('#prompt','@image1 Test <script>alert(1)</script>')
     def upload(color):
         data=io.BytesIO()
@@ -45,11 +60,18 @@ with sync_playwright() as pw:
     click('History')
     expect(t.locator('article')).to_have_count(2)
     assert 'Selected' in t.locator('article').first.inner_text()
+    click('Compare takes')
+    expect(t.locator('#preview img')).to_have_count(2)
+    expect(t.locator('#preview select')).to_have_count(2)
+    assert t.locator('#preview img').first.get_attribute('src') != t.locator('#preview img').last.get_attribute('src')
+    t.keyboard.press('Escape')
+    expect(t.locator('#preview')).to_be_hidden()
     click('Select master')
     expect(t.locator('article').nth(1)).to_contain_text('Selected')
     stale=c.new_page()
     stale.goto(t.url)
     stale.get_by_text('Open story',exact=True).click()
+    stale.get_by_role('button',name='Scenes',exact=True).click()
     stale.get_by_text('Edit scene',exact=True).first.click()
     click('Queue')
     click('Queue missing')
@@ -73,12 +95,13 @@ with sync_playwright() as pw:
       tx.objectStore('media').count().onsuccess=e=>out.media=e.target.result;
       tx.oncomplete=()=>{r.result.close();ok(out)}}})''')
     assert 'data:image' not in stored['projects'] and stored['media']==4,stored['media']
-    for view in ['References','Diagnostics','Settings','Scenes','Reader','Storyboard','History']:
+    for view in ['Assets','Diagnostics','Settings','Story','Reader','Scenes','Editor','Storyboard','History']:
         click(view)
         assert t.evaluate('document.documentElement.scrollWidth <= innerWidth'),view
     t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
     c.set_offline(True)
     t.reload()
+    expect(t.locator('#theme')).to_have_value('dark')
     click('Open story')
     click('Library')
     click('New story')
@@ -88,13 +111,21 @@ with sync_playwright() as pw:
     expect(t.locator('article')).to_have_count(2)
     for width in [320,360,390,412,768,951,1280]:
         t.set_viewport_size(dict(width=width,height=800))
-        if width<=950:
-            t.locator('#more').click()
-            expect(t.locator('#tools')).to_be_visible()
         buttons=t.locator('nav button:visible')
-        expect(buttons).to_have_count(9 if width<=950 else 8)
-        assert buttons.evaluate_all('''buttons => buttons.every(b =>
-          b.clientWidth && b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= innerWidth)'''), width
+        expect(buttons).to_have_count(5)
+        assert [
+            x.strip() for x in buttons.all_text_contents()]==['Library','Story','Assets','Scenes','Reader']
+        assert buttons.evaluate_all('''buttons => buttons.every((b,i) => {
+          const box=b.getBoundingClientRect()
+          return b.clientWidth && b.scrollWidth <= b.clientWidth && box.right <= innerWidth &&
+            box.height >= 44 && box.bottom <= innerHeight &&
+            (!i || buttons[i-1].getBoundingClientRect().right <= box.left) &&
+            (innerWidth>950 || box.bottom >= innerHeight-10)
+        })'''), width
+        t.locator('#more').click()
+        expect(t.locator('#tools')).to_be_visible()
+        expect(t.locator('#tools button')).to_have_count(5)
+        assert t.evaluate('document.documentElement.scrollWidth <= innerWidth'),width
         t.keyboard.press('Escape')
     t.set_viewport_size(dict(width=390,height=844))
     click('Library')
