@@ -88,6 +88,14 @@ class Analysis:
             data[field]=json.loads(data[field])
         return dict(data,done=done,total=total)
 
+    def status(self,key):
+        with self.jobs.db() as db:
+            row=db.execute("SELECT project FROM analysis_runs WHERE id=?",(key,)).fetchone()
+        require(row,"Unknown analysis.")
+        latest=self.latest(row["project"])
+        require(latest and latest["id"]==key,"A newer analysis replaced this run.")
+        return latest
+
     def result(self,key):
         with self.jobs.db() as db:
             row=db.execute("SELECT result FROM analysis_runs WHERE id=? AND state='complete'",(key,)).fetchone()
@@ -230,14 +238,18 @@ class Analysis:
 
 
 def install_analysis(app,jobs,body,stale):
+    from studio_production import install_production
     engine=Analysis(jobs,stale)
 
     @app.post("/api/analysis",status_code=202)
+    @app.post("/api/analysis/start",status_code=202)
     async def start(request: Request,background: BackgroundTasks):
         return await run_in_threadpool(engine.start,await body(request),background)
 
+    # Production routes first: analysis/{id}/commit must not reach the run controls below.
+    install_production(app,engine,body)
     app.get("/api/analysis")(engine.latest)
-    app.get("/api/analysis/{key}")(engine.result)
+    app.get("/api/analysis/{key}")(engine.status)
 
     @app.post("/api/analysis/{key}/{action}")
     def control(key: str,action: str,background: BackgroundTasks):

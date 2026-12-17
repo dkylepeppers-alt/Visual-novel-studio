@@ -25,7 +25,9 @@ export function panel(project,settings){
  if(!project.manuscript.trim()||(!settings&&!draft))return ''
  const profile=settings?.defaults.analysis
  const o=draft?.options||{}
- return `<details id=engine><summary>Structured analysis</summary>
+ // Open when a saved draft still waits for review.
+ const waiting=draft&&!project.production?.runs?.includes(draft.run)
+ return `<details id=engine ${waiting?'open':''}><summary>Structured analysis</summary>
  ${profile?`<p>Send the manuscript in segments to <span id=engineProvider>${esc(providerLabel(settings))}</span>. One run can make multiple requests, including repairs.</p>
  <div id=engineOptions hidden>
  ${select('depth','Detail',['Quick','Standard','Detailed','Custom'],o.mode||'Standard')}
@@ -47,7 +49,7 @@ async function source(project){
  return {manuscript:project.manuscript,passages:index.passages.map(({id,chapter,scene,start,end})=>({id,chapter,scene,start,end}))}
 }
 
-async function signature(project,digest){
+export async function signature(project,digest){
  return digest(new Blob([JSON.stringify(await source(project))]))
 }
 
@@ -61,47 +63,16 @@ export function stateAt(draft,end,thread){
  return [...state.values()]
 }
 
-function records(project,draft,box){
- const {entities,conflicts,timeline}=draft
- if(!Array.isArray(entities)||!Array.isArray(conflicts)||!Array.isArray(timeline))return
- const threads=[...new Set(timeline.map(f=>f?.timeline).filter(t=>typeof t==='string'))]
- box.innerHTML=`<h3>Production draft</h3><p>${entities.length} records · ${conflicts.length} issues · ${esc(draft.profile?.model)}</p>
- ${conflicts.map(x=>`<p>${esc(x?.reason)} · ${esc(x?.name)} / ${esc(x?.field)} · ${esc(x?.passage)}</p>`).join('')}
- ${entities.length?`<label>Record<select id=entityPick>${entities.map(e=>`<option>${esc(e?.id)} · ${esc(e?.name)}</option>`).join('')}</select></label>
- <div id=facts></div>`:''}
- ${threads.length&&project.structure?.passages.length?`<details><summary>Continuity by passage</summary>
- <label>Timeline<select id=thread>${threads.map(t=>`<option>${esc(t)}</option>`).join('')}</select></label>
- <label>Through<select id=through>${project.structure.passages.map(p=>`<option>${esc(p.id)} · ${esc(project.manuscript.slice(p.start,Math.min(p.start+38,p.end)))}</option>`).join('')}</select></label>
- <div id=state></div></details>`:''}`
- if($('entityPick')){
-  const show=()=>{
-   const entity=entities[$('entityPick').selectedIndex]
-   $('facts').innerHTML=Array.isArray(entity?.facts)?entity.facts.map(f=>`<p><b>${esc(f?.field)}</b> · ${esc(f?.value)}<br>
-    ${esc(f?.provenance)} · ${esc(f?.timeline)} · ${esc(f?.scope)}</p>
-    <details><summary>${esc(f?.chapter)} · ${esc(f?.passage)} · Evidence</summary>
-    <p class=prose>${esc(project.manuscript.slice(f?.start,f?.end))}</p></details>`).join(''):''
-  }
-  $('entityPick').onchange=show
-  show()
- }
- if($('through')){
-  const show=()=>{
-   const end=project.structure.passages[$('through').selectedIndex].end
-   $('state').innerHTML=stateAt(draft,end,$('thread').value).map(f=>`<p>${esc(f.name)} · ${esc(f.field)} · ${esc(f.value)} (${esc(f.passage)})</p>`).join('')||'No persistent facts here.'
-  }
-  $('through').onchange=$('thread').onchange=show
-  show()
- }
-}
+const scopeLabel=o=>o?.scope?.length?o.scope.length+' selected passage'+(o.scope.length===1?'':'s'):'Whole manuscript'
 
-export async function refresh(project,settings,api,digest){
+export async function refresh(project,settings,api,digest,review=()=>{}){
  const box=$('draftRecords'),status=$('runStatus')
  if(!box)return
  if(project.productionDraft){
   const current=await signature(project,digest)
   if(!box.isConnected)return
-  if(current===project.productionDraft.fingerprint)records(project,project.productionDraft,box)
-  else box.textContent='Saved draft belongs to an earlier manuscript or outline.'
+  if(current===project.productionDraft.fingerprint)review(box)
+  else box.textContent='Saved draft belongs to an earlier manuscript or outline. Start a fresh analysis.'
  }
  if(!settings||!status)return
  async function poll(){
@@ -114,7 +85,7 @@ export async function refresh(project,settings,api,digest){
    const {id,state,done,total,error,cost}=job
    const active=['running','pausing','cancelling'].includes(state)
    const retry=['interrupted','failed'].includes(state)
-   status.innerHTML=`<p>${esc(state)} · ${done} / ${total} segments · ${cost==null?'Cost not reported':'Reported $'+esc(cost)}</p>
+   status.innerHTML=`<p>${esc(state)} · ${esc(scopeLabel(job.options))} · ${done} / ${total} segments · ${cost==null?'Cost not reported':'Reported $'+esc(cost)}</p>
     ${job.tokens==null?'':`<small>${job.tokens.toLocaleString()} reported tokens</small>`}
     <progress aria-label="Analysis progress"  value="${done}" max="${total}"></progress>
     ${error?`<p>${esc(error)}</p>`:''}<div class=row>
@@ -131,17 +102,25 @@ export async function refresh(project,settings,api,digest){
  await poll()
 }
 
-export async function action(command,project,settings,api,save,digest){
- const [op,id]=command.split('/')
- if(op==='start'){
-  const options={mode:$('depth').value,gaps:$('gaps').value,context:$('contextSize').valueAsNumber,
+// Options come from the Analysis controls when shown, else from the last draft. Overrides select a scope.
+export async function start(project,settings,api,overrides={}){
+ const o=project.productionDraft?.options||{}
+ const options=$('depth')?{mode:$('depth').value,gaps:$('gaps').value,context:$('contextSize').valueAsNumber,
    target:$('chunkSize').valueAsNumber,format:$('outputMode').value,instructions:$('directives').value,
-   categories:[...document.querySelectorAll('#engine input:checked')].map(x=>x.value)}
-  if(!options.categories.length)throw Error('Choose at least one category.')
-  const data={id:crypto.randomUUID(),project:project.key,revision:settings.revision,options,...await source(project)}
-  await api('analysis','POST',new Blob([JSON.stringify(data)],{type:'application/json'}))
- }else if(op==='save'){
-  const draft=await (await api('analysis/'+id)).json()
+   categories:[...document.querySelectorAll('#engine input[name=category]:checked')].map(x=>x.value)}
+  :{mode:o.mode||'Standard',gaps:o.gaps||'Assisted',context:o.context??32768,target:o.target??8000,format:o.format||'Auto',
+   instructions:o.instructions||'',categories:Array.isArray(o.categories)?o.categories:kinds}
+ Object.assign(options,overrides)
+ if(!options.categories.length)throw Error('Choose at least one category.')
+ const data={id:crypto.randomUUID(),project:project.key,revision:settings.revision,options,...await source(project)}
+ await api('analysis/start','POST',new Blob([JSON.stringify(data)],{type:'application/json'}))
+}
+
+export async function action(command,project,settings,api,save,digest,review){
+ const [op,id]=command.split('/')
+ if(op==='start')await start(project,settings,api)
+ else if(op==='save'){
+  const draft=await (await api('analysis/'+id+'/results')).json()
   if(draft.fingerprint!==await signature(project,digest))throw Error('The manuscript or outline changed. Start a fresh analysis.')
   const copy=structuredClone(project)
   copy.structure??=await structure(copy.manuscript)
@@ -153,5 +132,5 @@ export async function action(command,project,settings,api,save,digest){
  }
  // Retire the previous poll loop without redrawing unsaved notes.
  $('runStatus').replaceWith($('runStatus').cloneNode(false))
- await refresh(project,settings,api,digest)
+ await refresh(project,settings,api,digest,review)
 }

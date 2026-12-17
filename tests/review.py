@@ -1,0 +1,183 @@
+"""Phase 3C review through the local server routes on a phone viewport. Synthetic project, fake transport, disposable home."""
+import json
+import os
+import sys
+import tempfile
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(__file__))
+import backend
+import generation
+from playwright.sync_api import sync_playwright, expect
+
+text = '# One\n\nAda wore a red coat.\n\nBea held the brass key.\n\n# Two\n\nAda gave the brass key to Bea.'
+project = dict(format='vns/1', title='Reviewed copy', manuscript=text, assets=[], queue=[], provider='Manual',
+               frames=[dict(id='F001', title='Coat', source_lines=[3, 3], inputs=[], takes=[], master=None, prompt='', notes=''),
+                       dict(id='F002', title='Key', source_lines=[5, 5], inputs=[], takes=[], master=None, prompt='', notes='')])
+
+
+def fact(kind, name, field, value, quote, scope='persistent'):
+    return dict(kind=kind, name=name, field=field, value=value, quote=quote, provenance='explicit', confidence=1,
+                scope=scope, timeline='main', time=None)
+
+
+FACTS = [fact('character', 'Ada', 'coat', 'red', 'red coat'),
+         fact('character', 'Ada', 'action', 'gives the key', 'Ada gave', 'event'),
+         fact('character', 'Bea', 'pose', 'holding the key', 'Bea held'),
+         fact('object', 'Key', 'material', 'brass', 'held the brass'),
+         fact('object', 'Key', 'owner', 'Bea', 'Bea held'),
+         fact('object', 'Key', 'owner', 'Ada', 'Ada gave'),
+         fact('event', 'Handover', 'event', 'Ada hands Bea the key', 'gave the brass', 'event')]
+
+
+# The synthetic model reports every fact whose quote occurs in a sent passage.
+def transport(settings, job, note, **kw):
+    sent = json.loads(job.text)['passages']
+    return dict(text=json.dumps(dict(facts=[dict(f, passage=p['id']) for p in sent for f in FACTS if f['quote'] in p['text']])))
+
+
+with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
+        patch('studio_analysis.text_result', transport), sync_playwright() as pw:
+    generation.configure(base, 'https://example.invalid/v1')
+    b = pw.chromium.launch()
+    c = b.new_context(viewport={'width': 360, 'height': 780})
+    t = c.new_page()
+    errors = []
+    t.on('pageerror', lambda e: errors.append(str(e)))
+    t.on('dialog', lambda d: d.accept())
+    t.set_default_timeout(10000)
+    t.goto(base + '/#studio=' + backend.TOKEN)
+
+    def click(name, scope=None):
+        if name in ['Diagnostics', 'Settings'] and t.locator('#more').is_visible():
+            t.locator('#more').click()
+        (scope or t).get_by_role('button', name=name, exact=True).first.click()
+
+    def export():
+        click('Settings')
+        with t.expect_download() as d:
+            click('Export project')
+        return json.loads(d.value.path().read_text())
+
+    def wide():
+        assert t.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+    t.set_input_files('input[data-file=import]', dict(name='fixture.json', mimeType='application/json', buffer=json.dumps(project).encode()))
+    expect(t.locator('h1')).to_have_text('Storyboard')
+
+    # The server runs the analysis. The saved draft is previewed against committed records, then committed.
+    click('Story')
+    click('Analysis')
+    t.locator('#engine > summary').click()
+    click('Start structured analysis')
+    click('Save production draft')
+    for tab in ['Manuscript', 'Overview', 'Chapters', 'Timeline', 'Issues', 'Analysis']:
+        click(tab)
+        wide()
+    click('Preview changes')
+    expect(t.locator('#draftPreview')).to_contain_text('4 new records')
+    click('Commit to production records')
+    expect(t.locator('#draftRecords')).to_contain_text('This draft is committed')
+    click('Overview')
+    expect(t.locator('.counts')).to_contain_text('Open issues · 1')
+    click('Characters · 2')
+    expect(t.locator('h1')).to_have_text('Assets')
+    expect(t.locator('.record')).to_have_count(2)
+    wide()
+
+    # Undo a mistaken merge through entities/split.
+    for box in t.locator('.pick').all():
+        box.check()
+    click('Merge selected')
+    expect(t.locator('.record')).to_have_count(1)
+    expect(t.locator('.record')).to_contain_text('Also Bea')
+    t.locator('[data-act=unmerge]').first.click()
+    expect(t.locator('.record')).to_have_count(2)
+    expect(t.locator('#rec-CHAR002')).to_contain_text('draft')
+
+    # Edit, lock and approve one record through PATCH.
+    ada = t.locator('#rec-CHAR001')
+    ada.locator('summary').click()
+    ada.locator('[data-field=coat]').fill('green')
+    ada.locator('[data-lock=coat]').check()
+    click('Save record', ada)
+    expect(ada.locator('[data-field=coat]')).to_be_disabled()
+    expect(ada.locator('[data-field=coat]')).to_have_value('green')
+    click('Approve', ada)
+    expect(ada).to_contain_text('approved')
+    t.select_option('#recordFilter', 'approved')
+    expect(t.locator('.record')).to_have_count(1)
+    t.select_option('#recordFilter', 'all')
+
+    # Citations come from GET entities/{type}/{id}/evidence and open the exact source text.
+    click('Objects')
+    key = t.locator('#rec-OBJ001')
+    key.locator('summary').click()
+    click('Open in text', key.locator('div.evidence', has_text='material · brass'))
+    expect(t.locator('#cited')).to_have_text('held the brass')
+    wide()
+
+    # Resolve the ownership conflict and read the state from GET continuity/state.
+    click('Story')
+    click('Issues')
+    click('Accept as change')
+    expect(t.locator('main')).to_contain_text('No open issues')
+    click('Timeline')
+    t.select_option('#through', index=t.locator('#through option').count() - 1)
+    expect(t.locator('#state')).to_contain_text('owner · Ada')
+    expect(t.locator('#state')).to_contain_text('coat · green')
+    expect(t.locator('main')).to_contain_text('Ada hands Bea the key')
+
+    # Phase 4 hand-off.
+    click('Overview')
+    with t.expect_download() as d:
+        click('Export hand-off')
+    handoff = json.loads(d.value.path().read_text())
+    assert handoff['format'] == 'vns-handoff/1' and handoff['renders'] == []
+    ids = [x['id'] for k in ('entities', 'relationships', 'beats', 'anchors') for x in handoff[k]] + [x['id'] for x in handoff['continuity']['events']]
+    assert len(ids) == len(set(ids))
+    assert any(v['value'] == 'green' for e in handoff['entities'] if e['id'] == 'CHAR001' for v in e['values'])
+    assert {n['id'] for n in handoff['references']['needs']} >= {'REQ-CHAR001-FACE', 'REQ-CHAR001-BUILD'}
+    assert handoff['frames'][0]['id'] == 'F001' and handoff['skill']['name'] == 'visual-novel-illustrator'
+
+    # Revise the manuscript: the server previews moved and stale citations before the commit.
+    click('Manuscript')
+    t.locator('#reviseBox summary').click()
+    t.fill('#revisionText', text.replace('Bea held the brass key.', 'Bea dropped the brass key.'))
+    click('Save manuscript revision')
+    expect(t.locator('#revisePreview')).to_contain_text('stale')
+    click('Commit to production records', t.locator('#revisePreview'))
+    expect(t.locator('output')).to_contain_text('Revision saved')
+    click('Issues')
+    expect(t.locator('main')).to_contain_text('Stale citations')
+    click('Chapters')
+    expect(t.locator('main')).to_contain_text('1 changed')
+    click('Diagnostics')
+    expect(t.locator('main')).to_contain_text('Check anchor after manuscript revision')
+    revised = export()
+    assert revised['manuscript'].count('dropped') == 1 and revised['structure']['history'][0]['text'] == text
+    ada_record = next(r for r in revised['production']['records'] if r['id'] == 'CHAR001')
+    assert ada_record['edits'] == {'coat': 'green'} and ada_record['status'] == 'approved'
+    assert revised['production']['changed'] and any(f.get('stale') for r in revised['production']['records'] for f in r['facts'])
+    assert revised['frames'][1].get('anchor_review') and not revised['frames'][0].get('anchor_review')
+
+    # Reopen offline: committed records stay readable, and review controls are disabled without the server.
+    t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
+    c.set_offline(True)
+    t.reload()
+    click('Open story', t.locator('article', has_text='Reviewed copy'))
+    click('Assets')
+    expect(t.locator('main')).to_contain_text('Read only')
+    expect(t.locator('#rec-CHAR001')).to_contain_text('approved')
+    t.locator('#rec-CHAR001 summary').click()
+    expect(t.locator('#rec-CHAR001 [data-field=coat]')).to_have_value('green')
+    expect(t.locator('#rec-CHAR001 [data-field=coat]')).to_be_disabled()
+    for width in [320, 360, 412]:
+        t.set_viewport_size(dict(width=width, height=780))
+        for tab in ['Characters', 'Objects', 'Reference images']:
+            click(tab)
+            wide()
+        assert t.locator('nav').evaluate('n=>n.getBoundingClientRect().bottom<=innerHeight')
+    assert not errors, errors
+    print('PASS server review, preview and commit, merge undo, locks, evidence, conflict, revision, hand-off, offline read-only')
+    b.close()

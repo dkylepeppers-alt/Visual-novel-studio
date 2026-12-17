@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - run: |
           mkdir public
-          cp web/{index.html,studio.css,studio.js,sw.js,manifest.webmanifest,icon.svg,blank.json,example.json} public/
+          cp web/*.html web/*.css web/*.js web/*.json web/*.svg web/*.webmanifest public/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

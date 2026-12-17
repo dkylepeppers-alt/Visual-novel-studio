@@ -51,9 +51,23 @@ Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private 
 
 Auto requests a JSON schema on OpenAI and xAI and falls back to JSON mode and prompted JSON on explicit unsupported-format errors. Other profiles use prompted JSON by default. Schema and JSON settings let compatible endpoints opt in. Anthropic and CLIs use prompted JSON. All paths validate records locally. Rejected context sizes can split a segment. HTTP 429 has two delayed retries. A malformed answer or invalid evidence permits two repair requests per attempt. Each can incur usage. Valid facts survive retries. Timeouts and unknown outcomes stop the run. When all invalid passage IDs can be located in a short list, repairs resend just those passages with prior context. Reported costs and token totals include only usage returned by the provider.
 
-Authenticated local routes use POST /api/analysis, GET /api/analysis?project=… for latest status, POST /api/analysis/{id}/{pause,resume,cancel,retry} and GET /api/analysis/{id} for the completed draft. One run occupies one shared generation slot. The private SQLite database retains source segments, settings revision, profile, options, progress, facts, reported cost and results, including cancelled work. Keep it outside web/. Restart marks active runs interrupted. A settings revision change blocks resumption. The server does not retrieve the manuscript from a remote library.
+Authenticated local routes use POST /api/analysis/start (POST /api/analysis remains an alias), GET /api/analysis?project=… for latest status, POST /api/analysis/{id}/{pause,resume,cancel,retry}, GET /api/analysis/{id} for run status, GET /api/analysis/{id}/results for the completed draft and GET /api/analysis/{id}/conflicts for its conflicts. One run occupies one shared generation slot. The private SQLite database retains source segments, settings revision, profile, options, progress, facts, reported cost and results, including cancelled work. Keep it outside web/. Restart marks active runs interrupted. A settings revision change blocks resumption. The server does not retrieve the manuscript from a remote library.
 
 The optional vns/1 productionDraft field contains the source and outline fingerprint, profile, options, typed records, conflicts and timeline. Fact citations use UTF-16 offsets verified within one owning segment. Repeated quotes need more context, including overlapping matches. An exact quote establishes location, not truth. Entity IDs are local to the draft. Distinct namesakes depend on the model supplying distinct labels. Explicit aliases resolve by name. Object ownership comparisons use the resolved name and retain the original evidence. Ambiguous owners are excluded from continuing state and ambiguous relationship targets remain unlinked. Both appear as issues. Ambiguity and unexplained persistent changes are flagged. Proposed and inferred facts do not establish ongoing state. The timeline retains narrative order and chronology indexes provider-supplied ranks within each thread. No attempt is made to infer missing dates from unrelated chapters.
+
+### Production records
+
+The local server owns committed records (`studio_production.py`). Its private SQLite keeps one workspace per browser project with records, issues, committed runs, changed passages and the last 50 history entries. Every change sends the project and the revision it was based on. A stale revision returns HTTP 409 and the browser reloads the records. Record IDs such as CHAR001, LOC001, OUTFIT001, OBJ001, REL001, EVT001, BEAT001, ANC001 and CONFLICT001 are never reused.
+
+| Method | Route |
+| --- | --- |
+| POST | analysis/compare (a run, or a before and after manuscript), analysis/{id}/commit?revision=… |
+| POST | entities/{type}, entities/merge, entities/split (also undoes a merge) |
+| PATCH | entities/{type}/{id} (fields, locks, status, reference priority and asset, conflict resolution, stale citation removal) |
+| GET | entities/{type}/{id}/evidence, continuity/state?project=…&end=…&timeline=… (state before a UTF-16 offset) |
+| GET, PUT | entities?project=… to read the workspace or seed it once from a restored copy |
+
+A comparison is stored until it is committed or another change lands. Committing a draft keeps locked records, locked fields, manual values and approvals. A scoped run replaces evidence only inside its passages and categories. A manuscript revision moves citations in unchanged passages after an exact quote check and marks the others stale. Stale citations stop affecting continuity. The browser keeps the committed copy in vns/1 `production`, moves illustration line anchors outside the edited block and flags anchors inside it.
 
 ### Running jobs
 

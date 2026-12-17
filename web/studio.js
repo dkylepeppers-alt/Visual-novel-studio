@@ -1,5 +1,7 @@
 import * as engine from './analysis.js'
-import {combine,normalizeLines,readSources,structure} from './manuscript.js'
+import {combine,normalizeLines,readSources,revise,structure} from './manuscript.js'
+import * as production from './production.js'
+import * as review from './review.js'
 let sources=[]
 import {generateButton,monitor,receipts,submit} from './generation.js'
 import {showProviders} from './providers.js'
@@ -10,6 +12,10 @@ const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${actio
 const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label class=file>${label}<input type=file ${action==='text'?'multiple':''} data-file="${action}" accept="${accept}"></label>`
 const uid=()=>crypto.randomUUID()
 let db,p,view='Library',idx=0,books=[],timer,dirty=false
+// Story and Assets sections, the record status filter and a citation to highlight.
+// Assets opens on Reference images until a project has production records.
+const sub={Story:'Manuscript',Assets:null}
+let recordFilter='all',focus=null
 // The launch secret stays in this tab, outside IndexedDB and project exports.
 let server=null,settings=null
 function diskLink(){
@@ -152,6 +158,7 @@ function check(q){
   f.takes??=[];f.prompt??='';f.notes??='';if(typeof f.prompt!=='string'||typeof f.notes!=='string'||!Array.isArray(f.inputs)||!Array.isArray(f.takes)||!Array.isArray(f.source_lines)||f.inputs.some(i=>typeof i.asset!=='string')||f.takes.some(t=>!t.image))throw Error('Invalid frame '+f.id)
  }
  if(!Array.isArray(q.queue))throw Error('Invalid queue')
+ if(q.production!=null)production.validate(q.production)
  if(images(q).some(x=>x.sha256!=null&&!/^[0-9a-f]{64}$/.test(x.sha256)))throw Error('Invalid image hash')
 }
 async function save(q,media=[],preserveDraft=false){
@@ -186,6 +193,7 @@ function problems(f){
  if(!f.master)out.push('Missing master')
  if(!f.prompt?.trim())out.push('Empty prompt')
  if(f.sync_warning)out.push('Review bindings')
+ if(f.anchor_review)out.push('Check anchor after manuscript revision')
  const tags=new Set(Array.from((f.prompt||'').matchAll(/@image(\d+)/g),x=>+x[1]))
  if(tags.size!==f.inputs.length||f.inputs.some((i,j)=>i.slot!==j+1||!tags.has(i.slot)))out.push('Check @image order')
  if(f.inputs.some(i=>/expression|gaze|eyeline/i.test(i.role)))out.push('Describe expression in text')
@@ -259,6 +267,224 @@ function excerpt(){
  $('#boundary').value=p.structure.overrides[row.id]||'auto'
  $('#boundary').disabled=$('#passage').selectedIndex===0
 }
+// Manuscript text, with the cited range marked when a citation was opened.
+function source(){
+ const t=p.manuscript
+ if(!focus||focus.end>t.length)return esc(t)
+ return esc(t.slice(0,focus.start))+'<mark id=cited>'+esc(t.slice(focus.start,focus.end))+'</mark>'+esc(t.slice(focus.end))
+}
+function showDraft(box){box.innerHTML=review.draftPanel(p,!!server)}
+// Redraw after a record change without collapsing open records or losing the reading position.
+function redraw(){
+ const open=[...document.querySelectorAll('details[data-record][open]')].map(x=>x.dataset.record),y=scrollY
+ draw()
+ for(const id of open)document.querySelector(`details[data-record="${CSS.escape(id)}"]`)?.setAttribute('open','')
+ scrollTo(0,y)
+}
+const json=data=>new Blob([JSON.stringify(data)],{type:'application/json'})
+const picked=selector=>[...document.querySelectorAll(selector)].filter(x=>x.checked).map(x=>x.value)
+// The server owns production records. The project keeps the committed copy for export and offline reading.
+async function keep(ws){
+ // A slower read that started before a change must not overwrite the newer revision.
+ if((ws.revision||0)<(p.production?.revision||0)||JSON.stringify(ws)===JSON.stringify(p.production))return false
+ const q=structuredClone(p)
+ q.production=ws
+ await save(q,[],true)
+ return true
+}
+async function pull(){
+ if(!server||!p)return false
+ const query='entities?project='+encodeURIComponent(p.key)
+ let ws=await (await api(query)).json()
+ // A restored or reopened copy seeds the server once from its own committed records.
+ if(!ws.revision&&p.production?.revision)ws=await (await api(query,'PUT',json(p.production))).json()
+ return ws.revision?keep(ws):false
+}
+async function send(path,method,body={}){
+ if(!server)throw Error('Open the local server link to change production records.')
+ try{
+  const reply=await (await api(path,method,json({project:p.key,revision:p.production?.revision||0,...body}))).json()
+  await keep(reply.production)
+  return reply.result
+ }catch(e){
+  // Another tab committed first. Load its records and let the user try again.
+  if(/changed/i.test(e.message))await pull().catch(()=>{})
+  throw e
+ }
+}
+const kindOf=id=>production.find(p.production,id)?.kind
+const statusWord={approved:'Approve',rejected:'Reject',removed:'Remove',draft:'Restore'}
+async function recordOp(op,ids){
+ if(!ids.length)throw Error('Select records first.')
+ if(op==='merge'){
+  if(!confirm('Merge '+ids.slice(1).join(', ')+' into '+ids[0]+'? Undo merge restores them.'))return
+  await send('entities/merge','POST',{ids})
+ }else{
+  const change=statusWord[op]?{status:op}:op==='lock'||op==='unlock'?{locked:op==='lock'}:op==='reviewed'?{reviewed:true}:null
+  if(!change)throw Error('Unknown action')
+  for(const id of ids)await send('entities/'+kindOf(id)+'/'+id,'PATCH',change)
+ }
+ dirty=false
+ redraw()
+}
+// Start a selected run, then show its progress in Story → Analysis.
+async function startScoped(overrides,message){
+ if(!settings)throw Error('Open the local server link to analyze.')
+ await withCurrentProvider(()=>engine.start(p,settings,api,overrides))
+ view='Story';sub.Story='Analysis';focus=null
+ draw();scrollTo(0,0)
+ toast(message)
+}
+let pendingRevision=null,syncing=false
+const spans=s=>s.passages.map(({id,chapter,scene,start,end})=>({id,chapter,scene,start,end}))
+async function reviewAction(action,id){
+ if(action==='tab'||action==='filter'){
+  if(dirty&&!confirm('Discard unsaved changes?'))return true
+  dirty=false
+  const [where,tab]=id.split(':')
+  if(action==='filter'){view='Assets';sub.Assets=where;recordFilter=tab}
+  else{view=where;sub[where]=tab}
+  focus=null
+  draw();scrollTo(0,0)
+  return true
+ }
+ if(action==='recordFilter'){recordFilter=id;draw();return true}
+ if(action==='cite'){
+  let [a,b]=id.split(':').map(Number)
+  if(id.startsWith('P')){const x=p.structure?.passages.find(r=>r.id===id);[a,b]=[x?.start,x?.end]}
+  if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<a||b>p.manuscript.length)throw Error('That citation is not in this manuscript.')
+  if(dirty&&!confirm('Discard unsaved changes?'))return true
+  dirty=false
+  focus={start:a,end:b};view='Story';sub.Story='Manuscript'
+  draw()
+  return true
+ }
+ if(action==='bulk'){await recordOp(id,picked('.pick'));return true}
+ if(action==='record'){const [op,rec]=id.split(':');await recordOp(op,[rec]);return true}
+ if(action==='saveRecord'){
+  await send('entities/'+kindOf(id)+'/'+id,'PATCH',review.form(id))
+  dirty=false
+  redraw()
+  return true
+ }
+ if(action==='create'){
+  const name=$('#newRecord').value.trim()
+  if(!name)throw Error('Enter a name first.')
+  const made=await send('entities/'+id,'POST',{name})
+  dirty=false
+  redraw()
+  toast('Added '+made)
+  return true
+ }
+ if(action==='unmerge'){
+  const [into,merged]=id.split(':')
+  await send('entities/split','POST',{id:into,merged})
+  redraw()
+  toast('Restored '+merged)
+  return true
+ }
+ if(action==='split'){
+  const facts=picked(`.evidence input[data-rec="${CSS.escape(id)}"]`).map(Number)
+  const name=prompt('Name for the new record',production.find(p.production,id)?.name||'')
+  if(name==null)return true
+  const made=await send('entities/split','POST',{id,facts,name})
+  dirty=false
+  redraw()
+  toast('Split into '+made)
+  return true
+ }
+ if(action==='regenerate'){
+  const r=production.find(p.production,id)
+  const scope=[...new Set(r.facts.filter(f=>!f.stale).map(f=>f.passage))]
+  const focusNames=[...new Set([r.name,...r.aliases])].filter(x=>x.length<=160).slice(0,20)
+  const categories=r.kind==='character'?['character','wardrobe','relationship']:[r.kind]
+  await startScoped({scope,focus:focusNames,categories},'Targeted analysis started for '+r.id+'. Preview and commit the draft when it completes.')
+  return true
+ }
+ if(action==='scoped'){
+  let scope
+  if(id==='changed')scope=p.production?.changed||[]
+  else{
+   const chapters=new Set(picked('.chapterPick'))
+   scope=(p.structure?.passages||[]).filter(x=>chapters.has(x.chapter)).map(x=>x.id)
+  }
+  if(!scope.length)throw Error(id==='changed'?'No changed passages.':'Select chapters first.')
+  await startScoped({scope,categories:review.runKinds[$('#runKind').value][1]},'Selected analysis started for '+scope.length+' passages.')
+  return true
+ }
+ if(action==='previewDraft'){
+  if(!p.productionDraft||p.productionDraft.fingerprint!==await engine.signature(p,digest))throw Error('The manuscript or outline changed. Start a fresh analysis.')
+  await pull()
+  const result=await (await api('analysis/compare','POST',json({project:p.key,revision:p.production?.revision||0,run:id}))).json()
+  $('#draftPreview').innerHTML=review.preview(result,'commit')
+  return true
+ }
+ if(action==='commit'||action==='commitRevision'){
+  const [key,base]=id.split(':')
+  if(action==='commitRevision'&&pendingRevision?.compare!==key)throw Error('Preview the revision again.')
+  const reply=await (await api('analysis/'+key+'/commit?revision='+base,'POST')).json()
+  if(action==='commitRevision')return applyRevision(reply.production)
+  await keep(reply.production)
+  draw()
+  toast('Production records updated · revision '+reply.production.revision)
+  return true
+ }
+ if(action==='resolve'){
+  const [resolution,issue]=id.split(':')
+  await send('entities/conflict/'+issue,'PATCH',{resolution})
+  redraw()
+  return true
+ }
+ if(action==='dropStale'){
+  for(const r of p.production.records.filter(r=>r.facts.some(f=>f.stale)&&!r.locked&&r.status!=='merged'))
+   await send('entities/'+r.kind+'/'+r.id,'PATCH',{stale:'remove'})
+  redraw()
+  return true
+ }
+ if(action==='handoff'){
+  const data=production.handoff(p),problems=production.checkHandoff(data)
+  if(problems.length)throw Error('Fix before export · '+problems.slice(0,3).join(' · '))
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}))
+  link.download='handoff.vns.json';link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+  return true
+ }
+ if(action==='revise'){
+  let text=$('#revisionText').value
+  // A textarea reports LF. Keep the manuscript's own CRLF convention when it used one throughout.
+  if(/\r\n/.test(p.manuscript)&&!/(^|[^\r])\n|\r(?!\n)/.test(p.manuscript))text=text.replace(/\n/g,'\r\n')
+  if(normalizeLines(text)===normalizeLines(p.manuscript))throw Error('No changes to save.')
+  if(!text.trim())throw Error('The manuscript is empty.')
+  const before=p.structure||await structure(p.manuscript)
+  const after=await revise(p.manuscript,before,text)
+  pendingRevision={text,before,after}
+  if(!p.production?.records.length)return applyRevision(null)
+  // Records cite the manuscript, so the server previews which citations move and which go stale.
+  if(!server)throw Error('Open the local server link to revise a manuscript with production records.')
+  await pull()
+  const result=await (await api('analysis/compare','POST',json({project:p.key,revision:p.production.revision,
+   before:{manuscript:p.manuscript,passages:spans(before)},after:{manuscript:text,passages:spans(after)}}))).json()
+  pendingRevision.compare=result.id
+  $('#revisePreview').innerHTML=review.preview(result,'commitRevision')
+  return true
+ }
+ return false
+}
+// Save the revised manuscript, its outline and moved illustration anchors with the committed records.
+async function applyRevision(ws){
+ const {text,before,after}=pendingRevision
+ pendingRevision=null
+ const q=structuredClone(p)
+ const moved=production.remapFrames(q.manuscript,text,q.frames)
+ Object.assign(q,{manuscript:text,structure:after},ws?{production:ws}:{})
+ await save(q)
+ focus=null
+ draw()
+ const changed=after.passages.filter(x=>!before.passages.some(y=>y.id===x.id)).length
+ toast(`Revision saved · ${changed} changed passages · ${moved} anchors to check`)
+ return true
+}
 function draw(){
  sources=[]
  const f=p?.frames[idx]
@@ -274,14 +500,20 @@ function draw(){
  <progress aria-label="Rendered frames" value="${count}" max="${p.frames.length||1}"></progress></div>
  <h1>${view==='Reader'?esc(p.title):title}</h1>`:'<h1>Your library</h1>'
  if(view==='Story'){
-  const words=p.manuscript.match(/\S+/g)?.length||0
-  html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>
-   ${outline()}${engine.panel(p,settings)}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
-    ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
-    ${btn('saveAnalysis','Save analysis')}</section>
-   <details class=outline id=sceneIndex><summary>Scene index</summary>
+  const words=p.manuscript.match(/\S+/g)?.length||0,t=sub.Story
+  html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>${review.tabs(review.storyTabs,t,'Story')}`
+  if(t==='Manuscript')html+=`${outline()}<details class=outline id=sceneIndex><summary>Scene index</summary>
    ${p.frames.map(x=>btn('edit',x.id+' · '+x.title,x.id)).join('')||'No scenes yet.'}</details>
-   <div class="reader source">${esc(p.manuscript)}</div>`
+   <details id=reviseBox><summary>Edit manuscript</summary><p>Saving keeps the original and earlier revisions. Unchanged passages keep their IDs and citations. Changed passages are marked for selective reanalysis.</p>
+   <label>Manuscript text<textarea id=revisionText>${esc(p.manuscript)}</textarea></label>${btn('revise','Save manuscript revision','','primary')}<div id=revisePreview></div></details>
+   <div class="reader source">${source()}</div>`
+  if(t==='Overview')html+=review.overview(p,!!server)
+  if(t==='Chapters')html+=review.chapters(p,settings)
+  if(t==='Timeline')html+=review.timeline(p,!!server)
+  if(t==='Issues')html+=review.issues(p,!!server)
+  if(t==='Analysis')html+=`${engine.panel(p,settings)}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
+    ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
+    ${btn('saveAnalysis','Save analysis')}</section>`
  }
  if(view==='Storyboard'||view==='Scenes'){
   html+=`<div class=segments>${btn('go','Storyboard','Storyboard',view==='Storyboard'?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}</div>`
@@ -308,7 +540,12 @@ function draw(){
   else if(view==='Scenes')html+=scene(f)
   else html+=(f.takes.length>1?btn('compare','Compare takes','','primary'):'')+'<div class=grid>'+f.takes.map((t,i)=>`<article>${photo(t.image,t.version)}<h3>${esc(t.version)}</h3>${f.selected===t.version?'Selected':btn('select','Select master',i)} ${btn('approve','Record approval',i)}<p>${esc(t.approvedAt)}</p></article>`).join('')+'</div>'+(f.takes.length?'':'No recorded takes.')
  }
- if(view==='Assets')html+='<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+(settings?`<label>Reference prompt<textarea id=refPrompt></textarea></label>
+ const assetTab=sub.Assets||(p?.production?'Characters':'Reference images')
+ if(view==='Assets'){
+  html+=review.tabs(review.assetTabs,assetTab,'Assets')
+  if(assetTab!=='Reference images')html+=review.records(p,assetTab,recordFilter,settings,!!server)
+ }
+ if(view==='Assets'&&assetTab==='Reference images')html+=review.plan(p)+'<section><label>Reference name<input id=refname></label>'+file('reference','Add image')+(settings?`<label>Reference prompt<textarea id=refPrompt></textarea></label>
  <label>Framing<select id=framing><option value=free>Use prompt</option><option value=face>Face</option><option value=figure>Figure</option></select></label>${generateButton('references',settings)}`:'')+'</section><div class=grid>'+p.assets.map(a=>`<article>${photo(a,a.label||a.id)}<h3>${esc(a.label||a.id)}</h3>Used in ${p.frames.filter(x=>x.inputs.some(i=>i.asset===a.id)).map(x=>esc(x.id)).join(', ')||'no scenes'}</article>`).join('')+'</div>'
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
@@ -325,7 +562,14 @@ function draw(){
  }
  $('main').innerHTML=html
  if($("#passage"))excerpt()
- if(view==='Story')engine.refresh(p,settings,api,digest).catch(e=>toast(e.message))
+ if(view==='Story'&&sub.Story==='Analysis')engine.refresh(p,settings,api,digest,showDraft).catch(e=>toast(e.message))
+ if(view==='Story'&&sub.Story==='Timeline'&&server)review.showState(p,api)
+ // Load records committed in another tab or seed the server from a restored copy, then redraw once.
+ if(server&&['Story','Assets'].includes(view)&&!syncing){
+  syncing=true
+  pull().then(changed=>{if(changed&&!dirty)redraw()}).catch(e=>toast(e.message)).finally(()=>{syncing=false})
+ }
+ $('#cited')?.scrollIntoView({block:'center'})
  if(view==='Queue'&&server)receipts(api,p,btn).catch(e=>toast(e.message))
 }
 async function imageData(blob){
@@ -366,6 +610,7 @@ async function install(q){
  const media=await extract(q)
  q.key=uid();q.rev=0
  await save(q,media);view='Storyboard';idx=0
+ Object.assign(sub,{Story:'Manuscript',Assets:null});recordFilter='all';focus=null
 }
 const heading=/^\uFEFF? {0,3}#{1,6}[ \t]+(.+?)\s*$/
 function passages(){
@@ -473,7 +718,7 @@ async function act(action,id,blob){
   return
  }
  if(action==='engine'&&p&&view==='Story'&&settings){
-  return withCurrentProvider(()=>engine.action(id,p,settings,api,save,digest))
+  return withCurrentProvider(()=>engine.action(id,p,settings,api,save,digest,showDraft))
  }
  if(action==='jobs')return receipts(api,p,btn)
  if(action==='generate'){
@@ -533,7 +778,7 @@ async function act(action,id,blob){
   panel.outerHTML=outline()
   if($('#engine')){
    $('#engine').outerHTML=engine.panel(p,settings)
-   await engine.refresh(p,settings,api,digest)
+   await engine.refresh(p,settings,api,digest,showDraft)
   }
   if($('#passage')){
    $('#manuscriptOutline').open=true
@@ -568,11 +813,13 @@ async function act(action,id,blob){
   link.href=URL.createObjectURL(await exported());link.download='project.studio.json';link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);return
  }
+ if(p&&await reviewAction(action,id))return
  const q=structuredClone(p),f=q?.frames[idx]
  if(['save','queue','bind','unbind'].includes(action)){
   const prompt=$('#prompt').value,notes=$('#notes').value
   if(prompt!==f.prompt||notes!==f.notes)(f.revisions??=[]).push({prompt:f.prompt,notes:f.notes,date:new Date().toISOString()})
   Object.assign(f,{title:$('#title').value,prompt,notes})
+  if(action==='save')delete f.anchor_review
   const upload=$('#image').files[0],media=[]
   if(upload){
    const {ref:image,media:m}=await imageData(upload);media.push(m)
@@ -596,7 +843,7 @@ async function act(action,id,blob){
   if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
   if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id}
-  if(action==='open'){p=books.find(b=>b.key===id);view='Reader'}
+  if(action==='open'){p=books.find(b=>b.key===id);view='Reader';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'}
   if(action==='demo')await install(await (await fetch('./example.json')).json())
   if(action==='diskOpen'){
    const response=await api('projects/'+id)
@@ -677,12 +924,23 @@ document.onkeydown=e=>{
 }
 document.oninput=e=>{
  if(['story','split'].includes(e.target.id))preview()
- if(['analysis','title','prompt','notes','image'].includes(e.target.id))dirty=true}
+ if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||e.target.dataset.rec)dirty=true}
 document.onchange=e=>{
  const t=e.target
  if(t.id==='passage')excerpt()
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.dataset.file==='text'?[...t.files]:t.files[0]);t.value=''}
- if(['choose','provider'].includes(t.id))run(t.id,t.value)
+ if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
+ if(t.dataset.rec)dirty=true
 }
+// Opening a record reads its citations from GET entities/{type}/{id}/evidence.
+document.addEventListener('toggle',e=>{
+ const box=e.target
+ if(!server||!box.open||!box.dataset?.record||!p)return
+ const query='entities/'+box.dataset.kind+'/'+box.dataset.record+'/evidence?project='+encodeURIComponent(p.key)
+ api(query).then(r=>r.json()).then(data=>{
+  const target=box.querySelector('[data-evidence]')
+  if(target&&box.isConnected)target.innerHTML=review.evidence({id:data.id,facts:data.facts})
+ }).catch(e=>toast(e.message))
+},true)
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
 open().catch(e=>toast(e.message))

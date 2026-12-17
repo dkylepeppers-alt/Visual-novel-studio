@@ -36,7 +36,7 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 
 | Location | Action | Result |
 | --- | --- | --- |
-| Story | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft adds records to the project. |
+| Story | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft keeps the draft. Preview changes, then Commit to production records. |
 | Story | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
 | Assets | Generate reference | New image in the project asset library |
 | Scenes → Editor | Draft prompt | Editable draft from the passage, title, notes and reference labels |
@@ -53,7 +53,7 @@ From the repository root, with Python 3 installed, run
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for one or more UTF-8 Markdown or text files, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin.
+Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for one or more UTF-8 Markdown or text files, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin. Committed production records open read-only here. Reviewing and changing them needs the local server.
 
 ## Workspace
 
@@ -62,8 +62,8 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Destination | What you can do |
 | --- | --- |
 | Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
-| Story | Inspect passages and correct narrative boundaries in Manuscript outline. Use Scene index to jump to an illustration editor. |
-| Assets | Add reusable references and see where they appear |
+| Story | Manuscript, Overview, Chapters, Timeline, Issues and Analysis. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
+| Assets | Add reusable references and see where they appear. Review production records in Characters, Locations, Wardrobes and Objects, and the reference plan in Reference images. |
 | Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors |
 | Scenes → Editor | Bind references, edit prompts and notes, and upload takes up to 25 MB per image |
 | Reader | Read continuous prose with available illustrations, without draft cards or editing controls |
@@ -105,7 +105,10 @@ python -m unittest discover -s "$S/scripts"
 python tests/check.py
 node tests/manuscript.mjs  # Node 22.18+ for this test only
 python tests/providers.py
+node tests/production.mjs
 python tests/analysis.py
+python tests/production.py
+python tests/review.py
 python tests/mobile.py
 ```
 

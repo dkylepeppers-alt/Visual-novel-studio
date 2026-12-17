@@ -22,6 +22,7 @@ export async function submit(api,project,frame,task,settings,assetBytes){
  }
  if(task==='prompts'||task==='scenes'){
   if(frame.status==='archived'||frame.sync_warning)throw Error('Check scene status and bindings before generating.')
+  if(frame.anchor_review)throw Error('The manuscript changed around this scene. Check its passage and save the scene before generating.')
   data.target=frame.id
   const bindings=frame.inputs.map((i,j)=>{
    const asset=project.assets.find(a=>a.id===i.asset)
