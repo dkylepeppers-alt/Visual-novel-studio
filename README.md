@@ -38,12 +38,13 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 | --- | --- | --- |
 | Story | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft keeps the draft. Preview changes, then Commit to production records. |
 | Story | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
+| Scenes → Storyboard → Plan illustrations | Suggest beats | Structured analysis of the planner scope for beats and anchors only, with your instruction. Commit the draft, then preview the plan. |
 | Assets | Generate reference | New image in the project asset library |
 | Scenes → Editor | Draft prompt | Editable draft from the passage, title, notes and reference labels |
 | Scenes → Editor | Generate scene | New take in History with the current master preserved |
 | More → Queue | Refresh jobs | Provider receipts, reported costs, saved results and resumable SpicyAPI downloads |
 
-Structured analysis sends one segment at a time and can make several calls including [bounded repairs](TOOLS.md#structured-analysis). The other generation actions each start one job. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically resubmits an uncertain generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
+Planning illustrations runs locally and sends nothing. Structured analysis sends one segment at a time and can make several calls including [bounded repairs](TOOLS.md#structured-analysis). The other generation actions each start one job. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically resubmits an uncertain generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
 
 ## Browser-only mode
 
@@ -64,7 +65,7 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
 | Story | Manuscript, Overview, Chapters, Timeline, Issues and Analysis. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
 | Assets | Add reusable references and see where they appear. Review production records in Characters, Locations, Wardrobes and Objects, and the reference plan in Reference images. |
-| Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors |
+| Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. |
 | Scenes → Editor | Bind references, edit prompts and notes, and upload takes up to 25 MB per image |
 | Reader | Read continuous prose with available illustrations, without draft cards or editing controls |
 | More → Queue | Check jobs and recover results or plan missing frames for the CLI |
@@ -106,10 +107,13 @@ python tests/check.py
 node tests/manuscript.mjs  # Node 22.18+ for this test only
 python tests/providers.py
 node tests/production.mjs
+node tests/storyboard.mjs
+python studio_skill.py --check
 python tests/analysis.py
 python tests/production.py
 python tests/review.py
 python tests/mobile.py
+python tests/storyboard.py
 ```
 
-Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.
+Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.

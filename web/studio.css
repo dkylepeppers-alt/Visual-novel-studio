@@ -151,3 +151,9 @@ dialog.draft{padding:4%;max-width:760px;background:var(--paper);color:var(--ink)
 .record .prose{font-size:17px;margin:6px 0}
 mark{background:var(--gold);color:#182523;border-radius:3px}
 fieldset.plain{border:0;padding:0;margin:0;min-width:0}
+.planrow details{border:0;padding:0;margin:6px 0 0;background:none}
+.planrow .excerpt{font-family:Georgia,serif;margin:4px 0}
+.planrow .prose{font-size:17px}
+.planrow mark{white-space:nowrap}
+.planmark{display:block;margin:18px 0;padding:12px 14px;border:2px dashed var(--gold);border-radius:10px;font:600 15px/1.4 system-ui,sans-serif;color:var(--ink);white-space:normal}
+.brief p{margin:6px 0}

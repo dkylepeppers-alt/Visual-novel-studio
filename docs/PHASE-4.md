@@ -2,6 +2,8 @@
 
 **Status — planned.** One implementation PR after the [3C production workspace](PHASE-3.md). The [integration roadmap](INTEGRATION-PLAN.md) tracks delivery. This document defines proposed behavior.
 
+**Implementation branch** — `claude/charming-shannon-xu6yi3` implements this plan. See the [integration roadmap](INTEGRATION-PLAN.md#4-skill-integration-and-frame-planning) for what ships, its limits and what remains before Phase 4 is delivered.
+
 A writer should be able to select a chapter, choose how heavily to illustrate it, inspect every proposed image in its exact reading position and apply an editable storyboard without losing previous work. The plan must also be usable by another model or a person working manually.
 
 ## The phone workflow

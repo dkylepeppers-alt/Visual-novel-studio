@@ -11,7 +11,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 1 | Foundation delivered in [PR #4](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/4) | Optional local server, private snapshots, revision checks and restore |
 | 2 | Workspace and provider configuration implemented in [PR #5](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/5) | Mobile navigation, appearance, previews, subscription checks, API profiles, model discovery, task defaults. |
 | 3 | 3A merged in [PR #9](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/9), 3B in [PR #10](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/10) and 3C in [PR #13](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/13) | Import, outline, resumable analysis and the server-backed production workspace with selective revision and hand-off are on main. |
-| 4 | Planned | [Storyboard planning](PHASE-4.md), illustration density, exact placements and continuity |
+| 4 | Implemented on branch `claude/charming-shannon-xu6yi3`, not merged | [Storyboard planning](PHASE-4.md), illustration density, exact placements and continuity. Verification on main remains. |
 | 5–6 | Started | Generate references, draft prompts and render alternate takes. Automated reference dependencies remain. |
 | 7 | Started | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling and cancellation remain. |
 | 8 | Started | Reader hides draft controls. Portable production export checks remain. |
@@ -89,6 +89,8 @@ Accept Markdown, plain text, pasted manuscripts, Studio projects and eventually 
 ## 4. Skill integration and frame planning
 
 See the [Phase 4 delivery plan](PHASE-4.md) for the phone workflow, selection rules, frame contract and acceptance checks. Deliver the planner in one implementation PR after 3C.
+
+**Implementation branch** — `claude/charming-shannon-xu6yi3` implements the plan in the browser (`web/storyboard.js`, `web/planner.js`) with no new server routes. `studio_skill.py` builds `web/illustrator-rules.json` from the bundled skill v2.3.2 and CI checks it for drift. Scenes → Storyboard → Plan illustrations offers whole manuscript, chapters and passage ranges at all four densities, previews additions, moves, preserved, replaced and retired frames with reasons, omissions and unillustrated passages, and writes accepted changes together against the previewed source and project revision. Frames gain a `plan` record with placement, coverage, brief, template and dependencies. The project gains a `storyboard` record with the draft, applied plan revisions, up to ten undo snapshots and retired frames. Suggest beats reuses structured analysis with the beat and anchor categories and Custom mode; its draft is committed in Story before a new preview. Limits on this branch: classification of beats is rule-based, planned dependencies list masters that Phase 5 must build, the previous frame is listed as a planned input rather than attached, new frames receive usable bindings as inputs with an empty prompt, and Debian PRoot was not tested. Remaining: CI on the pull request, review and verification on main before Phase 4 is marked delivered.
 
 Load relevant sections of the versioned, replaceable Visual Novel Illustrator skill. Preserve original text and exact anchors. Offer sparse, balanced, detailed and custom density based on narrative beats. Make scene placement editable.
 

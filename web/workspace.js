@@ -8,7 +8,7 @@ const paths={
 }
 const destinations={Library:'Library',Story:'Story',Assets:'Assets',Scenes:'Storyboard',Reader:'Reader'}
 export function navigation(view){
- const active=view==='Scenes'?'Storyboard':view
+ const active=view==='Scenes'||view==='Plan'?'Storyboard':view
  return Object.entries(destinations).map(([label,id])=>
   `<button data-act="go" data-id="${id}" ${id===active?'aria-current="page"':''}>
   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[label]}"/></svg>${label}</button>`).join('')
