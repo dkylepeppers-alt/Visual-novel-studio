@@ -1,6 +1,6 @@
 ---
 name: manuscript-preprocessor
-description: Pre-process a Markdown manuscript organized into scenes with headings before importing it into Visual Novel Studio. Finds headings Studio cannot see (no space after #, non-breaking spaces, indented, escaped \#, underlined), bold-line or label scene titles and *** breaks, writes a repaired copy with unchanged line numbers, a scene report, a JSON manifest, a per-scene worksheet and a vns/1 project that restores with one frame per scene. Use when a manuscript imports as one giant scene or as one scene per paragraph, or before illustrating a story.
+description: Pre-process a Markdown manuscript organized into scenes with headings before importing it into Visual Novel Studio. Splits long or unheaded chapters into likely scenes from time and place cues, cast changes and break markers. Finds headings Studio cannot see (no space after #, non-breaking spaces, indented, escaped \#, underlined), bold-line or label scene titles and *** breaks, writes a repaired copy with unchanged line numbers, a scene report, a JSON manifest, a per-scene worksheet and a vns/1 project that restores with one frame per scene. Use when a manuscript imports as one giant scene or as one scene per paragraph, or before illustrating a story.
 ---
 
 # Manuscript pre-processor
@@ -47,7 +47,44 @@ python "$P" private/story.fixed.md --fail-on warning
 
 The repaired copy changes heading lines only and keeps every line number, newline style and BOM. Re-run on the copy until the scene count and titles match the user's intended scenes. Never edit the original manuscript. Do not rewrite prose to create scenes. If a scene has no marker at all, report its line and ask the user to add a heading.
 
-## 3. Hand off
+## 3. Split into likely scenes
+
+When chapters have no scene headings, or a scene is far too long, let the script propose breaks:
+
+```sh
+python "$P" story.md --split balanced --fixed private/story.fixed.md --report private/report.md
+```
+
+It scores every gap between paragraphs inside a section and inserts a heading at the chosen ones. Each heading replaces the blank line above the scene's first paragraph, so line numbers stay the same. Existing headings become chapters and proposed headings go one level below them, unless `--scene-level` says otherwise.
+
+| Signal | Score |
+| --- | --- |
+| `***`, `---` or `___` just before the paragraph | +5, always splits |
+| Time jump at the paragraph's start: “The next morning”, “Hours later”, “That night”, “Meanwhile”, “Elsewhere”, a weekday, dawn or dusk | +3 |
+| Weaker time cue: “Later”, “Afterward”, “Soon”, “By nightfall” | +1.5 |
+| Place cue at the start: “Back at”, “Across town”, “Inside the kitchen,” | +2 |
+| No recurring names shared between the three paragraphs before and after | +2, or +1 for a small overlap |
+| Dialogue on both sides | −2, so a conversation stays whole |
+
+Names are capitalized words that appear mid-sentence and occur at least twice. A gap splits when its score reaches the density's threshold and the scene so far has the minimum length. A score two or more above the threshold needs only a quarter of that. Any scene still over the maximum is divided at its best-scoring gap, preferring the middle.
+
+| `--split` | Threshold | Minimum words | Maximum words |
+| --- | ---: | ---: | ---: |
+| `sparse` | 4 | 800 | 5000 |
+| `balanced` | 3 | 400 | 2500 |
+| `detailed` | 2 | 200 | 1200 |
+
+Each proposal appears as an `auto-scene` finding with its score and reasons, and in the manifest outline with `"repair": "auto-split"`. Proposed titles are the opening sentence, shortened to about 40 characters.
+
+The script is only the first pass. Read the text around every proposal, and around any long scene it left alone, then decide like an editor. A scene changes with place, time, the visible cast or a reveal, not with a new paragraph. Use the paragraph's first line number to correct it and rerun:
+
+```sh
+python "$P" story.md --split balanced --split-at 212,480 --keep-together 333 --fixed private/story.fixed.md --force
+```
+
+`--split-at` forces a scene to start at those paragraphs and `--keep-together` refuses a break there. Show the user the final scene table and list each change you made with its reason. Rename proposed titles in the repaired copy if the user wants better ones; keep the heading on its line.
+
+## 4. Hand off
 
 ```sh
 python "$P" story.md --promote breaks --fixed private/story.fixed.md \
@@ -66,4 +103,4 @@ Scene IDs `S001…` and frame IDs `F001…` follow reading order. When the manus
 python -m unittest discover -s .agents/skills/manuscript-preprocessor/scripts
 ```
 
-The tests use synthetic text only. They check the repairs, unchanged line numbers, refusals, Studio's heading pattern for drift and, when Node is installed, that Studio's `web/manuscript.js` rebuilds the expected outline from the project.
+The tests use synthetic text only. They check the repairs, the splitter’s cues, conversation guard, overrides and length limit, unchanged line numbers, refusals, Studio's heading pattern for drift and, when Node is installed, that Studio's `web/manuscript.js` rebuilds the expected outline from the project.

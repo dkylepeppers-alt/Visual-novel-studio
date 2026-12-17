@@ -172,12 +172,12 @@ def looks_like_heading(lines, i):
     return len(js_trim(lines[i])) <= 80 and not js_trim(prev) and not re.search(r"\s#\w", lines[i])
 
 
-def settle_levels(headings, scene_level, chapter_level):
+def settle_levels(headings, scene_level, chapter_level, nest=False):
     """Give promoted lines a level and choose the scene level."""
     known = [h["level"] for h in headings if h["level"]]
     deepest = max(known) if known else None
     has_chapters = any(h.get("kind") == "chapter" for h in headings)
-    has_scenes = any(h.get("kind") == "scene" for h in headings)
+    has_scenes = nest or any(h.get("kind") == "scene" for h in headings)
     if scene_level is None:
         if has_scenes:
             # Promoted scene markers nest under the headings already present.
@@ -282,12 +282,194 @@ def outline_overrides(lines, scene_level, first_file=True):
     return overrides
 
 
-def build(text: str, name: str, scene_level=None, chapter_level=1, promote=(), long_words=4000, title=None):
+# ---------------------------------------------------------------- scene splitting
+DENSITY = {  # threshold, minimum words, maximum words per scene
+    "sparse": (4.0, 800, 5000),
+    "balanced": (3.0, 400, 2500),
+    "detailed": (2.0, 200, 1200),
+}
+STRONG_TIME = re.compile(
+    r"^(?:the\s+(?:next|following)\s+(?:morning|day|evening|night|afternoon|week|month|year)"
+    r"|(?:later|early|late)\s+(?:that|the\s+next)\s+\w+"
+    r"|(?:hours|days|weeks|months|years|minutes)\s+later"
+    r"|(?:an?|one|two|three|four|five|six|several|a\s+few)\s+(?:hours?|days?|weeks?|months?|years?)\s+(?:later|after|passed|went\s+by)"
+    r"|that\s+(?:night|evening|afternoon|morning)|(?:the\s+)?morning\s+came|(?:at\s+)?(?:dawn|dusk|daybreak|sunrise|sunset|midnight)\b"
+    r"|meanwhile|elsewhere|by\s+the\s+time|when\s+(?:she|he|they|i|we)\s+(?:woke|awoke|returned|arrived)"
+    r"|(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)", re.I)
+SOFT_TIME = re.compile(r"^(?:later|afterward|afterwards|soon|eventually|the\s+rest\s+of\s+the|by\s+(?:morning|noon|evening|nightfall))\b", re.I)
+PLACE = re.compile(
+    r"^(?:back\s+(?:at|in|on|home)|across\s+(?:town|the\s+city|the\s+street)|on\s+the\s+other\s+side"
+    r"|(?:at|in|inside|outside)\s+the\s+[a-z]+(?:\s+[a-z]+)?\s*[,.]|(?:outside|inside|upstairs|downstairs),)", re.I)
+DIALOGUE = re.compile(r"[\"“”«»„「」]|^\s*[—–]\s*\S")
+# Mid-sentence capitals identify names; any capitalized occurrence of a known
+# name, sentence starts included, then counts toward a paragraph's cast.
+NAME = re.compile(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b")
+ANY_NAME = re.compile(r"\b([A-Z][a-z]{2,})\b")
+NOT_NAMES = {"The", "And", "But", "She", "Her", "His", "They", "Then", "When", "What", "This", "That", "There", "Mrs", "Miss",
+             "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "God", "Sir", "Lord", "Lady"}
+
+
+def paragraphs_in(lines, first, last):
+    """Blank-line separated paragraphs in lines[first-1:last] as dicts."""
+    out, cur = [], None
+    for n in range(first, last + 1):
+        text = lines[n - 1]
+        if not text.strip():
+            cur = None
+            continue
+        if cur is None:
+            cur = {"start": n, "end": n, "text": []}
+            out.append(cur)
+        cur["end"] = n
+        cur["text"].append(text)
+    for para in out:
+        body = " ".join(para.pop("text"))
+        para["body"] = body.strip()
+        para["words"] = len(WORD.findall(body))
+        para["break"] = bool(OUTLINE_BREAK.match(js_trim(body)))
+        para["dialogue"] = bool(DIALOGUE.search(body))
+        para["names"] = {m for m in ANY_NAME.findall(body) if m not in NOT_NAMES}
+    return out
+
+
+def opener(body: str) -> str:
+    return re.sub(r"^[\s\"“'‘(*_—–-]+", "", body)
+
+
+def boundary_score(paras, i, known_names):
+    """Score the gap before paras[i]. Higher means a likelier scene change."""
+    para, prev = paras[i], paras[i - 1]
+    head, score, why = opener(para["body"]), 0.0, []
+    if prev["break"]:
+        score += 5; why.append("scene break marker")
+    if STRONG_TIME.match(head):
+        score += 3; why.append("time jump: " + " ".join(head.split()[:4]))
+    elif SOFT_TIME.match(head):
+        score += 1.5; why.append("time cue: " + " ".join(head.split()[:3]))
+    if PLACE.match(head):
+        score += 2; why.append("place cue: " + " ".join(head.split()[:4]))
+    before = set().union(*(p["names"] for p in paras[max(0, i - 3):i])) & known_names
+    after = set().union(*(p["names"] for p in paras[i:i + 3])) & known_names
+    if before and after:
+        overlap = len(before & after) / len(before | after)
+        if overlap == 0:
+            score += 2; why.append("cast changes to " + ", ".join(sorted(after)[:3]))
+        elif overlap < 0.34:
+            score += 1; why.append("cast shifts")
+    if prev["dialogue"] and para["dialogue"]:
+        score -= 2; why.append("inside a conversation")
+    return score, why
+
+
+def scene_title(body: str) -> str:
+    text = re.sub(r"[*_`#>]", "", opener(body))
+    sentence = re.split(r"(?<=[.!?…])\s", text, maxsplit=1)[0].strip(" \"”'’")
+    if len(sentence) <= 40:
+        return sentence.rstrip(".,;:") or "Scene"
+    cut = sentence[:40].rsplit(" ", 1)[0]
+    return cut.rstrip(".,;:—–-") + "…"
+
+
+def propose_splits(lines, level, density="balanced", force=(), refuse=()):
+    """Propose scene headings inside sections that have none below `level`.
+
+    Returns {blank_line_number: heading dict}. Each heading replaces the blank
+    line just above the paragraph that opens the new scene, so no line number
+    changes. Forced and refused lines name that paragraph's first line."""
+    threshold, low, high = DENSITY[density]
+    force, refuse = set(force), set(refuse)
+    counts, mid = {}, set()
+    for text in lines:
+        if STUDIO_HEADING.match(text):
+            continue
+        mid.update(NAME.findall(text))
+        for name in ANY_NAME.findall(text):
+            counts[name] = counts.get(name, 0) + 1
+    known = {n for n, c in counts.items() if c >= 2 and n in mid and n not in NOT_NAMES}
+    bounds = [i + 1 for i, t in enumerate(lines) if STUDIO_HEADING.match(t)]
+    edges = [0] + bounds + [len(lines) + 1]
+    found = {}
+    for a, b in zip(edges, edges[1:]):
+        paras = paragraphs_in(lines, a + 1, b - 1)
+        if len(paras) < 2:
+            continue
+        scored = [(0.0, [])] + [boundary_score(paras, i, known) for i in range(1, len(paras))]
+        words = [p["words"] for p in paras]
+        cuts = {}
+        since, total = words[0], sum(words)
+        for i in range(1, len(paras)):
+            start = paras[i]["start"]
+            score, why = scored[i]
+            if start in refuse or paras[i]["break"]:
+                since += words[i]
+                continue
+            if start in force:
+                cuts[i] = (99.0, ["requested"])
+                since = 0
+            elif paras[i - 1]["break"] or (score >= threshold and since >= (low // 4 if score >= threshold + 2 else low)
+                                             and total - sum(words[:i]) >= low // 4):
+                # An author's break marker always splits. A strong cue may
+                # open a short scene; a weak one needs the minimum length.
+                cuts[i] = (score, why)
+                since = 0
+            since += words[i]
+
+        def fill(lo, hi):
+            # Split any scene still over the maximum at its best gap.
+            size = sum(words[lo:hi])
+            if size <= high:
+                return
+            best = None
+            for i in range(lo + 1, hi):
+                left, right = sum(words[lo:i]), sum(words[i:hi])
+                if paras[i]["start"] in refuse or paras[i]["break"] or min(left, right) < low // 2:
+                    continue
+                score, why = scored[i]
+                key = (score, -abs(left - right))
+                if best is None or key > best[0]:
+                    best = (key, i, why)
+            if best:
+                cuts[best[1]] = (best[0][0], best[2] + [f"scene over {high} words"])
+                fill(lo, best[1])
+                fill(best[1], hi)
+
+        marks = [0] + sorted(cuts) + [len(paras)]
+        for lo, hi in zip(marks, marks[1:]):
+            fill(lo, hi)
+        for i, (score, why) in sorted(cuts.items()):
+            para = paras[i]
+            if para["start"] - 1 < 1 or lines[para["start"] - 2].strip():
+                continue
+            found[para["start"] - 1] = {"line": para["start"] - 1, "level": level, "title": scene_title(para["body"]),
+                                        "raw_title": None, "repair": "auto-split", "score": round(score, 1),
+                                        "reasons": why or ["length"], "opens": para["start"]}
+    return found
+
+
+def apply_lines(text: str, replace: dict) -> str:
+    parts = re.split(r"(\r\n|\r|\n)", text)
+    for n, value in replace.items():
+        parts[(n - 1) * 2] = value
+    return "".join(parts)
+
+
+def build(text: str, name: str, scene_level=None, chapter_level=1, promote=(), long_words=4000, title=None,
+          split=None, split_at=(), keep_together=()):
     lines = lines_of(text)
     headings, findings = scan(lines, set(promote))
-    level = settle_levels(headings, scene_level, chapter_level)
+    level = settle_levels(headings, scene_level, chapter_level, nest=bool(split))
     fixed = repaired_text(text, headings)
     flines = lines_of(fixed)
+    if split:
+        added = propose_splits(flines, level, split, split_at, keep_together)
+        for h in added.values():
+            findings.append({"severity": "info", "code": "auto-scene", "line": h["opens"],
+                             "message": f"Proposed scene “{h['title']}” (score {h['score']}): {'; '.join(h['reasons'])}.",
+                             "fix": "#" * level + " " + h["title"]})
+        headings.extend(added.values())
+        findings = [f for f in findings if f["code"] != "scene-break"]
+        fixed = apply_lines(fixed, {n: "#" * h["level"] + " " + h["title"] for n, h in added.items()})
+        flines = lines_of(fixed)
     frames = studio_frames(flines)
     stack, outline, scenes = [], [], []
     by_line = {h["line"]: h for h in headings}
@@ -300,7 +482,8 @@ def build(text: str, name: str, scene_level=None, chapter_level=1, promote=(), l
         h["path"] = [s["title"] for s in stack]
         h["role"] = "chapter" if h["level"] < level else "scene"
         stack.append(h)
-        outline.append({k: h[k] for k in ("line", "level", "role", "title", "path")} | ({"repair": h["repair"]} if h.get("repair") else {}))
+        outline.append({k: h[k] for k in ("line", "level", "role", "title", "path")} | ({"repair": h["repair"]} if h.get("repair") else {})
+                       | ({"score": h["score"], "reasons": h["reasons"]} if h.get("repair") == "auto-split" else {}))
     heading_lines = sorted(by_line)
     for k, f in enumerate(frames, 1):
         a, b = f["source_lines"]
@@ -427,6 +610,9 @@ def main(argv=None):
     ap.add_argument("--scene-level", type=int, choices=range(1, 7), help="heading level that starts a scene (default: deepest used)")
     ap.add_argument("--chapter-level", type=int, choices=range(1, 7), default=1, help="level for promoted chapter labels (default 1)")
     ap.add_argument("--promote", default="", help="comma list of bold,labels,breaks to turn into headings in the repaired copy")
+    ap.add_argument("--split", choices=sorted(DENSITY), help="propose likely scene breaks at this density and add them to the repaired copy")
+    ap.add_argument("--split-at", default="", help="comma list of paragraph first lines that must start a scene (with --split)")
+    ap.add_argument("--keep-together", default="", help="comma list of paragraph first lines that must not start a scene (with --split)")
     ap.add_argument("--long-words", type=int, default=4000, help="report scenes longer than this")
     ap.add_argument("--title", help="project title (default: first # heading, else file name)")
     ap.add_argument("--report", type=Path, help="write the Markdown report here instead of stdout")
@@ -452,7 +638,15 @@ def main(argv=None):
     if not text.strip():
         print("The manuscript is empty.", file=sys.stderr)
         return 2
-    manifest, project, fixed = build(text, a.manuscript.name, a.scene_level, a.chapter_level, promote, a.long_words, a.title)
+    try:
+        split_at = [int(x) for x in a.split_at.split(",") if x.strip()]
+        keep = [int(x) for x in a.keep_together.split(",") if x.strip()]
+    except ValueError:
+        ap.error("--split-at and --keep-together take line numbers")
+    if (split_at or keep) and not a.split:
+        ap.error("--split-at and --keep-together need --split")
+    manifest, project, fixed = build(text, a.manuscript.name, a.scene_level, a.chapter_level, promote, a.long_words,
+                                     a.title, a.split, split_at, keep)
     try:
         if a.manifest:
             write(a.manifest, json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", a.manuscript, a.force)

@@ -110,6 +110,71 @@ class Detects(unittest.TestCase):
         self.assertEqual(result["scenes"], [1, 3, 11, 15, 19, 23])
 
 
+FILLER = "The lamps swayed and the gulls argued over scraps near the pilings below the old harbor wall. " * 6
+STORY = "\n\n".join([
+    "# Chapter One",
+    "Mara Quill stepped off the ferry. Mara looked for Tobin. " + FILLER,
+    "“You came,” Tobin said to Mara.",
+    "“Where else?” Mara asked Tobin.",
+    "Meanwhile, across the bay, Reyes studied the charts with Halloran. " + FILLER,
+    "Halloran poured the rum and Reyes drank. " + FILLER,
+    "***",
+    "Mara walked the cliff path with Tobin. " + FILLER,
+    "Tobin pointed at the lighthouse for Mara. " + FILLER,
+    "Later, Tobin said, “Look.”",
+    "“I see it,” Mara said.",
+]) + "\n"
+
+
+class Splits(unittest.TestCase):
+    def test_cues_breaks_and_conversations(self):
+        m, project, fixed = pp.build(STORY, "s.md", split="detailed")
+        self.assertEqual(len(pp.lines_of(fixed)), len(pp.lines_of(STORY)))
+        auto = [h for h in m["outline"] if h.get("repair") == "auto-split"]
+        self.assertEqual([h["title"] for h in auto], ["Meanwhile, across the bay, Reyes…", "Mara walked the cliff path with Tobin"])
+        self.assertEqual(m["scene_level"], 2)
+        self.assertTrue(all(fixed.split("\n")[h["line"] - 1].startswith("## ") for h in auto))
+        self.assertIn("scene break marker", auto[1]["reasons"])
+        self.assertIn("cast changes to Halloran, Reyes", auto[0]["reasons"])
+        # No split inside the closing exchange, and none inside the opening one.
+        self.assertEqual(len(project["frames"]), 3)
+        self.assertNotIn("scene-break", [c for _, c in codes(m)])
+        self.assertEqual(pp.build(STORY, "s.md")[2], STORY)
+
+    def test_manual_overrides(self):
+        lines = pp.lines_of(STORY)
+        meanwhile = next(i + 1 for i, t in enumerate(lines) if t.startswith("Meanwhile"))
+        later = next(i + 1 for i, t in enumerate(lines) if t.startswith("Later"))
+        m, project, _ = pp.build(STORY, "s.md", split="detailed", split_at=[later], keep_together=[meanwhile])
+        titles = [h["title"] for h in m["outline"] if h.get("repair") == "auto-split"]
+        self.assertEqual(titles, ["Mara walked the cliff path with Tobin", "Later, Tobin said, “Look"])
+
+    def test_long_scene_is_divided(self):
+        text = "# One\n\n" + "\n\n".join("Paragraph %d. %s" % (i, FILLER) for i in range(30)) + "\n"
+        m, _, fixed = pp.build(text, "x.md", split="balanced")
+        self.assertTrue(all(s["words"] <= 2500 for s in m["scenes"]), [s["words"] for s in m["scenes"]])
+        self.assertGreater(len(m["scenes"]), 1)
+        self.assertEqual(len(pp.lines_of(fixed)), len(pp.lines_of(text)))
+
+    @unittest.skipUnless(shutil.which("node"), "node is required for the Studio outline check")
+    def test_split_project_outline(self):
+        _, project, _ = pp.build(STORY, "s.md", split="detailed")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.json"
+            path.write_text(json.dumps(project))
+            script = (
+                "import {structure} from %s\n"
+                "import {readFileSync} from 'node:fs'\n"
+                "const q=JSON.parse(readFileSync(process.argv[1],'utf8'))\n"
+                "const s=await structure(q.manuscript,q.structure)\n"
+                "console.log(JSON.stringify([s.chapters.length,s.scenes.length]))\n"
+            ) % json.dumps((WEB / "manuscript.js").as_uri())
+            out = subprocess.run(["node", "--input-type=module", "-e", script, str(path)], check=True, capture_output=True, text=True).stdout
+        # The *** line is also a divider in Studio's outline, next to the new heading.
+        self.assertEqual(json.loads(out)[0], 1)
+        self.assertGreaterEqual(json.loads(out)[1], 3)
+
+
 class Cli(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, str(Path(pp.__file__)), *args], capture_output=True, text=True)
@@ -134,6 +199,9 @@ class Cli(unittest.TestCase):
             self.assertFalse((ROOT / "leak.md").exists())
             clean = t / "fixed-run"
             self.assertEqual(self.run_cli(str(t / "f.md"), "--promote", "labels", "--fixed", str(clean)).returncode, 0)
+            self.assertEqual(self.run_cli(str(src), "--split-at", "5").returncode, 2)
+            r = self.run_cli(str(src), "--split", "detailed", "--split-at", "x")
+            self.assertEqual(r.returncode, 2)
             (t / "bad.md").write_bytes(b"\xff")
             self.assertEqual(self.run_cli(str(t / "bad.md")).returncode, 2)
 
