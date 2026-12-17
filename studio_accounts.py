@@ -28,6 +28,35 @@ def cached_codex_models():
         return []
 
 
+CLAUDE_ALIASES = ["sonnet", "opus", "haiku"]
+
+
+def cached_claude_models():
+    """Model IDs from Claude Code's account catalog cache, newest file first, in catalog order."""
+    home = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home()/".claude")
+    try:
+        files = sorted((p for p in (home/"cache"/"model-catalog").glob("*-cc.json")),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    for path in files:
+        try:
+            if path.stat().st_size > 8_000_000:
+                continue
+            rows = json.loads(path.read_bytes())["catalog"]["config"]["models"]
+            models = []
+            for row in rows:
+                model = row.get("id") if isinstance(row, dict) else None
+                if (isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", model)
+                        and model not in models):
+                    models.append(model)
+            if models:
+                return models
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            continue
+    return []
+
+
 def cli_environment():
     env = {k:v for k,v in os.environ.items() if k in {
         "HOME","PATH","USER","LANG","TMPDIR","CODEX_HOME","CLAUDE_CONFIG_DIR",
@@ -66,8 +95,12 @@ def check_account(name):
             status = None
         if not isinstance(status,dict) or not status.get("loggedIn") or status.get("authMethod") != "claude.ai":
             raise HTTPException(422, "Sign in to Claude Code with your Claude account and retry.")
-        models = ["sonnet","opus","haiku"]
-        note = "Claude Code reports an account login. Suggestions are CLI aliases."
+        models = cached_claude_models()
+        if models:
+            note = "Claude Code reports an account login. Model suggestions use its local catalog cache."
+        else:
+            models = CLAUDE_ALIASES
+            note = "Claude Code reports an account login. No catalog cache found, so suggestions are CLI aliases."
     else:
         clean = re.sub(r"\x1b\[[0-9;]*m", "", output)
         models = sorted({match.group(0) for line in clean.splitlines()

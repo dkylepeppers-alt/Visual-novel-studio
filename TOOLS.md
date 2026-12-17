@@ -21,7 +21,7 @@ This follows the [Marinara connection pattern](https://github.com/Pasta-Devs/Mar
 | Text profile | Terminal sign-in | What Test connection checks |
 | --- | --- | --- |
 | ChatGPT | `codex login` | `codex login status` must identify ChatGPT. Suggestions use the local Codex model cache when available. |
-| Claude | `claude auth login` | `claude auth status` must report a Claude account. Sonnet, Opus and Haiku are aliases, not verified entitlements. |
+| Claude | `claude auth login` | `claude auth status` must report a Claude account. Suggestions use the model IDs in Claude Code's local catalog cache (`~/.claude/cache/model-catalog`, or `$CLAUDE_CONFIG_DIR`) when available, otherwise the Sonnet, Opus and Haiku aliases. Neither verifies entitlements. |
 | Grok | `grok login` | `grok models` must return model IDs. This checks the catalog only. |
 
 No account test sends a chat message. Analysis and prompt drafting invoke the selected signed-in CLI with a temporary working directory. Use a trusted installation and user configuration. CLI model IDs are optional. Grok output may include a startup banner before its JSON reply. The CLI controls its sampling and output limits. CLI availability and account access depend on the installed versions and platform. Models may also be entered manually. Sessions are distinct from the separately billed API profiles.

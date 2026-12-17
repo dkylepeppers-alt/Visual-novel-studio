@@ -134,7 +134,14 @@ def settings_check(base,home):
         result.stderr=b"Logged in using API key"
         check("chatgpt",422)
         result.stdout=b'{"loggedIn":true,"authMethod":"claude.ai","email":"demo-secret"}'
-        assert "sonnet" in check("claude")["models"]
+        with patch.dict(os.environ,CLAUDE_CONFIG_DIR=home):
+            assert check("claude")["models"]==["sonnet","opus","haiku"]
+            catalog=Path(home)/"cache"/"model-catalog"
+            catalog.mkdir(parents=True)
+            (catalog/"demo-cc.badges.json").write_text('{"catalog":{"config":{"models":[{"id":"badge-only"}]}}}')
+            (catalog/"demo-cc.json").write_text('{"catalog":{"config":{"models":[{"id":"demo-large"},{"id":"demo-small"},{"id":"bad id"},{"id":"demo-large"}]}}}')
+            data=check("claude")
+            assert data["models"]==["demo-large","demo-small"] and "catalog cache" in data["note"]
         result.stdout=b'{"loggedIn":true,"authMethod":"api_key"}'
         check("claude",422)
         result.stdout=b'| grok-test |\n| grok-hidden | unavailable'
