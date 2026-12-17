@@ -22,6 +22,8 @@ const corrected=await structure(text,initial,{P000003:'paragraph'})
 assert.equal(corrected.scenes.length,2)
 assert.deepEqual(corrected.passages.map(p=>p.id),initial.passages.map(p=>p.id))
 assert.deepEqual(await structure(text,corrected,{P000003:'auto'}),initial)
+assert.deepEqual((await structure('Other text',corrected)).overrides,{})
+assert.deepEqual((await revise(text,corrected,updated)).overrides,corrected.overrides)
 const repeated='Wait.\n\nWait.'
 const old=await structure(repeated)
 const changed=await revise(repeated,old,'Wait.')

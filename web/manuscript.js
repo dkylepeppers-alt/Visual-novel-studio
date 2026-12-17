@@ -107,8 +107,11 @@ export async function structure(text,input={},changes={}){
  }
  const original=combine(files),next={P:0},revisions=[]
  let previous=[],oldText='',result
+ // A third-party editor may replace manuscript without updating the index.
+ // Never transfer a manual decision by numeric position to unrelated text.
+ const stale=input.sha256!=null&&input.sha256!==await digest(text)
  const rules={}
- for(const [id,value] of Object.entries({...overrides,...changes})){
+ for(const [id,value] of Object.entries({...(stale?{}:overrides),...changes})){
   if(/^P\d+$/.test(id)&&['chapter','scene','paragraph'].includes(value))rules[id]=value
  }
  const versions=[...history]
@@ -128,5 +131,5 @@ export async function structure(text,input={},changes={}){
 }
 
 export function revise(oldText,data,text){
- return structure(text,{...data,history:[...data.history,{text:oldText,sha256:data.sha256}]})
+ return structure(text,{...data,sha256:undefined,history:[...data.history,{text:oldText,sha256:data.sha256}]})
 }

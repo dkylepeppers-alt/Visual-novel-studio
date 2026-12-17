@@ -277,7 +277,7 @@ function draw(){
    ${outline()}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
     ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
     ${btn('saveAnalysis','Save analysis')}</section>
-   <details class=outline><summary>Scene index</summary>
+   <details class=outline id=sceneIndex><summary>Scene index</summary>
    ${p.frames.map(x=>btn('edit',x.id+' · '+x.title,x.id)).join('')||'No scenes yet.'}</details>
    <div class="reader source">${esc(p.manuscript)}</div>`
  }
@@ -364,7 +364,7 @@ async function install(q){
  q.key=uid();q.rev=0
  await save(q,media);view='Storyboard';idx=0
 }
-const heading=/^ {0,3}#{1,6}[ \t]+(.+?)\s*$/
+const heading=/^\uFEFF? {0,3}#{1,6}[ \t]+(.+?)\s*$/
 function passages(){
  const mode=$('#split').value,groups=[]
  let group,title=''
