@@ -5,6 +5,52 @@ const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label clas
 const uid=()=>crypto.randomUUID()
 const views=['Library','Reader','Storyboard','Scenes','References','Queue','History','Diagnostics','Settings']
 let db,p,view='Library',idx=0,books=[],timer,dirty=false
+// The launch secret stays in this tab, outside IndexedDB and project exports.
+let server=null
+function diskLink(){
+ return JSON.parse(sessionStorage.getItem('vns.disk.'+p.key)||'null')
+}
+function linkDisk(link){
+ sessionStorage.setItem('vns.disk.'+p.key,JSON.stringify(link))
+}
+function launchToken(){
+ if(!['127.0.0.1','localhost'].includes(location.hostname))return
+ const token=new URLSearchParams(location.hash.slice(1)).get('studio')
+ if(token){
+  history.replaceState(null,'',location.pathname+location.search)
+  sessionStorage.setItem('studioToken',token)
+ }
+ return sessionStorage.getItem('studioToken')
+}
+const token=launchToken()
+window.addEventListener('hashchange',()=>{
+ if(location.hash.startsWith('#studio='))location.reload()
+})
+async function api(path,method='GET',body){
+ const response=await fetch('/api/'+path,{method,body,cache:'no-store',redirect:'error',
+  headers:{Authorization:'Bearer '+token}})
+ if(!response.ok){
+  const error=await response.json().catch(()=>null)
+  throw Error(typeof error?.detail==='string'?error.detail:'Disk request failed. Check the local server.')
+ }
+ return response
+}
+async function diskSave(fork){
+ const link=!fork&&diskLink()
+ const data=await exported()
+ if(data.size>server.limit)throw Error('Over the disk snapshot limit. Use Export project.')
+ const response=link?await api('projects/'+link.id+'?revision='+link.revision,'PUT',data)
+                    :await api('projects','POST',data)
+ const saved=await response.json()
+ linkDisk(saved)
+ draw()
+ toast('Saved to disk · revision '+saved.revision)
+}
+async function diskList(){
+ const items=await (await api('projects')).json()
+ $('#diskList').innerHTML=items.map(item=>`<div class=row>${btn('diskOpen','Open copy',item.id)}
+  <span>${esc(item.title)} · v${item.revision} · ${esc(item.id.slice(0,8))}</span></div>`).join('')||'No disk projects yet. Save one from Settings.'
+}
 // Images live in the media store keyed by SHA-256. Projects hold small references only.
 const DATA=/^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$/
 const urls=new Map()
@@ -54,6 +100,13 @@ async function open(){
  db=await request(r)
  db.onversionchange=()=>{db.close();toast('Studio was updated in another tab. Reload this page.')}
  await migrate()
+ if(token){
+  try{
+   const info=await (await api('status')).json()
+   if(info.version===1&&info.configured)server=info
+  }
+  catch{toast('Browser only. Reopen the latest server link to connect.')}
+ }
  await library()
  if('serviceWorker' in navigator){
   const updating=!!navigator.serviceWorker.controller
@@ -194,6 +247,7 @@ function draw(){
  <p id=count aria-live=polite></p><div class=row>${btn('create','Plan scenes','','primary')}${btn('cancel','Cancel')}</div></section>
  <div class=backup>${file('import','Restore project (.json)','.json,application/json')}
  <span>Open a Studio backup or frame list as a new copy. Export from Settings before clearing browser data.</span></div>
+ ${server?`<details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
  <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
  if(view==='Reader')html+=reader()
  if(view==='Storyboard')html+='<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div></article>`)).join('')+'</div>'
@@ -207,6 +261,14 @@ function draw(){
  if(view==='Queue')html+=`<p>${esc(p.provider)} · Local planning only. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+problems(x).join(' · ')+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>Keep credentials outside the browser. Use the companion tools to transfer snapshots to private Git or Drive.</p>${btn('export','Export project','','primary')}</section>`
+ if(view==='Settings'&&server){
+  const link=diskLink()
+  html+=`<section><h2>Local server</h2>
+   <p>Edits stay in this browser until you save a disk revision. ${link?'Linked to '+esc(link.id.slice(0,8))+' · v'+link.revision:'The first save creates a separate project.'}</p>
+   <div class=row>${btn('diskSave',link?'Save revision':'Save to disk','','primary')}${link?btn('diskFork','Save as new project'):''}</div>
+   <small>Server keys</small>SpicyAPI ${server.configured.SPICYAPI_API_KEY?'set':'unset'} · NanoGPT ${server.configured.NANOGPT_API_KEY?'set':'unset'}
+   <p>Disk saves include embedded images. No provider requests are made.</p></section>`
+ }
  $('main').innerHTML=html
 }
 async function imageData(blob){
@@ -268,6 +330,8 @@ function preview(){
  $('#count').textContent=n?n+' draft scene'+(n===1?'':'s'):'Add story text to plan scenes.'
 }
 async function act(action,id,blob){
+ if(action==='diskList')return diskList()
+ if(action==='diskSave'||action==='diskFork')return diskSave(action==='diskFork')
  if(action==='cancel'){$('#create').hidden=true;return}
  if(action==='text'||action==='new'){
   if(action==='text'){
@@ -320,6 +384,11 @@ async function act(action,id,blob){
   if(action==='go'){if(id==='Library')return library();view=id}
   if(action==='open'){p=books.find(b=>b.key===id);view='Reader'}
   if(action==='demo')await install(await (await fetch('./example.json')).json())
+  if(action==='diskOpen'){
+   const response=await api('projects/'+id)
+   await install(await response.json())
+   linkDisk({id,revision:Number(response.headers.get('X-Studio-Revision'))})
+  }
   if(action==='import')await install(JSON.parse(await blob.text()))
   if(action==='create'){
    const story=await (await fetch('./blank.json')).json()
@@ -362,7 +431,7 @@ async function act(action,id,blob){
  if(p)await hydrate(images(p))
  draw()
  if(action==='read')document.querySelectorAll('.reader article')[idx].scrollIntoView({block:'center'})
- else if(['create','import','demo','go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
+ else if(['create','import','diskOpen','demo','go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
 }
 // Actions run one at a time in arrival order. Dropping one while a save was running
 // left the scene picker on a different frame from the editor.

@@ -162,3 +162,8 @@ with sync_playwright() as pw:
     assert not errors,errors
     print('PASS mobile, storage, retry, queue, history, stale write, offline, migration, export round trip')
     b.close()
+
+# Run the same mobile user flow against the optional local server in a fresh browser.
+import backend
+backend.check()
+backend.browser_check()

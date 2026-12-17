@@ -1,0 +1,223 @@
+"""Local-only Studio snapshots. Start with python studio_server.py."""
+import argparse
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+ROOT = Path(__file__).resolve().parent
+LIMIT = 128 * 1024 * 1024
+
+
+def invalid_number(value):
+    raise ValueError(value)
+
+
+def validate(raw):
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_constant=invalid_number)
+        if not isinstance(data, dict) or data.get("format") != "vns/1":
+            raise ValueError
+        if not all(isinstance(data[k], str) for k in ("title", "manuscript")):
+            raise ValueError
+        if not isinstance(data["queue"], list):
+            raise ValueError
+        for key in ("assets", "frames"):
+            rows = data[key]
+            if not isinstance(rows, list):
+                raise ValueError
+            ids = [row["id"] for row in rows]
+            if not all(isinstance(k, str) and k for k in ids) or len(set(ids)) != len(ids):
+                raise ValueError
+        for frame in data["frames"]:
+            if not all(isinstance(frame[k], list) for k in ("source_lines", "inputs")):
+                raise ValueError
+            if not all(isinstance(item["asset"], str) for item in frame["inputs"]):
+                raise ValueError
+            # Mirror the browser's nullish defaults without accepting other falsey values.
+            for field in ("prompt", "notes"):
+                if frame.get(field) is not None and not isinstance(frame[field], str):
+                    raise ValueError
+            takes = frame.get("takes")
+            if takes is not None and (not isinstance(takes, list) or
+                                      not all(isinstance(t["image"], dict) for t in takes)):
+                raise ValueError
+        data["title"].encode()
+        data["manuscript"].encode()
+        return data
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise HTTPException(422, "Expected a valid Studio vns/1 export.") from None
+
+
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class Projects:
+    """SQLite publishes a revision only after its immutable file is complete."""
+
+    def __init__(self, home):
+        self.home = Path(home).expanduser().resolve()
+        if self.home.is_relative_to(ROOT):
+            raise ValueError("Choose a private Studio home outside the repository.")
+        ancestor = self.home
+        while not ancestor.exists():
+            ancestor = ancestor.parent
+        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory = self.home
+        while directory != ancestor:
+            directory = directory.parent
+            sync_directory(directory)
+        with closing(self.connect()) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY, title TEXT, revision INTEGER, digest TEXT)""")
+
+    def connect(self):
+        return sqlite3.connect(self.home / "studio.sqlite3", timeout=10)
+
+    def list(self):
+        with closing(self.connect()) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute(
+                "SELECT id,title,revision FROM projects ORDER BY title COLLATE NOCASE,id")]
+
+    def folder(self, key):
+        return self.home / "projects" / str(key)
+
+    @staticmethod
+    def current(db, key):
+        row = db.execute("SELECT revision,digest FROM projects WHERE id=?", (str(key),)).fetchone()
+        if not row:
+            raise HTTPException(404, "Unknown project.")
+        return row
+
+    def read(self, key):
+        with closing(self.connect()) as db:
+            rev, digest = self.current(db, key)
+        path = self.folder(key) / "revisions" / digest / "project.json"
+        content = path.read_bytes() if path.is_file() else None
+        if content is None or hashlib.sha256(content).hexdigest() != digest:
+            raise HTTPException(409, "Disk revision missing or modified. Save a separate copy.")
+        return rev, content
+
+    def write(self, path, content):
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temp = path.with_name(uuid4().hex + ".tmp")
+        try:
+            with temp.open("xb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+            # Persist the rename and each directory entry up to the private home.
+            # Include existing parents in case a previous attempt failed mid-sync.
+            for directory in path.parents:
+                sync_directory(directory)
+                if directory == self.home:
+                    break
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def save(self, raw, key=None, expected=None):
+        data = validate(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if key is None:
+                key, rev = uuid4(), 0
+                self.write(self.folder(key) / "manuscript/original.md", data["manuscript"].encode())
+            else:
+                rev, current = self.current(db, key)
+                self.read(key)
+                if expected != rev:
+                    raise HTTPException(409, "Disk copy changed. Reopen it or save a separate copy.")
+                if digest == current:
+                    return {"id": str(key), "revision": rev}
+            path = self.folder(key) / "revisions" / digest / "project.json"
+            self.write(path, raw)
+            db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?,?)",
+                       (str(key), data["title"], rev + 1, digest))
+        return {"id": str(key), "revision": rev + 1}
+
+
+async def body(request):
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise HTTPException(415, "Expected JSON.")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > LIMIT:
+            raise HTTPException(413, "Snapshot exceeds 128 MiB. Use Export project instead.")
+        raw.extend(chunk)
+    return raw
+
+
+def create_app(home, token, port):
+    store = Projects(home)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    @app.middleware("http")
+    async def local(request, call_next):
+        host = request.headers.get("host")
+        if host not in hosts or request.headers.get("origin", f"http://{host}") != f"http://{host}":
+            return Response(status_code=403)
+        if request.url.path.startswith("/api/"):
+            auth = request.headers.get("authorization", "").encode()
+            if not secrets.compare_digest(auth, ("Bearer " + token).encode()):
+                return JSONResponse({"detail": "Open the latest startup link to reconnect."}, 401)
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/status")
+    def status():
+        return {"version": 1, "limit": LIMIT, "automatic_spending": False,
+                "configured": {name: bool(os.getenv(name)) for name in
+                               ("SPICYAPI_API_KEY", "NANOGPT_API_KEY")}}
+
+    app.get("/api/projects")(store.list)
+
+    @app.post("/api/projects", status_code=201)
+    async def create(request: Request):
+        return await run_in_threadpool(store.save, await body(request))
+
+    @app.put("/api/projects/{key}")
+    async def update(key: UUID, revision: int, request: Request):
+        return await run_in_threadpool(store.save, await body(request), key, revision)
+
+    @app.get("/api/projects/{key}")
+    def read(key: UUID):
+        revision, content = store.read(key)
+        return Response(bytes(content), media_type="application/json",
+                        headers={"X-Studio-Revision": str(revision)})
+
+    app.mount("/", StaticFiles(directory=ROOT / "web", html=True))
+    return app
+
+
+if __name__ == "__main__":
+    import uvicorn
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--home", default=os.getenv("VNS_HOME", "~/.local/share/visual-novel-studio"))
+    args = parser.parse_args()
+    os.umask(0o077)
+    secret = secrets.token_urlsafe(32)
+    application = create_app(args.home, secret, args.port)
+    print(f"Open http://127.0.0.1:{args.port}/#studio={secret}", flush=True)
+    uvicorn.run(application, host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False)
