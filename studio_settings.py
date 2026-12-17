@@ -23,6 +23,16 @@ BUILTINS = {
 CUSTOM = ("custom_text", "custom_image")
 NAMES = (*BUILTINS, *CUSTOM)
 SEEDREAM = "bytedance/seedream-5.5/"
+KINDS = {
+    "text": {"nano", "openai", "anthropic", "xai", "custom_text", "chatgpt", "claude", "grok"},
+    "image": {"spicy", "nano", "openai", "xai", "custom_image"},
+}
+# Providers that publish separate catalogs per model type. Others use /models and are filtered.
+CATALOG_PATHS = {("nano", "image"): "/image-models", ("xai", "text"): "/language-models",
+                 ("xai", "image"): "/image-generation-models"}
+OPENAI_IMAGE = re.compile(r"(?:^|[/-])(?:dall-e|gpt-image|chatgpt-image)", re.I)
+OPENAI_NOT_TEXT = re.compile(r"embed|tts|whisper|transcri|moderation|realtime|audio|speech|sora|dall-e|image"
+                             r"|^(?:babbage|davinci)", re.I)
 
 
 class Strict(BaseModel):
@@ -174,21 +184,52 @@ class Preferences:
             self.write(self.file, seal(new.model_dump_json().encode()))
             return new.public()
 
-    def discover(self, name, revision):
+    def discover(self, name, revision, kind=None):
         if name not in NAMES and name not in COMMANDS:
             raise HTTPException(404, "Unknown provider.")
+        kind = kind or ("text" if name in KINDS["text"] else "image")
+        if name not in KINDS.get(kind, ()):
+            raise HTTPException(422, f"This provider has no {kind} models.")
         settings = self.read()
         if revision != settings.revision:
             raise HTTPException(409, "Reopen settings before testing the connection.")
         if name in COMMANDS:
-            return check_account(name)
+            return dict(check_account(name), kind=kind)
         base, key, _ = settings.credentials(name)
         if not base or (not key and name in BUILTINS):
             raise HTTPException(422, "Save the endpoint and provider key before testing.")
-        return catalog(name, base, key)
+        return catalog(name, base, key, kind)
 
 
-def catalog(name, base, key):
+def row_kinds(row):
+    """Model types a catalog row declares, or None when it carries no type metadata."""
+    arch = row.get("architecture") if isinstance(row.get("architecture"), dict) else {}
+    out = row.get("output_modalities", arch.get("output_modalities"))
+    if not isinstance(out, list):
+        modality = row.get("modality", arch.get("modality"))
+        out = modality.split("->")[-1].split("+") if isinstance(modality, str) and "->" in modality else None
+    if isinstance(out, list):
+        return {kind for kind in KINDS if kind in out}
+    kind = row.get("type")
+    if kind in ("image", "images", "image-generation", "text-to-image"):
+        return {"image"}
+    if kind in ("chat", "text", "language", "completion", "llm"):
+        return {"text"}
+    return None
+
+
+def matches(name, row, model, kind):
+    kinds = row_kinds(row)
+    if kinds is not None:
+        return kind in kinds
+    if name == "openai":
+        return bool(OPENAI_IMAGE.search(model)) if kind == "image" else not OPENAI_NOT_TEXT.search(model)
+    if name == "anthropic":
+        return kind == "text"
+    return True  # Custom endpoints without type metadata cannot be told apart.
+
+
+def catalog(name, base, key, kind="text"):
     """Only GET the configured catalog. Never follow redirects or return upstream errors."""
     url = urlsplit(base)
     headers = {"Accept":"application/json"}
@@ -198,7 +239,7 @@ def catalog(name, base, key):
         headers["Authorization"] = "Bearer " + key
     connection = HTTPSConnection(url.hostname, url.port, timeout=12)
     try:
-        connection.request("GET", url.path + "/models", headers=headers)
+        connection.request("GET", url.path + CATALOG_PATHS.get((name, kind), "/models"), headers=headers)
         response = connection.getresponse()
         if response.status != 200:
             raise HTTPException(502, f"Model listing returned HTTP {response.status}. Check endpoint and access.")
@@ -208,7 +249,7 @@ def catalog(name, base, key):
         payload = json.loads(raw)
         rows = payload["data"] if "data" in payload else payload
         if isinstance(rows, dict):
-            rows = rows.get("items")
+            rows = rows.get("items", rows.get("models"))
         if not isinstance(rows, list):
             raise ValueError
         models = set()
@@ -218,9 +259,10 @@ def catalog(name, base, key):
             if name=="spicy" and (row.get("enabled") is not True or row.get("available") is not True):
                 continue
             model = row.get("model" if name=="spicy" else "id")
-            if isinstance(model,str) and 0<len(model)<=256 and model.isprintable() and not (key and key in model):
+            if (isinstance(model,str) and 0<len(model)<=256 and model.isprintable() and not (key and key in model)
+                    and matches(name, row, model, kind)):
                 models.add(model)
-        return {"models": sorted(models), "provider": name,
+        return {"models": sorted(models), "provider": name, "kind": kind,
                 "note": "Catalog reached. A public listing does not verify billing or generation access."}
     except (OSError, TransportError, ValueError, TypeError, RecursionError):
         raise HTTPException(502, "Could not read model list. Check HTTPS, network and provider format.") from None

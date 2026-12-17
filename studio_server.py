@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+from typing import Literal
 from uuid import UUID, uuid4
 
 from studio_settings import Preferences
@@ -205,8 +206,8 @@ def create_app(home, token, port):
         return await run_in_threadpool(preferences.update, await body(request, 65536))
 
     @app.post("/api/settings/{name}/models")
-    def discover(name: str, revision: int):
-        return preferences.discover(name, revision)
+    def discover(name: str, revision: int, kind: Literal["text", "image"] | None = None):
+        return preferences.discover(name, revision, kind)
 
     app.get("/api/projects")(store.list)
 

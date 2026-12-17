@@ -8,6 +8,7 @@ const login={chatgpt:'codex login',claude:'claude auth login',grok:'grok login'}
 const textProviders=['chatgpt','claude','grok','nano','openai','anthropic','xai','custom_text']
 const imageProviders=['spicy','nano','openai','xai','custom_image']
 const tasks={analysis:'Manuscript analysis',prompts:'Prompt writing',references:'Reference images',scenes:'Scene illustrations'}
+const kindOf=task=>['analysis','prompts'].includes(task)?'text':'image'
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const choices=(items,selected)=>items.map(id=>`<option value="${id}" ${id===selected?'selected':''}>${profiles[id]||id}</option>`).join('')
 const number=(key,label,value,min,max,step=1)=>`<label>${label}<input name="${key}" type=number value="${value}" min="${min}" max="${max}" step="${step}" required></label>`
@@ -55,9 +56,9 @@ export async function showProviders(api){
   <p>Save changes first. A test checks the CLI session or fetches a model list. It sends no story or generation request.</p>
   <div id=catalog></div>
   </div>
-  <div data-pane=Text><p>Load models from a saved connection or enter a model ID. CLI defaults apply when no model is specified.</p>
+  <div data-pane=Text><p>Load models lists text models only, or enter a model ID. CLI defaults apply when no model is specified.</p>
   ${task('analysis',d.analysis)}${task('prompts',d.prompts)}</div>
-  <div data-pane=Images><p>Use a model ID supported by your provider. NanoGPT’s text catalog may omit image models.</p>
+  <div data-pane=Images><p>Load models lists image models only. Use a model ID supported by your provider.</p>
   ${task('references',d.references)}${task('scenes',d.scenes)}
   <section><h3>Reference defaults</h3>
   ${select('face','Facial framing',['head and bare shoulders','head and shoulders','close-up'],d.face)}
@@ -83,11 +84,12 @@ export async function showProviders(api){
  }
  function suggest(name){
   const provider=input(name+'_provider').value
-  const models=catalogs.get(provider)?.models||[]
+  const key=provider+':'+kindOf(name)
+  const models=catalogs.get(key)?.models||[]
   const picker=find('#'+name+'_list')
   const id=input(name+'_model').value
   picker.disabled=!models.length
-  const hint=models.length?'Choose a model':catalogs.has(provider)?'No models returned':'Load models first'
+  const hint=models.length?'Choose a model':catalogs.has(key)?'No '+kindOf(name)+' models returned':'Load models first'
   picker.replaceChildren(new Option(hint,''),...models.map(x=>new Option(x,x)))
   picker.value=models.includes(id)?id:''
   picker.options[0].disabled=true
@@ -95,16 +97,18 @@ export async function showProviders(api){
  function showConnection(){
   current=input('connection').value
   for(const item of dialog.querySelectorAll('[data-profile]'))item.hidden=item.dataset.profile!==current
-  const data=catalogs.get(current)
   const catalog=find('#catalog')
   catalog.textContent=''
-  if(data){
+  for(const kind of ['text','image']){
+   const data=catalogs.get(current+':'+kind)
+   if(!data)continue
    const details=document.createElement('details'),summary=document.createElement('summary')
-   summary.textContent=data.models.length+' model suggestions'
+   summary.textContent=data.models.length+' '+kind+' model suggestions'
    const list=document.createElement('pre')
    list.textContent=data.models.join('\n')
    details.append(summary,list)
-   catalog.append(data.note,details)
+   if(!catalog.childNodes.length)catalog.append(data.note)
+   catalog.append(details)
   }
  }
  function collect(){
@@ -183,18 +187,20 @@ export async function showProviders(api){
        (base&&base.value.trim()!==state.profiles[provider].base))
      throw Error('Save connection changes first.')
     message('Checking…')
-    const data=await (await api('settings/'+provider+'/models?revision='+state.revision,'POST')).json()
-    catalogs.set(data.provider,data)
+    const kind=b.dataset.load?'&kind='+kindOf(b.dataset.load):''
+    const data=await (await api('settings/'+provider+'/models?revision='+state.revision+kind,'POST')).json()
+    catalogs.set(data.provider+':'+data.kind,data)
     showConnection()
     for(const name in tasks)suggest(name)
-    message(data.models.length?data.models.length+' models · '+profiles[data.provider]:'No models returned. Enter a model ID.')
+    message(data.models.length?data.models.length+' '+data.kind+' models · '+profiles[data.provider]:'No '+data.kind+' models returned. Enter a model ID.')
    }else if(b.id==='savePrefs'){
     const payload=collect(),previous=state
     find('.prefScroll').inert=true
     message('Saving…')
     state=await (await api('settings','PUT',new Blob([JSON.stringify(payload)],{type:'application/json'}))).json()
-    for(const name in payload.keys)catalogs.delete(name)
-    for(const name in payload.endpoints)if(payload.endpoints[name]!==previous.profiles[name].base)catalogs.delete(name)
+    const forget=name=>{for(const kind of ['text','image'])catalogs.delete(name+':'+kind)}
+    for(const name in payload.keys)forget(name)
+    for(const name in payload.endpoints)if(payload.endpoints[name]!==previous.profiles[name].base)forget(name)
     dirty=false
     render()
     message('Settings saved')

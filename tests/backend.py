@@ -98,8 +98,8 @@ def settings_check(base,home):
         with patch.dict(payload["endpoints"],custom_text=bad):
             put(422)
 
-    def check(name,status=200):
-        result=call(api+"/"+name+"/models?revision=1",status=status,method="POST")
+    def check(name,status=200,kind=""):
+        result=call(api+"/"+name+"/models?revision=1"+(kind and "&kind="+kind),status=status,method="POST")
         assert b"demo-secret" not in result and b"dummy-key" not in result
         return json.loads(result)
 
@@ -123,12 +123,30 @@ def settings_check(base,home):
                 assert "fiction-model" in check(name)["models"]
             response.read.return_value=b'{"data":{"items":[{"model":"edit","enabled":true,"available":true},{"model":"disabled","enabled":false,"available":true}]}}'
             assert check("spicy")["models"]==["edit"]
+            check("spicy",422,"text")
+            check("anthropic",422,"image")
+            check("nano",422,"video")
+            # Each task type lists only its own models.
+            response.read.return_value=b'{"data":[{"id":"gpt-6"},{"id":"gpt-image-2"},{"id":"dall-e-3"},{"id":"text-embedding-3"},{"id":"tts-1"}]}'
+            assert check("openai",kind="text")["models"]==["gpt-6"]
+            image=check("openai",kind="image")
+            assert image["models"]==["dall-e-3","gpt-image-2"] and image["kind"]=="image"
+            response.read.return_value=b'{"models":[{"id":"grok-imagine","output_modalities":["image"]},{"id":"grok-vision","output_modalities":["text"]}]}'
+            assert check("xai",kind="image")["models"]==["grok-imagine"]
+            connection.request.assert_called_with("GET","/v1/image-generation-models",headers=connection.request.call_args.kwargs["headers"])
+            assert check("xai",kind="text")["models"]==["grok-vision"]
+            connection.request.assert_called_with("GET","/v1/language-models",headers=connection.request.call_args.kwargs["headers"])
+            response.read.return_value=b'{"data":[{"id":"seedream","architecture":{"modality":"text+image->image"}},{"id":"chat","architecture":{"output_modalities":["text"]}}]}'
+            assert check("nano",kind="image")["models"]==["seedream"]
+            connection.request.assert_called_with("GET","/api/v1/image-models",headers=connection.request.call_args.kwargs["headers"])
+            assert check("nano")["models"]==["chat"] and check("nano")["kind"]=="text"
 
     with patch.dict(os.environ,CODEX_HOME=home),patch.object(studio_accounts.subprocess,"run") as run:
         (Path(home)/"models_cache.json").write_text('{"models":[{"slug":"cached-model"}]}')
         result=SimpleNamespace(returncode=0,stdout=b"",stderr=b"Logged in using ChatGPT")
         run.return_value=result
         assert check("chatgpt")["models"]==["cached-model"]
+        check("chatgpt",422,"image")
         assert run.call_args.args[0]==("codex","login","status")
         assert "NANOGPT_API_KEY" not in run.call_args.kwargs["env"]
         result.stderr=b"Logged in using API key"
@@ -274,9 +292,9 @@ def browser_check():
         expect(page.locator("#providers [role=status]")).to_have_text("Settings saved")
         click("Connections")
         expect(page.locator('[name=custom_text_key]')).to_have_value("")
-        with patch("studio_settings.catalog",return_value=dict(provider="custom_text",models=["demo-id"],note="Catalog reached")):
+        with patch("studio_settings.catalog",return_value=dict(provider="custom_text",kind="text",models=["demo-id"],note="Catalog reached")):
             click("Test connection")
-            expect(page.locator('#catalog')).to_contain_text("1 model suggestions")
+            expect(page.locator('#catalog')).to_contain_text("1 text model suggestions")
         click("Close")
         click("Provider settings")
         click("Text")
@@ -285,7 +303,7 @@ def browser_check():
         page.select_option('[name=analysis_provider]',"custom_text")
         picker=page.locator('select#analysis_list')
         assert picker.count()==1, "Missing native model picker"
-        with patch("studio_settings.catalog",return_value=dict(provider="custom_text",models=["demo-id"],note="Catalog reached")):
+        with patch("studio_settings.catalog",return_value=dict(provider="custom_text",kind="text",models=["demo-id"],note="Catalog reached")):
             page.click('[data-load="analysis"]')
             picker.select_option("demo-id")
         expect(page.locator('[name=analysis_model]')).to_have_value("demo-id")
@@ -297,13 +315,36 @@ def browser_check():
         expect(page.locator('[name=analysis_model]')).to_have_value("demo-id")
         click("Images")
         expect(page.locator('[name=scenes_aspect]')).to_have_value("9:16")
-        page.route("**/api/settings/spicy/models?*",lambda r:r.fulfill(json=dict(provider="spicy",models=["image-id"],note="Fixture")))
+        page.route("**/api/settings/spicy/models?*",lambda r:r.fulfill(json=dict(provider="spicy",kind="image",models=["image-id"],note="Fixture")))
         page.select_option('[name=scenes_provider]',"spicy")
         page.click('[data-load="scenes"]')
         page.select_option('#scenes_list',"image-id")
         expect(page.locator('[name=scenes_model]')).to_have_value("image-id")
         page.fill('[name=scenes_model]',"manual-id")
         expect(page.locator('#scenes_list')).to_have_value("")
+        # A provider with both catalogs keeps text and image suggestions apart.
+        kinds=[]
+        def nano(route):
+            kind=route.request.url.split("kind=")[1]
+            kinds.append(kind)
+            route.fulfill(json=dict(provider="nano",kind=kind,models=[kind+"-only"],note="Fixture"))
+        page.route("**/api/settings/nano/models?*",nano)
+        page.select_option('[name=references_provider]',"nano")
+        page.click('[data-load="references"]')
+        expect(page.locator('#references_list option')).to_have_text(["Choose a model","image-only"])
+        click("Text")
+        page.select_option('[name=prompts_provider]',"nano")
+        expect(page.locator('#prompts_list option')).to_have_text(["Load models first"])
+        page.click('[data-load="prompts"]')
+        expect(page.locator('#prompts_list option')).to_have_text(["Choose a model","text-only"])
+        assert kinds==["image","text"], kinds
+        click("Images")
+        page.fill('[name=references_model]',"bytedance/seedream-5.5/text-to-image")
+        page.select_option('[name=references_provider]',"spicy")
+        click("Text")
+        page.select_option('[name=prompts_provider]',"claude")
+        page.fill('[name=prompts_model]',"sonnet")
+        click("Images")
         click("Save settings")
         expect(page.locator("#providers [role=status]")).to_have_text("Settings saved")
         expect(page.locator('[name=scenes_model]')).to_have_value("manual-id")

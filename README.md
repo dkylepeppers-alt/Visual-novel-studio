@@ -28,7 +28,7 @@ The server binds to 127.0.0.1 on port 8080 by default. Changing `--port` changes
 
 ## Provider settings
 
-Open the server link and select **Provider settings** from Library or **More → Settings**. Connections supports ChatGPT via Codex, Claude via Claude Code, Grok CLI, five API providers and custom HTTPS endpoints. Use **Test connection** for account checks and model suggestions. In Text and Images, **Load models** fills a native dropdown for the selected provider. You can also type a model ID. Text, Images and Jobs store server-wide task defaults. See [connection setup, key storage and job recovery](TOOLS.md#provider-settings).
+Open the server link and select **Provider settings** from Library or **More → Settings**. Connections supports ChatGPT via Codex, Claude via Claude Code, Grok CLI, five API providers and custom HTTPS endpoints. Use **Test connection** for account checks and model suggestions. In Text and Images, **Load models** fills a native dropdown for the selected provider with text models or image models, matching the tab. You can also type a model ID. Text, Images and Jobs store server-wide task defaults. See [connection setup, key storage and job recovery](TOOLS.md#provider-settings).
 
 Studio encrypts `providers.json` on first server startup after upgrading. Protect and back up the master key separately at `~/.config/visual-novel-studio/master.key` or the path set by `VNS_KEY_FILE`. Keep the key outside the checkout and server data directory. Update dependencies with the install command above before restarting. Environment keys stay in the server environment.
 

@@ -12,7 +12,7 @@ Run Python commands from the Studio checkout after installing requirements.txt. 
 
 The local server exposes **Provider settings** in Library and in More → Settings. Browser-only hosting keeps manual editing, project export and the existing project render preference. Server preferences are separate from exported projects.
 
-**Load models** checks the saved connection for the selected task. Save credential or endpoint changes first. Lists last until the dialog closes. The selected ID persists after **Save settings**. Enter an ID manually if the catalog is incomplete.
+**Load models** checks the saved connection for the selected task and lists only models of that task's type: text models for analysis and prompts, image models for references and scenes. NanoGPT and xAI publish separate catalogs (`/image-models`; `/language-models` and `/image-generation-models`). Other catalogs are filtered by their declared output modality or type. OpenAI's listing has no type, so IDs such as `gpt-image-*` and `dall-e-*` count as image models, and embedding, speech, transcription, moderation and video models are left out of text. Custom endpoints without type metadata show every model in both. Save credential or endpoint changes first. Lists last until the dialog closes. The selected ID persists after **Save settings**. Enter an ID manually if the catalog is incomplete.
 
 ### Subscription accounts
 
@@ -37,7 +37,7 @@ No account test sends a chat message. Analysis and prompt drafting invoke the se
 | xAI | `XAI_API_KEY` | `https://api.x.ai/v1` |
 | Custom text or image | Separate saved keys | Trusted HTTPS base URL ending before `/models` |
 
-Save a profile before testing. A test issues a GET to the base URL plus `/models` with no project content. Redirects are refused. Custom connections can test public catalogs without keys. Built-ins require keys. Public catalogs may respond even with invalid credentials. Suggestions cover the returned listing, which may be partial or omit image models. Choose a task provider, then type in its model field for suggestions. Tests do not validate generation access.
+Save a profile before testing. A test issues a GET to the base URL plus `/models`, or the provider's typed catalog path, with no project content. Redirects are refused. Custom connections can test public catalogs without keys. Built-ins require keys. Public catalogs may respond even with invalid credentials. Test connection lists text models for providers that offer text and image models for image-only providers. Suggestions cover the returned listing, which may be partial. Choose a task provider, then type in its model field for suggestions. Tests do not validate generation access.
 
 ### Protecting settings
 
