@@ -22,6 +22,7 @@ MEDIA_LIMIT = 25_000_000
 RESERVATION_SECONDS = 15 * 60
 RASTER = ("image/png", "image/jpeg", "image/webp")
 HEX = re.compile(r"^[0-9a-f]{64}$")
+DRIVE = re.compile(r"^[A-Za-z0-9_-]+$")
 SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 DATA = re.compile(r"^data:(image/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$")
 # Projection roots. revisions/, media/, manuscript/original.md, renders/ and exports/ are never touched.
@@ -81,7 +82,7 @@ def media_digests(data):
     Raster images are stored as media files and carry no data. Existing SVG images stay embedded byte for
     byte as data URLs until replaced. Other links such as Drive IDs and URLs are kept as they are.
     """
-    needed, embedded, linked = set(), set(), []
+    needed, embedded, listed = set(), set(), []
     for image in images(data):
         src = image.get("src")
         if src is not None:
@@ -104,15 +105,25 @@ def media_digests(data):
             continue
         if not isinstance(digest, str) or not HEX.match(digest):
             raise ValueError
-        linked.append(image)
+        if not linked(image):
+            listed.append(image)
     # A repeated embedded image refers to its first copy by digest, as Export project does.
-    for image in linked:
+    for image in listed:
         if image["sha256"] in embedded:
             continue
         if image.get("type") not in RASTER:
             raise HTTPException(422, "Only PNG, JPEG and WebP images can be stored as media files.")
         needed.add(image["sha256"])
     return needed
+
+
+def linked(image):
+    """A Drive ID is a place to view an image whose bytes the snapshot does not carry, as `studio.py pack` writes.
+
+    Such a record needs no media file. Matches linked() in web/studio.js.
+    """
+    drive = image.get("drive")
+    return isinstance(drive, str) and bool(DRIVE.match(drive))
 
 
 def plain(image):
@@ -415,7 +426,7 @@ class Disk:
         # Every record, repeats included, must describe the file it names, or a standalone restore would refuse it.
         for image in images(data):
             digest = image.get("sha256")
-            if digest not in needed or "src" in image:
+            if digest not in needed or "src" in image or linked(image):
                 continue
             path = self.media(key, digest)
             with open(path, "rb") as stream:

@@ -80,7 +80,9 @@ async function diskSave(fork){
 // Download images a disk revision references and this device lacks. The project is already open.
 async function diskMedia(id,key){
  const project=books.find(b=>b.key===key)||p
- const need=[...new Set(images(project).filter(x=>x.sha256&&!x.src&&RASTER.has(x.type)).map(x=>x.sha256))]
+ const listed=images(project).filter(x=>x.sha256&&!x.src&&RASTER.has(x.type)),need=[...new Set(listed.map(x=>x.sha256))]
+ // A Drive-linked image may have no file on disk. Missing it is not a failure.
+ const required=new Set(listed.filter(x=>!linked(x)).map(x=>x.sha256))
  const store=()=>db.transaction('media').objectStore('media')
  const absent=[]
  for(const sha256 of need)if(!await request(store().get(sha256)))absent.push(sha256)
@@ -99,7 +101,7 @@ async function diskMedia(id,key){
     redraw()
     for(const [id,value] of kept)if($(id)&&value!=null)$(id).value=value
    }
-  }catch{failed++}
+  }catch{if(required.has(sha256))failed++}
  }
  if(failed)toast(failed+' image'+(failed===1?'':'s')+' could not be downloaded. Check Disk storage.')
 }
@@ -126,6 +128,8 @@ async function diskList(){
 // Images live in the media store keyed by SHA-256. Projects hold small references only.
 const DATA=/^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$/
 const RASTER=new Set(['image/png','image/jpeg','image/webp'])
+// A Drive ID is a place to view an image whose bytes this file does not carry, as `studio.py pack` writes.
+const linked=x=>typeof x?.drive==='string'&&/^[\w-]+$/.test(x.drive)
 const urls=new Map()
 const hex=buf=>Array.from(new Uint8Array(buf),v=>v.toString(16).padStart(2,'0')).join('')
 const digest=async blob=>hex(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))
@@ -699,7 +703,7 @@ async function exported(disk=false){
  // A disk revision lists raster images by digest only. Their bytes go to media files. SVG stays embedded.
  const q=structuredClone(p),nonce=uid().replaceAll('-',''),seen=new Set(),parts=[],cache=new Map(),media=new Map()
  const mark=(x,always)=>{
-  if(disk&&x?.sha256&&RASTER.has(x.type)){delete x.src;media.set(x.sha256,x.bytes);return}
+  if(disk&&x?.sha256&&RASTER.has(x.type)){delete x.src;if(!linked(x)||urls.get(x.sha256))media.set(x.sha256,x.bytes);return}
   if(x?.sha256&&urls.get(x.sha256)&&(always||!seen.has(x.sha256))){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}
  }
  q.assets.forEach(x=>mark(x,true))
@@ -709,7 +713,7 @@ async function exported(disk=false){
   ;(f.takes||[]).forEach(t=>mark(t.image={...t.image}))
  })
  // A portable file must carry every image it lists. Images still downloading after Open copy are not here yet.
- if(!disk&&images(q).some(x=>x.sha256&&!x.src&&!seen.has(x.sha256)&&RASTER.has(x.type)))
+ if(!disk&&images(q).some(x=>x.sha256&&!x.src&&!seen.has(x.sha256)&&RASTER.has(x.type)&&!linked(x)))
   throw Error('Some images are not on this device yet. Wait for Open copy to finish downloading them, then export again.')
  const json=JSON.stringify(q);let last=0
  for(const m of json.matchAll(new RegExp('__vns_'+nonce+'_([0-9a-f]{64})__','g'))){
@@ -728,7 +732,8 @@ async function exported(disk=false){
 async function companion(q,files,media){
  const have=new Set(media.map(m=>m.sha256)),local=sha256=>request(db.transaction('media').objectStore('media').get(sha256))
  const records=new Map()
- for(const x of images(q))if(x.sha256&&!x.src&&!have.has(x.sha256))records.set(x.sha256,x)
+ // Drive-linked images are accounted for by their link. Every other listed image must arrive with the file.
+ for(const x of images(q))if(x.sha256&&!x.src&&!linked(x)&&!have.has(x.sha256))records.set(x.sha256,x)
  const missing=[],corrupt=[],found=[]
  for(const [sha256,x] of records){
   if(await local(sha256))continue

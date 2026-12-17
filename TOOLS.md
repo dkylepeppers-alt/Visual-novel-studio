@@ -130,7 +130,7 @@ After each save and at startup Studio regenerates readable projections of the cu
 
 Choose More → Export project. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
 
-**Restore project** accepts a portable export alone. For a disk revision copied off the server, select its `project.json` together with every file from the project's `media/` directory. Only files named by their digest are used. Studio checks type, size and digest and imports nothing until every image listed is present and intact, or already stored in this browser.
+**Restore project** accepts a portable export alone. For a disk revision copied off the server, select its `project.json` together with every file from the project's `media/` directory. Only files named by their digest are used. Studio checks type, size and digest and imports nothing until every image listed is present and intact, or already stored in this browser. An image record with a Drive ID needs no file: its link stands in for the bytes, so the metadata-only pack form still restores alone, exports and saves to disk. A disk save keeps such records as they are and uploads their bytes only when this browser has them.
 
 ```sh
 python studio.py snapshot ../private/project.studio.json ../private/story-vault

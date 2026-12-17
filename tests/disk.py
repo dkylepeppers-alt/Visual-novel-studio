@@ -494,6 +494,32 @@ def review_fixes(home):
     print("PASS review fixes: malformed records, metadata checks, unchanged-save refresh, key backfill, resumed refresh")
 
 
+def pack_style():
+    """A `studio.py pack` file without --cache lists images by digest with a Drive ID and no bytes."""
+    data = project()
+    data["key"] = "pack-key"
+    absent = png(55)
+    data["assets"].append({"id": "RD", "label": "Drive only", "sha256": sha(absent), "drive": "1AbC-d_e", "bytes": str(len(absent))})
+    data["frames"][1]["master"] = {"sha256": sha(absent), "drive": "1AbC-d_e", "type": "image/png", "bytes": len(absent)}
+    # A Drive-linked repeat of a stored image is not checked against its file.
+    data["frames"][1]["takes"] = [{"version": "v1", "image": {"sha256": sha(A), "drive": "2xY", "bytes": 1}}]
+    return data, absent
+
+
+def drive_links(home):
+    with running(home) as base:
+        api = base + "/api/projects"
+        data, absent = pack_style()
+        saved, uploaded = save(api, data, blobs())
+        assert sha(absent) not in uploaded
+        assert not (Path(home) / "projects" / saved["id"] / "media" / sha(absent)).exists()
+        # Without its Drive ID the same record needs a media file and a raster type.
+        del data["assets"][-1]["drive"]
+        reserved = reserve(api, saved["id"], blobs())
+        call(f"{api}/{saved['id']}?revision=1&token={reserved['token']}", json.dumps(data).encode(), 422, method="PUT")
+    print("PASS Drive-linked images publish without media files")
+
+
 def check():
     with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, VNS_KEY_FILE=str(Path(home) / "k")):
         key = media_and_reservations(home)
@@ -504,6 +530,7 @@ def check():
         legacy_svg(home)
     with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, VNS_KEY_FILE=str(Path(home) / "k")):
         review_fixes(home)
+        drive_links(home)
 
 
 def browser_check():
@@ -614,6 +641,27 @@ def browser_check():
         expect(fresh.locator(".reader img.shot")).to_have_count(1)
         overflow = fresh.evaluate("document.documentElement.scrollWidth>innerWidth")
         assert not overflow
+        # A pack file without --cache restores alone: Drive-linked images need no files.
+        pack, absent = pack_style()
+        pack["title"] = "Pack metadata"
+        del pack["storyboard"]  # The synthetic retired frame is not a full plan.
+        for n, record in enumerate(x for x in studio_disk.images(pack) if "drive" not in x):
+            record["drive"] = f"drive{n}"  # pack gives every image its Drive ID
+        packed = json.dumps(pack).encode()
+        v = page()
+        v.set_input_files("input[data-file=import]", [dict(name="pack.json", mimeType="application/json", buffer=packed)])
+        expect(v.locator("h1")).to_have_text("Storyboard")
+        click(v, "More ▾")
+        click(v, "Settings")
+        with v.expect_download() as download:
+            click(v, "Export project")
+        exported = json.loads(Path(download.value.path()).read_bytes())
+        assert [a for a in exported["assets"] if a["id"] == "RD"][0].get("drive") == "1AbC-d_e"
+        click(v, "Save to disk")
+        expect(v.locator("output")).to_contain_text("Saved to disk")
+        saved = [p for p in json.loads(call(api)) if p["title"] == "Pack metadata"]
+        assert len(saved) == 1, saved
+        assert not (store.folder(saved[0]["id"]) / "media" / sha(absent)).exists()
         assert not errors, errors
         browser.close()
     print("PASS legacy raster extraction, SVG preserved, no re-upload, two-tap removal, image download, "
