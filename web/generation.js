@@ -1,4 +1,5 @@
 import {normalizeLines} from './manuscript.js'
+import {assertCurrent} from './references.js'
 const $=s=>document.querySelector(s)
 const active=new Set()
 const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
@@ -16,9 +17,10 @@ export async function submit(api,project,frame,task,settings,assetBytes){
  const data={id:crypto.randomUUID(),project:project.key,task,revision:settings.revision,target:''}
  if(task==='analysis')data.text=project.manuscript
  if(task==='references'){
-  data.target=$('#refname').value.trim()||'Generated reference'
-  data.text=$('#refPrompt').value.trim()
-  data.framing=$('#framing').value
+  const field=document.querySelector('[data-refprompt]')
+  data.target=$('#refname')?.value.trim()||field?.dataset.refprompt||'Generated reference'
+  data.text=field?.value.trim()||''
+  data.framing=document.querySelector('[data-preset]')?.value||'free'
  }
  if(task==='prompts'||task==='scenes'){
   if(frame.status==='archived'||frame.sync_warning)throw Error('Check scene status and bindings before generating.')
@@ -42,6 +44,28 @@ export async function submit(api,project,frame,task,settings,assetBytes){
   }
  }
  if(!data.text.trim())throw Error('Enter text before generating.')
+ const result=await api('jobs','POST',new Blob([JSON.stringify(data)],{type:'application/json'}))
+ return (await result.json()).id
+}
+
+// Draft prompt uses the text profile. Generate reference sends the image profile and the approved masters.
+export async function submitReference(api,project,asset,depends,settings,assetBytes,preview,names){
+ const current=assertCurrent(depends,project.assets,preview,names)
+ const data={id:crypto.randomUUID(),project:project.key,task:'references',revision:settings.revision,target:asset.id,
+  text:asset.prompt?.text?.trim()||'',framing:asset.preset||'free',references:[],basis:[]}
+ if(!data.text)throw Error('Enter text before generating.')
+ for(const slot of current){
+  const dep=project.assets.find(a=>a.id===slot.asset)
+  data.references.push(await assetBytes(dep))
+  data.basis.push({asset:slot.asset,version:slot.version,selected:dep.selected,digest:slot.digest})
+ }
+ const result=await api('jobs','POST',new Blob([JSON.stringify(data)],{type:'application/json'}))
+ return (await result.json()).id
+}
+
+export async function submitDraft(api,project,asset,text,settings){
+ if(!text.trim())throw Error('Enter text before generating.')
+ const data={id:crypto.randomUUID(),project:project.key,task:'prompts',revision:settings.revision,target:asset.id,text}
  const result=await api('jobs','POST',new Blob([JSON.stringify(data)],{type:'application/json'}))
  return (await result.json()).id
 }

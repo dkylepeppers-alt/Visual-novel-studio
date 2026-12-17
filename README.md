@@ -40,7 +40,9 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 | Story | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft keeps the draft. Preview changes, then Commit to production records. |
 | Story | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
 | Scenes → Storyboard → Plan illustrations | Suggest beats | Structured analysis of the planner scope for beats and anchors only, with your instruction. Commit the draft, then preview the plan. |
-| Assets | Generate reference | New image in the project asset library |
+| Assets → Reference images | Draft prompt | Editable prompt from the reference evidence, using the text profile |
+| Assets → Reference images | Generate reference | One new take on that reference. The master stays until you select it |
+| Assets → Reference images | Upload take | One new take from a PNG, JPEG or WebP file. The master stays until you select it |
 | Scenes → Editor | Draft prompt | Editable draft from the passage, title, notes and reference labels |
 | Scenes → Editor | Generate scene | New take in History with the current master preserved |
 | More → Queue | Refresh jobs | Provider receipts, reported costs, saved results and resumable SpicyAPI downloads |
@@ -65,13 +67,13 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | --- | --- |
 | Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
 | Story | Manuscript, Overview, Chapters, Timeline, Issues and Analysis. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
-| Assets | Add reusable references and see where they appear. Review production records in Characters, Locations, Wardrobes and Objects, and the reference plan in Reference images. |
+| Assets | Review production records in Characters, Locations, Wardrobes and Objects. **Reference images** builds masters for the reference plan: draft a prompt, upload or generate a take, compare takes, select a master, lock it and record approval. Dependent references wait for an approved master. |
 | Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. |
 | Scenes → Editor | Bind references, edit prompts and notes, and upload takes up to 25 MB per image |
 | Reader | Read continuous prose with available illustrations, without draft cards or editing controls |
 | More → Queue | Check jobs and recover results or plan missing frames for the CLI |
 | More → History | Compare two takes, select a master and record a human decision |
-| More → Diagnostics | Check missing masters, empty text, tags and reference bindings |
+| More → Diagnostics | Check missing masters, empty text, tags, reference bindings and **Reference updated · review** after a master change |
 | More → Settings | Save a render preference, export a backup or save a disk revision when connected |
 | More → Export project | Download the current saved project as JSON |
 
@@ -110,11 +112,13 @@ node tests/manuscript.mjs  # Node 22.18+ for this test only
 python tests/providers.py
 python tests/disk.py --browser
 node tests/production.mjs
+node tests/references.mjs
 node tests/storyboard.mjs
 python studio_skill.py --check
 python tests/analysis.py
 python tests/production.py
 python tests/review.py
+python tests/references.py
 python tests/mobile.py
 python tests/storyboard.py
 ```

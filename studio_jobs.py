@@ -1,5 +1,7 @@
 """Durable receipts for one-tap requests. Only status checks may be retried."""
 from contextlib import closing, contextmanager
+import base64
+import hashlib
 import json
 import sqlite3
 import time
@@ -22,6 +24,14 @@ class Reference(Strict):
     data: str = Field(max_length=34_000_000)
 
 
+class Basis(Strict):
+    """The dependency master the browser is about to send, and the approval it claims is current."""
+    asset: str = Field(min_length=1,max_length=256)
+    version: str = Field(pattern=r"^v[1-9][0-9]{0,6}$")
+    selected: str = Field(pattern=r"^v[1-9][0-9]{0,6}$")
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class Job(Strict):
     id: str = Field(pattern="^[a-f0-9-]{36}$")
     project: str = Field(min_length=1,max_length=256)
@@ -30,6 +40,7 @@ class Job(Strict):
     framing: Literal["free","face","figure"]="free"
     text: str = Field(min_length=1,max_length=2_000_000)
     references: list[Reference] = Field(default_factory=list,max_length=10)
+    basis: list[Basis] = Field(default_factory=list,max_length=10)
     revision: int
 
 
@@ -61,6 +72,21 @@ class Jobs:
 
     def reserve(self,job,background):
         require(job.text.strip(),"Enter text before generating.")
+        # Dependent reference jobs are checked again here, before a receipt or a provider request exists.
+        if job.task=="references" and (job.references or job.basis):
+            if len(job.basis)!=len(job.references):
+                raise HTTPException(409,"A dependency is missing approval.")
+            for basis,ref in zip(job.basis,job.references):
+                if basis.version!=basis.selected:
+                    raise HTTPException(409,"Accept only approval of the current take.")
+                if basis.digest!=ref.digest:
+                    raise HTTPException(409,"A dependency changed. Review it before generating.")
+                try:
+                    raw=base64.b64decode(ref.data,validate=True)
+                except Exception:
+                    raise HTTPException(422,"Reference image hash mismatch.") from None
+                if hashlib.sha256(raw).hexdigest()!=ref.digest:
+                    raise HTTPException(422,"Reference image hash mismatch.")
         with self.prefs.lock(), self.db() as db:
             settings=self.prefs.read()
             if settings.revision!=job.revision:

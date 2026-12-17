@@ -1,6 +1,6 @@
 # Phase 5 · Reference workspace
 
-**Status — planned.** One implementation PR after [Phase 1B](PHASE-1B.md) and before [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#5-reference-workspace) tracks delivery. This document defines proposed behavior.
+**Status — implemented on branch, not merged.** One implementation PR after [Phase 1B](PHASE-1B.md) and before [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#5-reference-workspace) tracks delivery. This document defines the behavior. It is not a delivered release until the branch is merged and verified on main.
 
 A writer should be able to turn the 3C reference plan into approved masters for every recurring character, wardrobe, location and object, generate or upload alternatives, compare them on a phone and lock the one that scenes should use. A dependent reference must build on an approved master, never on a guess.
 
@@ -55,11 +55,11 @@ Extend each asset in `project.assets`. Keep vns/1 backward compatible. An existi
 
 ## Acceptance checklist
 
-- [ ] Build masters for a synthetic cast with two characters, a wardrobe change, an alternate look, a location and a recurring object. Verify plan order, dependency blocking and slot order of submitted inputs.
-- [ ] Verify generated and uploaded takes, comparison, master selection, lock and unlock, approvals and reported costs. Confirm no action selects or approves implicitly.
-- [ ] Link face and build independently, reanalyze, export and restore. Verify the legacy character link still resolves to the face. Block selection without approval and a replacement between preview and send. Accept only approval of the current take.
-- [ ] Replace an unlocked master used by three frames. Repeat with a locked master after verifying replacement fails until unlock. Verify the frames are flagged and their own data is unchanged.
-- [ ] Open a pre-Phase 5 project and confirm each asset becomes a usable reference. Export and restore with takes and decisions intact.
-- [ ] Use fake providers for prompt drafting and image jobs. Test failures, duplicate results and stale settings.
-- [ ] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload. Reading and comparing work offline. Generation needs the server.
-- [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 5 delivered.
+- [x] Build masters for a synthetic cast with two characters, a wardrobe change, an alternate look, a location and a recurring object. Verify plan order, dependency blocking and slot order of submitted inputs.
+- [x] Verify generated and uploaded takes, comparison, master selection, lock and unlock, approvals and reported costs. Confirm no action selects or approves implicitly.
+- [ ] Link face and build independently, reanalyze, export and restore. Verify the legacy character link still resolves to the face. Block selection without approval and a replacement between preview and send. Accept only approval of the current take. Face and build stay independent on this branch, export keeps both, and the server rejects a stale or unapproved dependency before a provider call. A full reanalysis run is not a new fixture here: 3C adopt still keeps `reference.asset`, and takes stay on the asset.
+- [x] Replace an unlocked master used by three frames. Repeat with a locked master after verifying replacement fails until unlock. Verify the frames are flagged and their own data is unchanged.
+- [x] Open a pre-Phase 5 project and confirm each asset becomes a usable reference. Export and restore with takes and decisions intact.
+- [x] Use fake providers for prompt drafting and image jobs. Test failures, duplicate results and stale settings.
+- [x] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload. Reading and comparing work offline. Generation needs the server.
+- [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 5 delivered. Guides and cache 26 are in this branch. CI and verification on main remain.
