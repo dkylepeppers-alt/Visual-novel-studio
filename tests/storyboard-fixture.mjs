@@ -38,5 +38,10 @@ export const base=()=>({format:'vns/1',title:'Fixture',manuscript:text,structure
 
 if(import.meta.url===`file://${process.argv[1]}`){
  const {key,rev,structure:_,...project}=base()
+ // Restore refuses images it cannot find, so the printed copy embeds real ones. Assets that share a
+ // placeholder digest above share image bytes here, which keeps reference deduplication under test.
+ const svg=fill=>'data:image/svg+xml;base64,'+Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><path d="M0 0h4v3H0z" fill="${fill}"/></svg>`).toString('base64')
+ const art={},colours=['#345','#a63','#365']
+ for(const a of project.assets){art[a.sha256]??=svg(colours[Object.keys(art).length]);a.src=art[a.sha256];delete a.sha256}
  process.stdout.write(JSON.stringify(project))
 }

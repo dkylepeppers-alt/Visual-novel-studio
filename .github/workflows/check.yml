@@ -22,6 +22,7 @@ jobs:
       - run: node tests/storyboard.mjs
       - run: python studio_skill.py --check
       - run: python tests/providers.py
+      - run: python tests/disk.py --browser
       - run: python tests/analysis.py
       - run: python tests/production.py
       - run: python tests/review.py

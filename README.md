@@ -18,11 +18,12 @@ python3 -m venv ~/.venvs/vns
 
 For subsequent launches only the last command is needed. Open the private link printed in the terminal. The random token changes on restart. Studio removes it from the address bar and keeps it in session storage. Keep the link private. If an older cached app opens, reload after the update and reopen the link. A plain visit without a session still works in browser-only mode.
 
-- **More → Settings → Save to disk** creates a project with embedded media from the existing export. Use **Save revision** after edits. **Save as new project** creates an independent copy.
-- **Library → Disk projects → List disk projects → Open copy** creates a new browser copy linked to that revision in this tab. After closing the tab, reopen from Disk projects to continue updating it. A stale revision cannot overwrite a newer one.
-- Each changed revision stores a complete JSON snapshot up to 128 MiB, including images. Large projects can consume significant memory and storage. Drive links remain links. Keep using Export project for larger backups and copies off this device.
+- **More → Settings → Save to disk** creates a project. Use **Save revision** after edits. **Save as new project** creates an independent copy. Each save uploads only the PNG, JPEG and WebP images the server does not already hold, then the project JSON with image digests in their place.
+- **Library → Disk projects → List disk projects → Open copy** creates a new browser copy linked to that revision in this tab. The text opens first and images download into the browser as they arrive. After closing the tab, reopen from Disk projects to continue updating it. A stale revision cannot overwrite a newer one.
+- **More → Settings → Disk storage → Check disk storage** shows revisions, image files, size on disk and files changed outside Studio. **Remove unused media** first lists files no revision uses, then **Delete** removes them. Nothing is deleted automatically.
+- Each changed revision stores a JSON snapshot up to 128 MiB, without raster images. Images are stored once per project as files up to 25 MB. SVG images from older projects stay embedded unchanged. New SVG uploads are refused. Drive links remain links.
 
-The default private home is `~/.local/share/visual-novel-studio`. Change it with `--home` or `VNS_HOME`. Keep it outside the checkout. SQLite in `studio.sqlite3` tracks the current revision and SHA-256 digest. Under `projects/<id>/`, the initial text lives at `manuscript/original.md` and snapshots at `revisions/<digest>/project.json`. SQLite publishes a revision after the file is written. Interrupted writes can leave unreferenced files. Stop the server and copy the SQLite database and projects directory together for a project backup. A complete home backup may also contain private provider keys. Treat revision files as read-only. Today, **Restore project** accepts individual snapshots with embedded media. The planned [Phase 1B](docs/PHASE-1B.md) digest snapshots will require their matching `media/` directory for standalone recovery. Use **Export project** for a single portable file with locally stored images. Drive links still require access to their targets.
+The default private home is `~/.local/share/visual-novel-studio`. Change it with `--home` or `VNS_HOME`. Keep it outside the checkout. SQLite in `studio.sqlite3` tracks the current revision and SHA-256 digest. Under `projects/<id>/`, the initial text lives at `manuscript/original.md`, snapshots at `revisions/<digest>/project.json` and images at `media/<sha256>`. SQLite publishes a revision after its images and file are written. Interrupted writes can leave unreferenced files. Stop the server and copy the SQLite database and projects directory together for a project backup. A complete home backup may also contain private provider keys. Treat revision and media files as read-only. The other files in the project directory are [readable projections](TOOLS.md#disk-project-directory) that Studio regenerates. **Restore project** imports an individual snapshot only together with the files from its `media/` directory. It checks every image and imports nothing if one is missing or damaged. Images listed with a Drive ID, as `studio.py pack` writes without `--cache`, need no file. Use **Export project** for a single portable file with locally stored images. Drive links still require access to their targets.
 
 The server binds to 127.0.0.1 on port 8080 by default. Changing `--port` changes browser storage origin. The launch token and server keys are excluded from project exports.
 
@@ -107,6 +108,7 @@ python -m unittest discover -s .agents/skills/manuscript-preprocessor/scripts
 python tests/check.py
 node tests/manuscript.mjs  # Node 22.18+ for this test only
 python tests/providers.py
+python tests/disk.py --browser
 node tests/production.mjs
 node tests/storyboard.mjs
 python studio_skill.py --check
