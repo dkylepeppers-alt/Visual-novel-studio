@@ -181,10 +181,13 @@ def verify(answer,parts,options,rejected=None):
             if options.gaps in ("Strict","Manual") and fact.provenance not in ("explicit","conflicting"):
                 continue
             hits=[p for p in by_id[fact.passage] if fact.quote in p["text"]]
-            if len(hits)!=1 or hits[0]["text"].count(fact.quote)!=1:
+            if len(hits)!=1:
                 raise ValueError
             p=hits[0]
-            start=p["start"]+units(p["text"].split(fact.quote,1)[0])
+            offset=p["text"].find(fact.quote)
+            if offset!=p["text"].rfind(fact.quote):
+                raise ValueError
+            start=p["start"]+units(p["text"][:offset])
             value=dict(**fact.model_dump(),start=start,end=start+units(fact.quote),
                        chapter=p["chapter"],scene=p["scene"])
             dump(value).encode()
@@ -243,17 +246,30 @@ def consolidate(records):
         state_key=(entity["id"],f["timeline"],f["field"].casefold())
         prior=states.get(state_key)
         if f["scope"] in ("persistent","change") and f["field"].casefold()!="alias":
-            if prior and prior["value"]!=f["value"] and f["scope"]!="change":
-                issue(f,"Unexplained change",prior)
+            # Compare owner identities without rewriting the cited names.
+            value=f["value"]
+            if kind=="object" and f["field"].casefold()=="owner":
+                owner=canonical(value)
+                if owner is None:
+                    issue(f,"Ambiguous owner alias")
+                    continue
+                value=owner.casefold()
+            if prior and prior[0]!=value and f["scope"]!="change":
+                issue(f,"Unexplained change",prior[1])
                 continue
-            states[state_key]=f
+            states[state_key]=(value,f)
         timeline.append(dict(entity=entity["id"],**f))
     for e in entities.values():
         if e["kind"] in ("relationship","wardrobe"):
             e["source"]=entities.get(("character",e["name"].casefold()),{}).get("id")
         if e["kind"]=="relationship":
-            target=e["facts"][0]["value"]
-            e["target"]=entities.get(("character",(canonical(target) or target).casefold()),{}).get("id")
+            relationship=e["facts"][0]
+            target=canonical(relationship["value"])
+            if target is None:
+                issue(relationship,"Ambiguous relationship target")
+                e["target"]=None
+            else:
+                e["target"]=entities.get(("character",target.casefold()),{}).get("id")
     return dict(entities=list(entities.values()),conflicts=conflicts,timeline=timeline,
                 chronology=sorted(range(len(timeline)),key=lambda i:(
                     timeline[i]["timeline"],timeline[i]["time"] is None,timeline[i]["time"] or 0)))

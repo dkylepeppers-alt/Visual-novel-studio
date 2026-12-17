@@ -322,8 +322,21 @@ def browser_check():
         click("Story")
         page.locator("#engine > summary").click()
         page.fill("#analysis","Preserve these notes")
+        page.select_option("#depth","Detailed")
+        current=json.loads(backend.call(base+"/api/settings"))
+        current["defaults"]["analysis"].update(model="new-fiction-model",tokens=3072)
+        backend.call(base+"/api/settings",json.dumps(dict(revision=current["revision"],defaults=current["defaults"],
+                     endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
+        click("Start structured analysis")
+        expect(page.locator("#engineProvider")).to_contain_text("new-fiction-model")
+        expect(page.locator("#engineReserve")).to_have_text("3072")
+        expect(page.locator(".generate")).to_contain_text("new-fiction-model")
+        expect(page.locator("#analysis")).to_have_value("Preserve these notes")
+        expect(page.locator("#depth")).to_have_value("Detailed")
+        assert len(calls)==4
         click("Start structured analysis")
         click("Save production draft")
+        assert calls[-1][1]["model"]=="new-fiction-model"
         expect(page.locator("#facts")).to_contain_text("quiet")
         expect(page.locator("#analysis")).to_have_value("Preserve these notes")
         page.locator("#facts summary").click()

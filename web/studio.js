@@ -447,6 +447,19 @@ async function registerImage(result){
  }
  toast(result.task==='references'?'Reference added to Assets.':'New take in History. Master unchanged.')
 }
+// Refresh only provider labels. Keep draft inputs intact and never replay the request.
+async function withCurrentProvider(send){
+ try{return await send()}
+ catch(e){
+  if(e.message.startsWith('Provider settings changed')){
+   if(!await refreshSettings())throw Error('Provider settings changed in another window, but Studio could not load them. Check the connection and try again.')
+   engine.updateProvider(settings)
+   for(const box of document.querySelectorAll('.generate'))box.outerHTML=generateButton(box.querySelector('button').dataset.id,settings)
+  }
+  throw e
+ }
+}
+
 async function act(action,id,blob){
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
@@ -460,23 +473,14 @@ async function act(action,id,blob){
   return
  }
  if(action==='engine'&&p&&view==='Story'&&settings){
-  return engine.action(id,p,settings,api,save,digest)
+  return withCurrentProvider(()=>engine.action(id,p,settings,api,save,digest))
  }
  if(action==='jobs')return receipts(api,p,btn)
  if(action==='generate'){
   if(!settings)return
   const key=p.key,frame=p.frames[idx],field=id==='analysis'?'#analysis':id==='prompts'?'#prompt':null
   const original=field?$(field).value:null
-  let job
-  try{job=await submit(api,p,frame,id,settings,assetBytes)}
-  catch(e){
-   // Another window saved provider settings. Load them without redrawing so drafts stay intact.
-   if(e.message.startsWith('Provider settings changed')){
-    if(!await refreshSettings())throw Error('Provider settings changed in another window, but Studio could not load them. Check the connection and try again.')
-    for(const box of document.querySelectorAll('.generate'))box.outerHTML=generateButton(box.querySelector('button').dataset.id,settings)
-   }
-   throw e
-  }
+  const job=await withCurrentProvider(()=>submit(api,p,frame,id,settings,assetBytes))
   toast('Started. Results are available in Queue.')
   monitor(api,job,result=>run('received','',{result,key,field,original}),toast)
   return

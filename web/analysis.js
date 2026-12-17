@@ -8,14 +8,25 @@ const select=(id,title,list,value)=>`<label>${title}<select id="${id}">${list.ma
 const button=(action,label,id='')=>`<button data-act="engine" data-id="${action}/${esc(id)}">${label}</button>`
 const number=(id,label,min,max,value)=>`<label>${label}<input type=number id="${id}" min="${min}" max="${max}" value="${esc(value)}"></label>`
 
+function providerLabel(settings){
+ const profile=settings.defaults.analysis
+ const endpoint=profile.provider==='custom_text'?' · '+settings.profiles.custom_text.base:''
+ return profile.provider+' · '+(profile.model||'default')+endpoint
+}
+
+export function updateProvider(settings){
+ if(!$('engineProvider'))return
+ $('engineProvider').textContent=providerLabel(settings)
+ $('engineReserve').textContent=settings.defaults.analysis.tokens
+}
+
 export function panel(project,settings){
  const draft=project.productionDraft
  if(!project.manuscript.trim()||(!settings&&!draft))return ''
  const profile=settings?.defaults.analysis
  const o=draft?.options||{}
  return `<details id=engine><summary>Structured analysis</summary>
- ${profile?`<p>Send the manuscript in segments to ${esc(profile.provider)} · ${esc(profile.model||'default')}
- ${profile.provider==='custom_text'?esc(settings.profiles.custom_text.base):''}. One run can make multiple requests, including repairs.</p>
+ ${profile?`<p>Send the manuscript in segments to <span id=engineProvider>${esc(providerLabel(settings))}</span>. One run can make multiple requests, including repairs.</p>
  <div id=engineOptions hidden>
  ${select('depth','Detail',['Quick','Standard','Detailed','Custom'],o.mode||'Standard')}
  ${select('gaps','Missing details',['Strict','Assisted','Automatic','Manual'],o.gaps||'Assisted')}
@@ -25,7 +36,7 @@ export function panel(project,settings){
  ${number('contextSize','Model context (tokens)',4096,2000000,o.context??32768)}
  ${number('chunkSize','Target segment budget',512,16000,o.target??8000)}
  ${select('outputMode','Response format',['Auto','Schema','JSON','Prompt'],o.format||'Auto')}
- <small>Output reserve · ${esc(profile.tokens)} tokens</small></details>
+ <small>Output reserve · <span id=engineReserve>${esc(profile.tokens)}</span> tokens</small></details>
  ${button('start','Start structured analysis')}</div>
  <div id=runStatus aria-live=polite></div>`:''}
  <div id=draftRecords></div></details>`

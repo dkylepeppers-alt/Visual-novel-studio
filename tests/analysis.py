@@ -54,6 +54,30 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(run.parts())
 
+    def test_overlapping_evidence(self):
+        parts=list(Run.model_validate(request("very very very")).parts())
+        rejected=[]
+        verified,bad=verify(json.dumps(dict(facts=[fact(quote="very very"),fact(quote="very very very")])),
+                            parts,Options(),rejected)
+        self.assertEqual((bad,rejected),(1,["P000001"]))
+        self.assertEqual([f["quote"] for f in verified],["very very very"])
+
+    def test_owner_alias_and_ambiguous_relationship(self):
+        alias=fact(field="alias",value="A",start=0)
+        def owner(name,index):
+            return fact(kind="object",name="Key",field="owner",value=name,quote=name,
+                        start=index,passage=f"P{index:06}")
+        result=consolidate([alias,owner("A",1),owner("Ada",2),owner("Ben",3)])
+        self.assertEqual([(f["value"],f["quote"]) for f in result["timeline"] if f["kind"]=="object"],
+                         [("A","A"),("Ada","Ada")])
+        self.assertEqual([c["previous"] for c in result["conflicts"]],["P000002"])
+        relation=fact(kind="relationship",name="Ben",field="friend",value="A",start=4)
+        self.assertEqual(consolidate([alias,relation])["entities"][-1]["target"],"CHAR001")
+        result=consolidate([alias,dict(alias,name="Alex",start=1),owner("A",2),relation])
+        self.assertIsNone(result["entities"][-1]["target"])
+        self.assertEqual([c["reason"] for c in result["conflicts"]],
+                         ["Ambiguous owner alias","Ambiguous relationship target"])
+
     def test_identity_and_state(self):
         facts=[fact(field="alias",value="A"),fact(name="A"),fact(name="Ada",value="red"),
                fact(name="Ada",value="white",timeline="flashback",time=-1),
