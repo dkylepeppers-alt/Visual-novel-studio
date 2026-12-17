@@ -82,8 +82,11 @@ def call(settings, name, path, payload=None, idem=None, multipart=None):
         headers["Content-Type"] = "application/json"
     else:
         data = None
-    result = json.loads(transfer(base+"/"+path,"POST" if data is not None else "GET",data,headers))
-    return result.get("data",result) if name=="spicy" else result
+    # A leading slash addresses the provider origin, e.g. SpicyAPI's OpenAI-compatible /v1 next to /api/v1.
+    parts = urlsplit(base)
+    url = f"{parts.scheme}://{parts.netloc}{path}" if path.startswith("/") else base+"/"+path
+    result = json.loads(transfer(url,"POST" if data is not None else "GET",data,headers))
+    return result.get("data",result) if name=="spicy" and not path.startswith("/") else result
 
 
 def cli_text(provider, model, message):
@@ -159,7 +162,7 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
                 body["max_completion_tokens"]=body.pop("max_tokens")
                 if model.startswith(("gpt-5","o1","o3","o4")):
                     body.pop("temperature")
-            result=call(settings,name,"chat/completions",body)
+            result=call(settings,name,"/v1/chat/completions" if name=="spicy" else "chat/completions",body)
             reported=cost(result,note)
             answer=result["choices"][0]["message"]["content"]
         if system and note and isinstance(result.get("usage"),dict):

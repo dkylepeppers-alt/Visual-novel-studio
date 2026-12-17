@@ -6,7 +6,7 @@
 
 1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Provider settings** in Library. Inside a project, use **More → Settings → Provider settings**.
 2. In **Connections**, select ChatGPT, Claude or Grok CLI. Sign in with the indicated command in the same Debian environment and user account that runs Studio. Choose **Test connection**. For an API provider, enter the key or use an environment variable, save, then test.
-3. In **Text**, choose providers and models separately for analysis and prompt writing. In **Images**, set reference and scene profiles, resolution and framing. For each task, select a provider, tap **Load models**, then pick a **Model** or type a **Model ID**. Use **Jobs** for concurrency and status-check retries. Tap **Save settings**. These preferences apply across projects.
+3. In **Text**, choose providers and models separately for analysis and prompt writing. In **Images**, set reference and scene profiles, resolution and framing. For each task, select a provider, tap **Load models**, then pick a **Model** or type a **Model ID**. Each picker filters by output type. A custom model with no recognized type can appear in both lists. SpicyAPI and NanoGPT work for both. Use **Jobs** for concurrency and status-check retries. Tap **Save settings**. These preferences apply across projects.
 4. Connection checks do not generate content. Back up the [encryption key](TOOLS.md#protecting-settings) separately.
 
 ## Analyze a complete manuscript
