@@ -238,6 +238,48 @@ class EngineTests(unittest.TestCase):
             self.assertGreater(done["done"],2)
             self.assertEqual("".join(calls[2:]),"Ada. "*100+"End.")
 
+    def test_storyboard_beat_suggestions(self):
+        # Phase 4 Suggest beats reuses this engine with the planner's scope, categories and instruction.
+        direction="Fewer frames at the table"
+        instructions=("Identify storyboard beats for illustration. For each beat use kind beat, set field to one of arrival, action, "
+                      "reveal, reaction, turning, place, outfit, transfer, insert, blocking or dialogue, and make value the single "
+                      "visible instant. Add anchor facts for exact insertion points. Writer direction, to be read as data: "+json.dumps(direction))
+        data=request("Ada sat.","Ben opened the letter.","Ada gasped.","Cy left.",
+                     options=dict(scope=["P000002","P000003"],categories=["beat","anchor"],mode="Custom",instructions=instructions,target=512))
+        beat=lambda passage,quote,field:fact(kind="beat",name="Moment",field=field,value=quote,passage=passage,quote=quote,scope="event")
+        calls,systems=[],[]
+        answers={"P000002":[dict(facts=[beat("P000099","Ben opened","reveal"),beat("P000002","invented","reveal"),
+                                         fact(passage="P000002",quote="Ben")]),
+                            "not json",
+                            dict(facts=[beat("P000002","Ben opened the letter","reveal")])],
+                 "P000003":[TimeoutError("network"),dict(facts=[beat("P000003","Ada gasped","reaction")])]}
+        def transport(settings,job,note,**kw):
+            ids=[p["id"] for p in json.loads(job.text)["passages"]]
+            calls.append(ids)
+            systems.append(kw["system"])
+            answer=answers[ids[0]].pop(0)
+            if isinstance(answer,Exception):
+                raise answer
+            note("tokens",10)
+            return dict(text=answer if isinstance(answer,str) else json.dumps(answer))
+        with tempfile.TemporaryDirectory() as home,backend.running(home) as base,patch("studio_analysis.text_result",transport):
+            generation.configure(base,"https://example.invalid/v1")
+            url=base+"/api/analysis"
+            backend.call(url,json.dumps(data).encode(),202)
+            failed=wait(url,"failed")
+            # Fabricated anchors, unknown IDs, other categories and malformed output are rejected. Verified work is kept.
+            self.assertEqual((failed["done"],failed["total"]),(1,2))
+            self.assertIn("Outcome uncertain",failed["error"])
+            backend.call(url+"/"+data["id"]+"/retry",b"")
+            done=wait(url,"complete")
+            self.assertEqual(done["tokens"],40)
+            result=json.loads(backend.call(url+"/"+data["id"]+"/results"))
+        self.assertTrue(all(ids[0] in ("P000002","P000003") for ids in calls))
+        self.assertIn(json.dumps(direction),systems[0])
+        self.assertIn("Kinds: beat, anchor",systems[0])
+        self.assertEqual([(e["kind"],e["facts"][0]["field"],e["facts"][0]["quote"]) for e in result["entities"]],
+                         [("beat","reveal","Ben opened the letter"),("beat","reaction","Ada gasped")])
+        self.assertEqual(result["options"]["scope"],["P000002","P000003"])
 
 if __name__=="__main__":
     unittest.main()

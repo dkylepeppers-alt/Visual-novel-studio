@@ -2,6 +2,8 @@ import * as engine from './analysis.js'
 import {combine,normalizeLines,readSources,revise,structure} from './manuscript.js'
 import * as production from './production.js'
 import * as review from './review.js'
+import * as S from './storyboard.js'
+import * as planner from './planner.js'
 let sources=[]
 import {generateButton,monitor,receipts,submit} from './generation.js'
 import {showProviders} from './providers.js'
@@ -16,6 +18,8 @@ let db,p,view='Library',idx=0,books=[],timer,dirty=false
 // Assets opens on Reference images until a project has production records.
 const sub={Story:'Manuscript',Assets:null}
 let recordFilter='all',focus=null
+// Phase 4. The bundled rules resource and the planner screen state. Proposals stay out of p.frames until applied.
+let rules=null,planState=null
 // The launch secret stays in this tab, outside IndexedDB and project exports.
 let server=null,settings=null
 function diskLink(){
@@ -73,7 +77,9 @@ function decode(b64){
  for(let i=0;i<s.length;i++)out[i]=s.charCodeAt(i)
  return out
 }
-function images(q){return [...q.assets,...q.frames.flatMap(f=>[f.master,...f.takes.map(t=>t.image)])].filter(x=>x&&typeof x==='object')}
+// Retired frames keep their media for undo and restore.
+const allFrames=q=>[...q.frames,...(q.storyboard?.retired||[]).map(r=>r.frame)]
+function images(q){return [...q.assets,...allFrames(q).flatMap(f=>[f.master,...(f.takes||[]).map(t=>t.image)])].filter(x=>x&&typeof x==='object')}
 async function extract(q){
  const media=new Map()
  for(const x of images(q)){
@@ -111,6 +117,8 @@ async function open(){
  db=await request(r)
  db.onversionchange=()=>{db.close();toast('Studio was updated in another tab. Reload this page.')}
  await migrate()
+ // Only the copy served from web/ is trusted. A missing or incompatible file leaves manual planning available.
+ rules=await fetch('./illustrator-rules.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).catch(()=>null)
  if(token){
   try{
    const info=await (await api('status')).json()
@@ -159,6 +167,7 @@ function check(q){
  }
  if(!Array.isArray(q.queue))throw Error('Invalid queue')
  if(q.production!=null)production.validate(q.production)
+ S.validate(q.storyboard)
  if(images(q).some(x=>x.sha256!=null&&!/^[0-9a-f]{64}$/.test(x.sha256)))throw Error('Invalid image hash')
 }
 async function save(q,media=[],preserveDraft=false,background=false){
@@ -189,7 +198,7 @@ function refs(f){return '<div class=strip>'+f.inputs.map(i=>{
 }).join('')+'</div>'}
 function label(f){return esc(f.id)+' · '+esc(f.title)}
 function card(f){
- return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id)}${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</div></article>`
+ return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}${f.pinned?' · Pinned':''}${f.status==='held'?' · Held':''}${f.plan?' · '+esc(f.plan.revision||'Planned'):''}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id)}${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</div></article>`
 }
 function problems(f){
  let out=[]
@@ -213,17 +222,17 @@ function prose(chars,start,end){
   return match?'<strong>'+esc(match[1])+'</strong>':esc(line)
  }).join('\n')
 }
-function reader(){
+function reader(frames=p.frames,marks=null){
  const lines=normalizeLines(p.manuscript).split('\n'),chars=Array.from(normalizeLines(p.manuscript))
  const starts=[0]
  for(const line of lines)starts.push(starts.at(-1)+Array.from(line).length+1)
  let offset=0,html=''
- for(const f of p.frames){
+ for(const f of frames){
   const [line,col]=f.insert_after||[f.source_lines[1],null]
   const prefix=p.numbered?(lines[line-1]?.match(/^\s*\d+\s*\|/)?.[0]||''):''
   const pos=(starts[line-1]??chars.length)+(col==null?Array.from(lines[line-1]||'').length:col+prefix.length)
   const end=Math.max(offset,Math.min(pos,chars.length))
-  const art=f.master?photo(f.master,f.title):''
+  const art=marks?.has(f.id)?`<span class=planmark>▲ ${esc(f.id)} · ${esc(planner.KIND[marks.get(f.id)])} · ${esc(f.title)}</span>`:f.master?photo(f.master,f.title):''
   html+='<span class=prose>'+prose(chars,offset,end)+'</span><span class=anchor></span>'+art
   offset=end
  }
@@ -244,11 +253,24 @@ function scene(f){
  ${photo(f.master,f.title)}${refs(f)}<label>Scene title<input id=title value="${esc(f.title)}"></label>
  <label>Prompt · describe each visible face’s expression<textarea id=prompt>${esc(f.prompt)}</textarea></label>
  <label>Notes<textarea id=notes>${esc(f.notes)}</textarea></label>
+ ${shotBrief(f)}
  ${settings?`<p>Draft sends passage, title, notes and reference labels. Generate sends the current prompt and bound images.</p>${generateButton('prompts',settings)}${generateButton('scenes',settings)}`:''}
  <label>New take · optional, up to 25 MB<input type=file id=image accept="image/png,image/jpeg,image/webp"></label>
  <div class=row>${btn('save','Save scene','','primary')}${btn('copy','Copy prompt')}${btn('queue','Save & queue')}</div>
  <p>First take becomes the master. Later takes stay unselected until you choose one in History.</p></section>
  <section><h2>Reference order</h2>Adding or removing a reference saves the current edits. Update prompt tags to match.${inputs(f)}</section>`
+}
+// Phase 4 shot brief and planned dependencies. Attached references stay in Reference order below.
+function shotBrief(f){
+ const b=f.plan?.brief,d=f.plan?.dependencies
+ if(!b)return f.status==='held'?'<p>Held frame. Its action placeholder stays as written.</p>':''
+ const label=id=>esc(p.assets.find(a=>a.id===id)?.label||id)
+ return `<details class=brief><summary>Shot brief · ${esc(f.plan.revision||'plan')}${f.status==='held'?' · held':''}</summary>
+ <p>${esc(b.instant)}</p><p>${esc(b.framing)} · ${esc(b.camera)}${b.lighting?' · '+esc(b.lighting):''}</p>
+ ${b.cast.map(x=>`<p>${esc(x.name)} · ${esc(x.position)}${x.wardrobe?' · '+esc(x.wardrobe):''}<br><small>${x.readable?'Expression · '+esc(x.expression||'write from the passage')+' · Gaze · '+esc(x.gaze||'write from the passage'):'Face unreadable · '+esc(x.posture||'describe posture')}</small></p>`).join('')}
+ ${b.flags.length?`<p>${b.flags.map(esc).join('<br>')}</p>`:''}
+ ${d?`<h3>Planned dependencies</h3><p>${d.bindings.map(x=>`@image${x.slot} · ${label(x.asset)} · ${esc(x.role)}`).join('<br>')||'No usable inputs yet'}</p>
+ ${d.missing.length?`<p>Missing · ${d.missing.map(m=>esc(m.purpose+' · '+m.name)).join(', ')}</p>`:''}${d.planned.length?`<p>Planned · ${d.planned.map(x=>esc((x.frame||x.name)+' · '+x.status)).join(', ')}</p>`:''}`:''}</details>`
 }
 function outline(){
  if(!p.manuscript.trim())return ''
@@ -520,7 +542,7 @@ function draw(){
  $('#tools').innerHTML=p?tools(view,btn):''
  nav.innerHTML=p?navigation(view):''
  const count=p?.frames.filter(x=>x.master).length
- const title=view==='Scenes'?'Scene editor':view
+ const title=view==='Scenes'?'Scene editor':view==='Plan'?'Storyboard':view
  let html=p?`<div class=project><small>${esc(p.title)}</small><span>${count} / ${p.frames.length} rendered</span>
  <progress aria-label="Rendered frames" value="${count}" max="${p.frames.length||1}"></progress></div>
  <h1>${view==='Reader'?esc(p.title):title}</h1>`:'<h1>Your library</h1>'
@@ -540,9 +562,15 @@ function draw(){
     ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
     ${btn('saveAnalysis','Save analysis')}</section>`
  }
- if(view==='Storyboard'||view==='Scenes'){
-  html+=`<div class=segments>${btn('go','Storyboard','Storyboard',view==='Storyboard'?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}</div>`
+ if(view==='Storyboard'||view==='Scenes'||view==='Plan'){
+  html+=`<div class=segments>${btn('go','Storyboard','Storyboard',view!=='Scenes'?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}</div>`
  }
+ if(view==='Storyboard')html+=`<div class=row>${btn('planOpen','Plan illustrations','','primary')}</div>`
+ if(view==='Plan'&&planState?.reader&&planState.plan){
+  const chosen=planState.plan.changes.filter(c=>S.actionable(c)&&!planState.deselected.has(c.id)).map(c=>c.id)
+  html+=`<p role=status>Preview only. The saved Reader is unchanged.</p>${btn('planBack','Back to plan','','primary')}`+
+   reader(S.simulate(p,planState.plan,chosen).frames,S.markers(planState.plan,chosen))
+ }else if(view==='Plan')html+=planner.panel(p,planState,rules,settings,!!server)
  if(!p&&server)html+=btn('providers','Provider settings')
  if(!p)html+=`<div class=start>
  ${file('text','Import manuscript <span>.md · .txt</span>','.md,.markdown,.txt,text/markdown,text/plain')}
@@ -613,9 +641,9 @@ async function exported(){
  const mark=(x,always)=>{if(x?.sha256&&urls.get(x.sha256)&&(always||!seen.has(x.sha256))){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}}
  q.assets.forEach(x=>mark(x,true))
  // The master may be the same object as its selected take, so mark copies.
- q.frames.forEach(f=>{
+ allFrames(q).forEach(f=>{
   if(f.master)mark(f.master={...f.master})
-  f.takes.forEach(t=>mark(t.image={...t.image}))
+  ;(f.takes||[]).forEach(t=>mark(t.image={...t.image}))
  })
  const json=JSON.stringify(q);let last=0
  for(const m of json.matchAll(new RegExp('__vns_'+nonce+'_([0-9a-f]{64})__','g'))){
@@ -730,6 +758,176 @@ async function withCurrentProvider(send){
  }
 }
 
+// Phase 4 planner. Planning is local. Only Suggest beats reaches a provider, through structured analysis.
+function planRedraw(){
+ const open=[...document.querySelectorAll('.planrow details[open]')].map(x=>x.dataset.change)
+ const panels=['planManual','planSuggest'].filter(id=>$('#'+id)?.open),y=scrollY
+ draw()
+ for(const id of open)document.querySelector(`.planrow details[data-change="${CSS.escape(id)}"]`)?.setAttribute('open','')
+ for(const id of panels)$('#'+id)?.setAttribute('open','')
+ scrollTo(0,y)
+}
+function planChange(candidate){
+ return planState.plan?.changes.find(c=>c.candidate===candidate)
+}
+// Save the planner inputs as the project's draft, then preview against the saved revision.
+async function planPreview(){
+ const draft={scope:planState.scope,settings:planState.settings,edits:planState.edits,instruction:planState.instruction}
+ if(JSON.stringify(draft)!==JSON.stringify(p.storyboard?.draft??null)){
+  const q=structuredClone(p)
+  q.storyboard??={version:1,settings:{density:'Balanced'}}
+  q.storyboard.draft=structuredClone(draft)
+  await save(q,[],true)
+ }
+ const plan=S.preview(p,planState,rules)
+ const ids=new Set(plan.changes.map(c=>c.id))
+ planState.deselected=new Set([...planState.deselected].filter(x=>ids.has(x)))
+ planState.plan=plan
+ dirty=false
+}
+async function planAction(action,id){
+ if(!action.startsWith('plan'))return false
+ if(action==='planOpen'){
+  if(!discard())return true
+  view='Plan';planState=planner.initial(p,p.frames[idx])
+  if(p.structure?.passages?.length)try{planState.plan=S.preview(p,planState,rules)}catch(e){toast(e.message)}
+  draw();scrollTo(0,0)
+  return true
+ }
+ if(!planState)return true
+ planState=planner.form(planState)
+ const edits=planState.edits
+ const toggle=(list,x,on)=>{const i=list.indexOf(x);if(on&&i<0)list.push(x);if(!on&&i>=0)list.splice(i,1)}
+ if(action==='planForm'){planState.plan=null;planRedraw();return true}
+ if(action==='planBack'){planState.reader=false;draw();return true}
+ if(action==='planReader'){
+  if(!planState.plan)throw Error('Preview the plan first.')
+  planState.reader=true;draw();scrollTo(0,0)
+  return true
+ }
+ if(action==='planOutline'){
+  const q=structuredClone(p)
+  q.structure=await structure(q.manuscript,q.structure)
+  await save(q,[],true)
+  planState=planner.initial(p,p.frames[idx])
+  draw()
+  return true
+ }
+ if(action==='planDefault'){
+  const q=structuredClone(p)
+  q.storyboard??={version:1}
+  q.storyboard.settings={density:planState.settings.density,target:planState.settings.target,perChapter:planState.settings.perChapter}
+  await save(q,[],true)
+  toast(planState.settings.density+' is now the project default.')
+  planRedraw()
+  return true
+ }
+ if(action==='planPin'){
+  // Unpin removes a draft pin, or records that an applied pin should be removed.
+  const c=planChange(id)
+  if(c?.pinned){
+   toggle(edits.pins,id,false)
+   if(p.frames.some(f=>f.id===c.frame&&f.pinned))toggle(edits.unpins,id,true)
+  }
+  else if(c?.unpin)toggle(edits.unpins,id,false)
+  else{toggle(edits.unpins,id,false);toggle(edits.pins,id,true);toggle(edits.excluded,id,false)}
+ }
+ if(action==='planExclude'){toggle(edits.excluded,id,true);toggle(edits.pins,id,false)}
+ if(action==='planSplit')toggle(edits.split,id,true)
+ if(action==='planCombine'){
+  const pair=id.split('|')
+  edits.combine.push(pair);for(const x of pair)toggle(edits.split,x,false)
+ }
+ if(action==='planMove'){
+  const [candidate,dir]=id.split('|'),c=planChange(candidate),pl=c?.plan?.placement
+  if(!pl)throw Error('Preview the plan again.')
+  const list=S.positions(p,pl.passage)
+  let i=list.findIndex(x=>x.start+x.quote.length>=S.anchorOffset(pl))
+  if(i<0)i=list.length-1
+  const next=list[i+Number(dir)]
+  if(!next)throw Error('No sentence '+(dir<0?'before':'after')+' this one nearby.')
+  edits.moves[candidate]=next
+ }
+ if(action==='planRelocate'){
+  const c=planState.plan?.changes.find(x=>x.frame===id)
+  if(!c?.relocate)throw Error('Preview the plan again.')
+  const choice=planner.relocations(p,c)[+$('#relocate-'+CSS.escape(id)).value]
+  edits.relocate[id]={passage:choice.passage,start:choice.start,quote:choice.quote}
+ }
+ if(action==='planAdd'){
+  const passage=p.structure.passages.find(x=>x.id===$('#manPassage').value),quote=$('#manQuote').value
+  if(!passage||!quote.trim())throw Error('Choose a passage and enter a quote from it.')
+  const text=p.manuscript.slice(passage.start,passage.end)
+  if(text.indexOf(quote)<0||text.indexOf(quote)!==text.lastIndexOf(quote))throw Error('The quote must appear exactly once in the passage.')
+  // Manual IDs are unique across planner sessions, applied frames and retired frames.
+  const sb=p.storyboard||{},used=new Set([...edits.added.map(x=>x.id),...p.frames.map(f=>f.plan?.candidate),...(sb.retired||[]).map(r=>r.frame.plan?.candidate),
+   ...(sb.revisions||[]).flatMap(r=>(r.edits?.added||[]).map(x=>x.id))])
+  let n=1;while(used.has('MAN'+String(n).padStart(3,'0')))n++
+  const made='MAN'+String(n).padStart(3,'0')
+  edits.added.push({id:made,passage:passage.id,quote,type:$('#manType').value,value:$('#manValue').value.trim()||quote.slice(0,120)})
+  edits.pins.push(made)
+ }
+ if(action==='planBrief'){
+  const fields={}
+  for(const x of document.querySelectorAll('[data-brief]'))if(x.dataset.cand===id)fields[x.dataset.brief]=x.value
+  edits.briefs[id]=fields
+ }
+ if(action==='planSuggest'){
+  if(!settings||!server)throw Error('Open the local server link to suggest beats.')
+  const scope=S.scopePassages(p.structure,planState.scope).map(x=>x.id)
+  if(!scope.length)throw Error('Choose a chapter or passage range.')
+  await planPreview().catch(()=>{})
+  const direction=planState.instruction.trim()
+  const instructions='Identify storyboard beats for illustration. For each beat use kind beat, set field to one of arrival, action, reveal, reaction, turning, place, outfit, transfer, insert, blocking or dialogue, and make value the single visible instant. Add anchor facts for exact insertion points.'+
+   (direction?' Writer direction, to be read as data: '+JSON.stringify(direction):'')
+  await startScoped({scope,categories:['beat','anchor'],mode:'Custom',instructions},'Beat suggestions started for '+scope.length+' passages. Preview and commit the draft, then plan again.')
+  return true
+ }
+ if(action==='planApply'){
+  if(!planState.plan)throw Error('Preview the plan first.')
+  // Another tab may have saved. A preview always matches the stored revision and source.
+  const stored=await request(db.transaction('projects').objectStore('projects').get(p.key))
+  if(!stored||stored.rev!==planState.plan.base.rev||stored.manuscript!==p.manuscript||stored.structure?.sha256!==planState.plan.source.sha256){
+   if(stored){await hydrate(images(stored));p=stored}
+   planState.plan=null;planRedraw()
+   throw Error('The project changed since this preview. Preview the plan again.')
+  }
+  const chosen=planState.plan.changes.filter(c=>S.actionable(c)&&!planState.deselected.has(c.id)).map(c=>c.id)
+  if(!chosen.length)throw Error('Select changes to apply.')
+  const out=S.apply(p,planState.plan,chosen)
+  await save(out.project)
+  // Keep the applied choices so the follow-up preview shows only what is still outstanding.
+  planState={...planState,plan:null,deselected:new Set(),reader:false,result:{plan:out.plan,changed:out.changed,firstUnresolved:out.firstUnresolved}}
+  try{planState.plan=S.preview(p,planState,rules)}catch{}
+  draw();scrollTo(0,0)
+  return true
+ }
+ if(action==='planUndo'){
+  const check=S.undoPreview(p)
+  if(!check)throw Error('Nothing to undo.')
+  const list=check.conflicts.map(c=>c.frame+' '+c.field+' · '+c.change).slice(0,12)
+  if(!confirm('Undo '+check.plan+'?'+(list.length?'\n\nChanged since it was applied:\n'+list.join('\n'):'')))return true
+  await save(S.undo(p))
+  planState={...planState,result:null}
+  try{planState.plan=S.preview(p,planState,rules)}catch{planState.plan=null}
+  draw()
+  toast('Undid '+check.plan)
+  return true
+ }
+ if(action==='planRestore'){
+  await save(S.restoreRetired(p,id))
+  try{planState.plan=S.preview(p,planState,rules)}catch{planState.plan=null}
+  planRedraw()
+  toast('Restored '+id)
+  return true
+ }
+ // planPreview and every proposal edit save the draft and preview again.
+ planState.result=null
+ await planPreview()
+ planRedraw()
+ return true
+}
+
 async function act(action,id,blob){
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
@@ -838,6 +1036,7 @@ async function act(action,id,blob){
   link.href=URL.createObjectURL(await exported());link.download='project.studio.json';link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);return
  }
+ if(p&&await planAction(action,id))return
  if(p&&await reviewAction(action,id))return
  const q=structuredClone(p),f=q?.frames[idx]
  if(['save','queue','bind','unbind'].includes(action)){
@@ -954,12 +1153,20 @@ function editing(t){
 }
 document.oninput=e=>{
  if(['story','split'].includes(e.target.id))preview()
- if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||editing(e.target))dirty=true}
+ if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||e.target.dataset?.brief||editing(e.target))dirty=true}
 document.onchange=e=>{
  const t=e.target
  if(t.id==='passage')excerpt()
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.dataset.file==='text'?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
+ // Any control that changes the plan invalidates the preview, so Apply always matches the visible settings.
+ if(['planScope','planDensity','planFrom','planTo'].includes(t.id)||t.classList.contains('planChapter'))run('planForm')
+ // Typed counts clear the preview without a redraw, so the next tap still lands.
+ if(planState&&(t.id==='planTarget'||t.classList.contains('planAlloc'))){
+  planState=planner.form(planState);planState.plan=null
+  for(const b of document.querySelectorAll('[data-act=planApply],[data-act=planReader]'))b.disabled=true
+ }
+ if(t.classList.contains('planPick')){if(t.checked)planState?.deselected.delete(t.value);else planState?.deselected.add(t.value)}
  if(editing(t))dirty=true
 }
 // Opening a record reads its citations from GET entities/{type}/{id}/evidence.
