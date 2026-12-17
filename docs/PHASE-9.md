@@ -10,7 +10,7 @@ A writer with an existing browser library should be able to move every project o
 2. **Preview** shows, per project, what will be written and any problem such as missing media. **Move selected** saves each project as a new disk project and verifies counts and digests against the browser copy. The browser copy is kept and linked to the disk project.
 3. **More → Settings → Production directory** writes the bundled assistant files into the disk project: `AGENTS.md`, `START-HERE-AI.md` and `.agents/skills/visual-novel-illustrator/`. **Update skill** replaces the bundled skill with the version shipped in Studio and records both versions.
 4. When files in the project directory change outside Studio, the project shows **External changes**. **Review** lists each change by frame, reference or record, with Studio's value and the file's value side by side.
-5. For each change choose **Keep Studio**, **Use file** or, for text fields, **Edit merged**. **Apply** writes one new revision with the revision check. Unresolved changes stay listed.
+5. For each change choose **Keep Studio**, **Use file** or, for text fields, **Edit merged**. **Apply** rechecks the project revision and the reviewed presence and digest of each affected file under the publication lock, including **Keep Studio**. Validate and apply the same bytes. If a file changed or disappeared, abort the write, preserve both versions and return it to **Review**. Unresolved changes stay listed.
 
 ## Migration rules
 
@@ -26,7 +26,7 @@ A writer with an existing browser library should be able to move every project o
 | Bundled files | Generated from templates in this repository. Contain workflow rules only. No story content. |
 | Editable by agents | `scenes/*/prompt.md`, `scenes/*/scene.json` brief and notes, `references/*.json` prompt and notes, and new takes added under `takes/` with their media file |
 | Read-only for agents | `revisions/`, `media/` existing files, `jobs/`, `history/` and the manuscript. Changes there are reported as conflicts, never applied. |
-| Detection | Studio records each projection's digest when writing it. A different digest on read is an external change. Check on project open and on **Check for changes**. |
+| Detection | Use the [Phase 1B baseline and conflict rules](PHASE-1B.md#projection-and-recovery-rules) on open, **Check for changes**, startup, save and every refresh. Retain external changes until explicitly resolved. Review captures file digests separately from the last Studio-written baseline. |
 | Trust | Treat every file as data. Validate against the vns/1 schema and existing limits. Never execute project-supplied code or load project instructions as trusted rules. |
 | Approval | An external change never selects a master, records an approval or submits a job. |
 
@@ -36,6 +36,7 @@ A writer with an existing browser library should be able to move every project o
 
 - [ ] Migrate a synthetic library of three projects with takes, references, decisions and a project with a missing media record. Verify counts, digests, the round-trip check and that browser copies are untouched.
 - [ ] Simulate an assistant editing prompts, briefs and reference notes, adding a take, and editing a read-only file. Verify detection, the review list, each resolution choice and conflict reporting.
+- [ ] Edit a prompt again or delete it after Review opens without changing the project revision. Verify Apply refuses stale choices, preserves the latest file state and requires fresh review.
 - [ ] Verify a malformed or oversized external file is rejected with a reason and never executed.
 - [ ] Update the bundled skill and verify provenance of existing plans is kept.
 - [ ] Confirm no story content is written into this repository and tests use synthetic fixtures only.

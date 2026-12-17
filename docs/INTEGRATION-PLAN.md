@@ -21,6 +21,8 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 9 | Planned in [PHASE-9.md](PHASE-9.md) | Library migration to disk, production directories and external edit reconciliation |
 | 10 | Planned in [PHASE-10.md](PHASE-10.md) | Scoped project assistant with previewed change sets |
 
+**PR #18 review clarifications on the planning branch.** Phase 1B reserves media during saves and preserves external edits for Phase 9. Phases 5 and 6 track approved take identities through reference changes and frame merges. Phase 7 separates recovery from resubmission and persists pending requests. Phase 8 verifies all portable fields against source digests. These remain implementation and regression requirements for the individual phase PRs.
+
 ## Architecture
 
 One command in Termux with Debian PRoot starts FastAPI on loopback. It serves only web/ as static files. Keep vanilla JavaScript and split it into modules as features grow. The UI calls local endpoints for project storage, LLM tasks and image jobs. Reuse the existing Python renderers through provider adapters. No external hosting required.
@@ -43,9 +45,15 @@ projects/<id>/
   START-HERE-AI.md
   project.json
   manuscript/original.md
-  characters/
-  locations/
-  objects/
+  analysis/
+  entities/characters/
+  entities/locations/
+  entities/wardrobes/
+  entities/objects/
+  relationships/
+  continuity/
+  narrative/
+  production/reference-plan.json
   references/
   scenes/F001/
     scene.json

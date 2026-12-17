@@ -10,12 +10,13 @@ A reader should see the finished illustrated story with nothing from production 
 2. **Reader → Options** offers chapter navigation, font size and **Show alternate takes**. With that option on, an illustration with more than one take shows a small take switcher that changes only the view, never the master.
 3. **More → Export project** keeps the vns/1 JSON. Before downloading, Studio runs **Check export** in the browser: it restores the file into memory and compares it with the saved project. The result lists any mismatch. Export is still allowed.
 4. **More → Export reading copy** writes a single self-contained HTML file with the prose and selected masters, without prompts, notes, takes, receipts or production records.
-5. **Library → Restore project** shows the same check after restore: manuscript checksum, frame order, anchors, takes, masters, references and decisions.
+5. **Library → Restore project** checks restored content against source digests carried in new exports. Legacy files show **Source comparison unavailable** and a separate import integrity result.
 
 ## Export contract
 
 | Content | Rule |
 | --- | --- |
+| Project | Format, title, ordered `queue`, render preference, structure and all other portable metadata |
 | Manuscript | Byte-identical, including BOM, line endings and Unicode. Same structure checksum. |
 | Frames | Same IDs, order including lettered inserts, `insert_after`, `source_lines`, plan, prompt history, inputs and review flags |
 | Images | Every take, master and reference image once, by digest. Digests verified on restore. |
@@ -28,13 +29,14 @@ The reading copy uses the Reader's own placement code so positions match exactly
 
 ## Round-trip check
 
-- Compute a canonical digest per section: manuscript, frames, images, decisions, production and storyboard. Compare the in-memory restore against the saved project. Report the first differing item in each section.
+- Before serialization compute SHA-256 digests from the saved source for every portable section above, including storyboard drafts and undo history. Include a versioned section map in new exports. Cover every remaining portable field in project metadata. Exclude only the verification map itself, device-local storage identities and the explicitly excluded private data above.
+- Canonicalize object keys recursively, retain array order and exact strings, normalize embedded images to verified byte digests and hash compact UTF-8 JSON. Compare the restored project against the source map on any device. Report missing or mismatched sections and identify differing items where the source is available. For legacy files compare parsed data with restored data only. That check cannot detect omissions at export.
 - Run the same check for browser-only projects, disk projects with Phase 1B media files, and projects restored from a disk snapshot.
 - A project that fails the check stays exportable. The report names what would be lost.
 
 ## Acceptance checklist
 
-- [ ] Round-trip synthetic projects containing BOM, CRLF, lone CR, emoji, combining marks, lettered inserts, multiple placements at one anchor, alternate takes, locked masters, approvals and retired frames. Verify every section digest matches.
+- [ ] Round-trip synthetic projects containing BOM, CRLF, lone CR, emoji, combining marks, lettered inserts, multiple placements at one anchor, alternate takes, locked masters, approvals and retired frames. Verify every section digest matches on an empty device. Clear a nonempty queue, omit metadata and reorder frames separately after hashing. Each must fail verification. Confirm legacy exports restore without claiming a source match.
 - [ ] Verify Reader hides frames without masters and shows the take switcher only when enabled, without changing the master.
 - [ ] Verify the reading copy matches Reader positions and contains no prompts, notes, receipts, credentials or production data.
 - [ ] Restore a disk project export into browser-only mode and back to disk. Verify media digests.

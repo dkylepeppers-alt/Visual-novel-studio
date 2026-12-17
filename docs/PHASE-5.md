@@ -10,7 +10,7 @@ A writer should be able to turn the 3C reference plan into approved masters for 
 2. Expand a row to see the source evidence for appearance, physique, wardrobe and alternate looks, the dependencies and the scenes that bind it. **Draft prompt** uses the text profile to write an editable prompt from that evidence. Manual editing is always available.
 3. **Generate reference** submits one job with the edited prompt, the framing preset and the approved masters it depends on. **Upload take** adds an external image. Both add a take. Neither replaces the master.
 4. **Compare takes** reuses the History comparison. **Select master** sets the master. **Lock** prevents later selection changes until unlocked. **Record approval** adds a dated human decision. No action approves anything implicitly.
-5. **Where used** lists frames that bind the reference. When a locked master changes, those frames are flagged **Reference updated · review** in Scenes. Their own takes and masters are untouched.
+5. **Where used** lists frames that bind the reference. When any master changes, including an unlocked one, those frames are flagged **Reference updated · review** in Scenes. Their own takes and masters are untouched.
 6. Assets that are not in the plan remain as manual references with the same take, master and lock controls.
 
 ## Reference record
@@ -21,7 +21,7 @@ Extend each asset in `project.assets`. Keep vns/1 backward compatible. An existi
 | --- | --- |
 | `id`, `label` | Existing asset identity and display name |
 | `need` | Reference plan ID such as `REQ-C001-FACE`, or null for manual references |
-| `records` | Linked production record IDs. Keep `record.reference.asset` in sync. |
+| `records` | Linked production record IDs. Index assets by unique need ID across planning, reanalysis and restore. For characters, migrate and mirror `record.reference.asset` only for the face. Build and look links never overwrite it. Keep the legacy link for single-need records. |
 | `purpose`, `framing`, `role` | From the plan: facial master, build, wardrobe, location plate or recurring object |
 | `look` | Optional alternate look name, such as a later disguise or injury, scoped by timeline and story range |
 | `lighting`, `angle` | Optional capture notes for prompts |
@@ -41,7 +41,7 @@ Extend each asset in `project.assets`. Keep vns/1 backward compatible. An existi
 | Alternate look | Base facial master, then the base build. |
 | Location plate, object | None unless the user binds one. |
 
-- **Generate reference** is disabled until each required dependency has a master. The row names the first missing dependency and links to it.
+- **Generate reference** is disabled until every required dependency has a selected master and a human approval matching its asset ID, take version and digest. Show the first missing or unapproved dependency. Recheck the exact selection and decision on the server before sending. A replacement inherits no approval.
 - Use the master's digest at submission time. Record it in the take so a later master change is visible.
 - Never bind expression or gaze. Keep the existing `@image` tag validation and the ten-reference limit.
 - Submitting uses the existing `/api/jobs` route, task `references`, with the reference ID as the target. The completed job adds a take to that reference instead of creating a new asset. Keep duplicate-job protection by job ID.
@@ -57,7 +57,8 @@ Extend each asset in `project.assets`. Keep vns/1 backward compatible. An existi
 
 - [ ] Build masters for a synthetic cast with two characters, a wardrobe change, an alternate look, a location and a recurring object. Verify plan order, dependency blocking and slot order of submitted inputs.
 - [ ] Verify generated and uploaded takes, comparison, master selection, lock and unlock, approvals and reported costs. Confirm no action selects or approves implicitly.
-- [ ] Change a locked master used by three frames. Verify the frames are flagged and their own data is unchanged.
+- [ ] Link face and build independently, reanalyze, export and restore. Verify the legacy character link still resolves to the face. Block selection without approval and a replacement between preview and send. Accept only approval of the current take.
+- [ ] Replace an unlocked master used by three frames. Repeat with a locked master after verifying replacement fails until unlock. Verify the frames are flagged and their own data is unchanged.
 - [ ] Open a pre-Phase 5 project and confirm each asset becomes a usable reference. Export and restore with takes and decisions intact.
 - [ ] Use fake providers for prompt drafting and image jobs. Test failures, duplicate results and stale settings.
 - [ ] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload. Reading and comparing work offline. Generation needs the server.
