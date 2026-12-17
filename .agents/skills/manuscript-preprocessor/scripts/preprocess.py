@@ -19,8 +19,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 FORMAT = "vns-scenes/1"
@@ -94,8 +96,8 @@ def scan(lines: list[str], promote: set[str]) -> tuple[list[dict], list[dict]]:
         if fm:
             mark = fm.group(1)
             if fence is None:
-                fence = mark[0]
-            elif mark[0] == fence:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence) and not raw[raw.index(mark) + len(mark):].strip():
                 fence = None
         m = STUDIO_HEADING.match(raw)
         if m:
@@ -184,6 +186,9 @@ def settle_levels(headings, scene_level, chapter_level, nest=False):
             scene_level = min(6, max(deepest or 0, chapter_level if has_chapters else 0) + 1)
         else:
             scene_level = deepest or 1
+            if has_chapters and scene_level <= chapter_level:
+                # Promoted chapters must stay chapters.
+                scene_level = min(6, chapter_level + 1)
     counters = {}
     for h in headings:
         if h["level"] is None:
@@ -232,7 +237,7 @@ def studio_frames(lines):
         if m:
             title, group = m.group(2), None
             continue
-        if not line.strip():
+        if not js_trim(line):
             continue
         if group is None:
             group = {"source_lines": [i + 1, i + 1], "title": studio_title(title or js_trim(line))}
@@ -248,7 +253,7 @@ def paragraph_count(lines):
         if STUDIO_HEADING.match(line):
             inside = False
             continue
-        if not line.strip():
+        if not js_trim(line):
             inside = False
         elif not inside:
             count, inside = count + 1, True
@@ -314,7 +319,7 @@ def paragraphs_in(lines, first, last):
     out, cur = [], None
     for n in range(first, last + 1):
         text = lines[n - 1]
-        if not text.strip():
+        if not js_trim(text):
             cur = None
             continue
         if cur is None:
@@ -438,7 +443,7 @@ def propose_splits(lines, level, density="balanced", force=(), refuse=()):
             fill(lo, hi)
         for i, (score, why) in sorted(cuts.items()):
             para = paras[i]
-            if para["start"] - 1 < 1 or lines[para["start"] - 2].strip():
+            if para["start"] - 1 < 1 or js_trim(lines[para["start"] - 2]):
                 continue
             found[para["start"] - 1] = {"line": para["start"] - 1, "level": level, "title": scene_title(para["body"]),
                                         "raw_title": None, "repair": "auto-split", "score": round(score, 1),
@@ -563,7 +568,12 @@ def report(m) -> str:
     for f in m["findings"]:
         fix = f" Fix: `{f['fix']}`" if f.get("fix") else ""
         out.append(f"- **{f['severity']}** line {f['line']} `{f['code']}`: {f['message']}{fix}")
-    return "\n".join(out) + "\n"
+    return readable("\n".join(out) + "\n")
+
+
+def readable(text: str) -> str:
+    """Studio's 48-unit title cut can split an emoji. Show U+FFFD for the half."""
+    return re.sub("[\ud800-\udfff]", "\ufffd", text)
 
 
 def esc(s):
@@ -579,7 +589,7 @@ def worksheet(m) -> str:
                 "- Point of view:", "- Location:", "- Time and light:", "- Visible characters:",
                 "- Wardrobe or appearance changes:", "- Recurring objects:", "- Key beats (line numbers):",
                 "- Continuity notes:", ""]
-    return "\n".join(out)
+    return readable("\n".join(out))
 
 
 def studio_root():
@@ -597,11 +607,22 @@ def write(path: Path, data: str, source: Path, force: bool):
     root = studio_root()
     if root and (target == root or root in target.parents):
         raise Refused(f"refusing to write story material inside the Studio checkout: {path}")
-    if target.exists() and not force:
-        raise Refused(f"{path} exists. Pass --force to replace it.")
+    if target.exists():
+        if os.path.samefile(target, source):
+            raise Refused(f"refusing to overwrite the manuscript through a link: {path}")
+        if not force:
+            raise Refused(f"{path} exists. Pass --force to replace it.")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with open(target, "w", encoding="utf-8", newline="") as fh:
-        fh.write(data)
+    # Write a new file and rename it over the target, so replacing an output
+    # never writes through a hard link into another file.
+    fd, temp = tempfile.mkstemp(dir=target.parent, prefix="." + target.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(data)
+        os.replace(temp, target)
+    except BaseException:
+        os.unlink(temp)
+        raise
 
 
 def main(argv=None):
@@ -635,7 +656,7 @@ def main(argv=None):
     except UnicodeDecodeError:
         print(f"{a.manuscript} is not UTF-8. Save it as UTF-8 and try again.", file=sys.stderr)
         return 2
-    if not text.strip():
+    if not js_trim(text):
         print("The manuscript is empty.", file=sys.stderr)
         return 2
     try:
@@ -649,7 +670,7 @@ def main(argv=None):
                                      a.title, a.split, split_at, keep)
     try:
         if a.manifest:
-            write(a.manifest, json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", a.manuscript, a.force)
+            write(a.manifest, json.dumps(manifest, ensure_ascii=True, indent=1) + "\n", a.manuscript, a.force)
         if a.worksheet:
             write(a.worksheet, worksheet(manifest), a.manuscript, a.force)
         if a.fixed:
@@ -660,6 +681,9 @@ def main(argv=None):
             write(a.report, report(manifest), a.manuscript, a.force)
     except Refused as e:
         print(e, file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"cannot write {e.filename or 'output'}: {e.strerror or e}", file=sys.stderr)
         return 2
     if not a.report:
         sys.stdout.write(report(manifest))

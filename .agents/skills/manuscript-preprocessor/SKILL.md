@@ -1,6 +1,7 @@
 ---
 name: manuscript-preprocessor
-description: Pre-process a Markdown manuscript organized into scenes with headings before importing it into Visual Novel Studio. Splits long or unheaded chapters into likely scenes from time and place cues, cast changes and break markers. Finds headings Studio cannot see (no space after #, non-breaking spaces, indented, escaped \#, underlined), bold-line or label scene titles and *** breaks, writes a repaired copy with unchanged line numbers, a scene report, a JSON manifest, a per-scene worksheet and a vns/1 project that restores with one frame per scene. Use when a manuscript imports as one giant scene or as one scene per paragraph, or before illustrating a story.
+description: >-
+  Pre-process a Markdown manuscript organized into scenes with headings before importing it into Visual Novel Studio. Splits long or unheaded chapters into likely scenes from time and place cues, cast changes and break markers. Finds headings Studio cannot see (no space after #, non-breaking spaces, indented, escaped \#, underlined), bold-line or label scene titles and *** breaks, writes a repaired copy with unchanged line numbers, a scene report, a JSON manifest, a per-scene worksheet and a vns/1 project that restores with one frame per scene. Use when a manuscript imports as one giant scene or as one scene per paragraph, or before illustrating a story.
 ---
 
 # Manuscript pre-processor

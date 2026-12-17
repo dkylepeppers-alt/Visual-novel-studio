@@ -1,5 +1,6 @@
 """Synthetic fixtures only. Run: python -m unittest discover -s <this folder>."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -126,6 +127,34 @@ STORY = "\n\n".join([
 ]) + "\n"
 
 
+class ReviewFixes(unittest.TestCase):
+    def test_short_fence_does_not_close_longer_one(self):
+        text = "# A\n\n````\n```\n##Inside\n````\n\nProse.\n"
+        m, _, fixed = pp.build(text, "x.md")
+        self.assertEqual(fixed, text)
+        self.assertNotIn("heading-no-space", [c for _, c in codes(m)])
+
+    def test_title_cut_inside_emoji_stays_writable(self):
+        text = "# " + "a" * 47 + "\U0001F30A tide\n\nProse.\n"
+        m, project, _ = pp.build(text, "x.md")
+        self.assertEqual(len(project["frames"][0]["title"].encode("utf-16-le", "surrogatepass")), 96)
+        pp.report(m).encode("utf-8")
+        pp.worksheet(m).encode("utf-8")
+        json.dumps(m, ensure_ascii=True).encode("utf-8")
+
+    def test_promoted_chapters_stay_chapters(self):
+        m, project, _ = pp.build("Chapter 1\n\nA.\n\nChapter 2\n\nB.\n", "x.md", promote={"labels"})
+        self.assertEqual(m["scene_level"], 2)
+        self.assertEqual(m["counts"]["chapters"], 2)
+        self.assertEqual(project["structure"]["overrides"], {})
+
+    def test_bom_only_line_is_blank_like_studio(self):
+        text = "\ufeff\n# A\n\nProse.\n"
+        m, project, _ = pp.build(text, "x.md")
+        self.assertEqual([f["title"] for f in project["frames"]], ["A"])
+        self.assertEqual(m["counts"]["studio_paragraph_mode"], 1)
+
+
 class Splits(unittest.TestCase):
     def test_cues_breaks_and_conversations(self):
         m, project, fixed = pp.build(STORY, "s.md", split="detailed")
@@ -202,6 +231,21 @@ class Cli(unittest.TestCase):
             self.assertEqual(self.run_cli(str(src), "--split-at", "5").returncode, 2)
             r = self.run_cli(str(src), "--split", "detailed", "--split-at", "x")
             self.assertEqual(r.returncode, 2)
+            link = t / "link.md"
+            os.link(src, link)
+            self.assertEqual(self.run_cli(str(src), "--fixed", str(link), "--force").returncode, 2)
+            self.assertEqual(src.read_bytes(), COLLAPSING.encode())
+            other = t / "other.md"
+            other.write_text("keep")
+            os.link(other, t / "out.md")
+            self.assertEqual(self.run_cli(str(src), "--fixed", str(t / "out.md"), "--force").returncode, 1)
+            self.assertEqual(other.read_text(), "keep")
+            (t / "afile").write_text("x")
+            r = self.run_cli(str(src), "--report", str(t / "afile" / "r.md"))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            (t / "bom.md").write_text("\ufeff \n")
+            self.assertEqual(self.run_cli(str(t / "bom.md")).returncode, 2)
             (t / "bad.md").write_bytes(b"\xff")
             self.assertEqual(self.run_cli(str(t / "bad.md")).returncode, 2)
 
