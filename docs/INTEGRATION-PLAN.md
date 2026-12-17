@@ -9,8 +9,8 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | Phase | Status | Delivered or next step |
 | --- | --- | --- |
 | 1 | Foundation delivered in [PR #4](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/4) | Optional local server, private snapshots, revision checks and restore |
-| 2 | Mobile workspace implemented, provider controls pending | Five destinations, themes, previews and comparison. Connect settings as each provider operation becomes available. |
-| 3 | Next | LLM configuration, connection test and editable manuscript analysis |
+| 2 | Workspace and provider configuration implemented in [PR #5](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/5) | Mobile navigation, appearance, previews, subscription checks, API profiles, model discovery, task and budget defaults. |
+| 3 | Next | Use saved text profiles for authorized inference and editable manuscript analysis |
 | 4–7 | Planned | Skill planning, reference and scene generation, persistent job and cost tracking |
 | 8 | Started | Reader hides draft controls. Portable production export checks remain. |
 | 9–10 | Planned | Library migration, external agents and assistant |
@@ -58,7 +58,11 @@ projects/<id>/
 
 **In this checkout** projects have five primary destinations on a bottom bar up to 950 CSS pixels wide and a top bar on larger screens. Story shows the original text and a scene index. Assets holds reusable references. Scenes groups Storyboard and Editor. Reader shows the illustrated text. More groups Queue, History, Diagnostics, Settings and Export project. Import stays in Library. Color preferences persist on the device. The editor and History support horizontal swipes and Previous/Next. Images open in a full-screen viewer. History compares two takes. Progress counts selected masters.
 
-**Remaining work** includes connection and model settings with Phase 3, image controls with Phases 5–6 and cost and job controls with Phase 7. Settings currently saves a project render preference and shows server key availability when connected. There is no browser billing or AI submission.
+**Provider settings** are available from Library and More → Settings with the local server. API profiles cover NanoGPT, SpicyAPI, OpenAI, Anthropic, xAI and separate custom text/image endpoints. Subscription profiles check local ChatGPT (Codex), Claude Code and Grok CLI sessions. Model suggestions come from provider catalogs, a local cache or CLI aliases as documented in [TOOLS.md](../TOOLS.md#provider-settings). Server defaults cover four tasks, text sampling, image framing and resolution, references, concurrency, retries and USD limits. Automatic spending remains off.
+
+**Review fixes** preserve the description in image controls, remove inactive controls inside previews and apply consecutive swipe gestures in queue order.
+
+**Next integrations** use saved settings to run text tasks in Phase 3 and image jobs in Phases 5–6. Phase 7 will enforce budgets and retry policies for queued jobs and add cost views. The standalone rendering CLI retains its own options. Connection tests use no generation requests.
 
 **Original goals**
 

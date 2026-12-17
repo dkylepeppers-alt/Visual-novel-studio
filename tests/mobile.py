@@ -28,7 +28,12 @@ with sync_playwright() as pw:
     click('Reader')
     expect(t.locator('.reader img')).to_have_count(1)
     expect(t.locator('.reader .empty, .reader article')).to_have_count(0)
-    t.locator('.reader img').click()
+    picture=t.locator('.reader img')
+    description=picture.get_attribute('alt')
+    assert description and description in picture.get_attribute('aria-label')
+    picture.click()
+    expect(t.locator('#preview img')).to_have_attribute('alt',description)
+    expect(t.locator('#preview img:is([role],[tabindex],[aria-label])')).to_have_count(0)
     expect(t.locator('#preview')).to_be_visible()
     click('Close')
     click('Story')
@@ -40,6 +45,21 @@ with sync_playwright() as pw:
     expect(t.locator('#choose')).to_have_value('1')
     click('Previous')
     expect(t.locator('#choose')).to_have_value('0')
+    # Both gestures arrive synchronously while the preceding save is queued.
+    t.fill('#notes','two quick swipes')
+    t.evaluate('''() => {
+      document.querySelector('[data-act=save]').click()
+      const main=document.querySelector('main')
+      for(let i=0;i<2;i++){
+        for(const [type,x] of [['touchstart',250],['touchend',50]]){
+          const point=new Touch({identifier:i,target:main,clientX:x,clientY:120})
+          main.dispatchEvent(new TouchEvent(type,{touches:[point],changedTouches:[point]}))
+        }
+      }
+    }''')
+    expect(t.locator('#choose')).to_have_value('2')
+    t.select_option('#choose','0')
+    expect(t.locator('#notes')).to_have_value('two quick swipes')
     t.fill('#prompt','@image1 Test <script>alert(1)</script>')
     def upload(color):
         data=io.BytesIO()
@@ -62,6 +82,7 @@ with sync_playwright() as pw:
     assert 'Selected' in t.locator('article').first.inner_text()
     click('Compare takes')
     expect(t.locator('#preview img')).to_have_count(2)
+    expect(t.locator('#preview img:is([role],[tabindex],[aria-label])')).to_have_count(0)
     expect(t.locator('#preview select')).to_have_count(2)
     assert t.locator('#preview img').first.get_attribute('src') != t.locator('#preview img').last.get_attribute('src')
     t.keyboard.press('Escape')

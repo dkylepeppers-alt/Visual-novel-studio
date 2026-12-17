@@ -22,9 +22,17 @@ For subsequent launches only the last command is needed. Open the private link p
 - **Library → Disk projects → List disk projects → Open copy** creates a new browser copy linked to that revision in this tab. After closing the tab, reopen from Disk projects to continue updating it. A stale revision cannot overwrite a newer one.
 - Each changed revision stores a complete JSON snapshot up to 128 MiB, including images. Large projects can consume significant memory and storage. Drive links remain links. Keep using Export project for larger backups and copies off this device.
 
-The default private home is `~/.local/share/visual-novel-studio`. Change it with `--home` or `VNS_HOME`. Keep it outside the checkout. SQLite in `studio.sqlite3` tracks the current revision and SHA-256 digest. Under `projects/<id>/`, the initial text lives at `manuscript/original.md` and snapshots at `revisions/<digest>/project.json`. SQLite publishes a revision after the file is written. Interrupted writes can leave unreferenced files. Stop the server and copy the entire home for a full backup. Treat revision files as read-only. Individual snapshots can also be imported through Restore project.
+The default private home is `~/.local/share/visual-novel-studio`. Change it with `--home` or `VNS_HOME`. Keep it outside the checkout. SQLite in `studio.sqlite3` tracks the current revision and SHA-256 digest. Under `projects/<id>/`, the initial text lives at `manuscript/original.md` and snapshots at `revisions/<digest>/project.json`. SQLite publishes a revision after the file is written. Interrupted writes can leave unreferenced files. Stop the server and copy the SQLite database and projects directory together for a project backup. A complete home backup may also contain private provider keys. Treat revision files as read-only. Individual snapshots can also be imported through Restore project.
 
-The server binds to 127.0.0.1 on port 8080 by default. Changing `--port` changes browser storage origin. Settings shows only whether the server environment contains `NANOGPT_API_KEY` or `SPICYAPI_API_KEY`. Neither is required. The launch token and server keys are excluded from exports.
+The server binds to 127.0.0.1 on port 8080 by default. Changing `--port` changes browser storage origin. The launch token and server keys are excluded from project exports.
+
+## Provider settings
+
+Open the server link and select **Provider settings** from Library or **More → Settings**. Connections supports ChatGPT via Codex, Claude via Claude Code, Grok CLI, five API providers and custom HTTPS endpoints. Use **Test connection** for account checks and model suggestions. Text, Images and Limits store server-wide task defaults. See [connection setup, key storage and limits](TOOLS.md#provider-settings).
+
+Saved API keys are stored as plaintext in the private server home in `providers.json` with owner-only permissions (0600). Environment variables take precedence. Keep the server home in the Debian user's private filesystem. Never share the startup link or credentials file. No key is required for manual editing.
+
+This release checks connections and saves configuration. It does not submit stories, generate images from the UI or enforce budget limits on independent CLI calls.
 
 ## Browser-only mode
 
@@ -54,7 +62,7 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | More → Settings | Save a render preference, export a backup or save a disk revision when connected |
 | More → Export project | Download the current saved project as JSON |
 
-Tap any local illustration for a full-screen preview. In Editor and History, swipe left or right across the scene or use Previous and Next. History offers **Compare takes** when at least two takes exist. Choose either version in each panel. Rotate to landscape for side-by-side comparison. Close the preview before changing the master.
+Image controls include the illustration description. Tap a local illustration for a full-screen preview. The enlarged image itself has no additional action. In Editor and History, swipe left or right across the scene or use Previous and Next. Repeated swipes are processed in order after pending saves. History offers **Compare takes** when at least two takes exist. Choose either version in each panel. Rotate to landscape for side-by-side comparison. Close the preview before changing the master.
 
 ## Hosting
 

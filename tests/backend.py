@@ -57,9 +57,91 @@ def call(url, data=None, status=200, headers=AUTH, method=None):
         return raw
 
 
+def settings_check(base,home):
+    import studio_settings
+    import studio_accounts
+    from types import SimpleNamespace
+
+    api=base+"/api/settings"
+    call(api,headers={},status=401)
+    initial=json.loads(call(api))
+    assert initial["profiles"]["nano"]["source"]=="environment"
+    assert "keys" not in initial
+    payload=dict(revision=0,defaults=initial["defaults"],keys={"custom_text":"demo-secret"},
+                 endpoints={"custom_text":"https://example.org/v1","custom_image":""})
+    def put(status=200):
+        response=call(api,json.dumps(payload).encode(),status,method="PUT")
+        assert b"demo-secret" not in response
+        return json.loads(response)
+    payload["defaults"]["analysis"].update(provider="chatgpt",model="test-model")
+    payload["defaults"]["prompts"].update(provider="claude",model="sonnet")
+    payload["defaults"]["session_cents"]=550
+    saved=put()
+    assert saved["profiles"]["custom_text"]["stored"]
+    assert stat.S_IMODE((Path(home)/"providers.json").stat().st_mode)==0o600
+    assert b"demo-secret" not in call(api)
+    put(409)
+    payload.update(revision=1,keys={})
+    for field,value in [("session_cents",-1),("concurrency",0),("retries",999),("reference_limit",11)]:
+        with patch.dict(payload["defaults"],{field:value}):
+            put(422)
+    for bad in ["http://example.org", "https://a:b@example.org","https://example.org?x=y"]:
+        with patch.dict(payload["endpoints"],custom_text=bad):
+            put(422)
+
+    def check(name,status=200):
+        result=call(api+"/"+name+"/models?revision=1",status=status,method="POST")
+        assert b"demo-secret" not in result and b"dummy-key" not in result
+        return json.loads(result)
+
+    with patch.object(studio_settings,"HTTPSConnection") as https:
+        connection=https.return_value
+        response=connection.getresponse.return_value
+        response.status=200
+        response.read.return_value=b'{"data":[{"id":"demo-secret"},{"id":"fiction-model"}]}'
+        assert check("custom_text")["models"]==["fiction-model"]
+        connection.request.assert_called_with("GET","/v1/models",headers={
+            "Accept":"application/json","Authorization":"Bearer demo-secret"})
+        response.status=302
+        check("nano",502)
+        response.status=200
+        response.read.return_value=b'{"data":[{"id":"fiction-model"}]}'
+        with patch.dict(os.environ,ANTHROPIC_API_KEY="dummy-key",SPICYAPI_API_KEY="dummy-key",
+                        OPENAI_API_KEY="dummy-key", XAI_API_KEY="dummy-key"):
+            check("anthropic")
+            assert connection.request.call_args.kwargs["headers"]["x-api-key"]=="dummy-key"
+            for name in ("openai","xai","nano"):
+                assert "fiction-model" in check(name)["models"]
+            response.read.return_value=b'{"data":{"items":[{"model":"edit","enabled":true,"available":true},{"model":"disabled","enabled":false,"available":true}]}}'
+            assert check("spicy")["models"]==["edit"]
+
+    with patch.dict(os.environ,CODEX_HOME=home),patch.object(studio_accounts.subprocess,"run") as run:
+        (Path(home)/"models_cache.json").write_text('{"models":[{"slug":"cached-model"}]}')
+        result=SimpleNamespace(returncode=0,stdout=b"",stderr=b"Logged in using ChatGPT")
+        run.return_value=result
+        assert check("chatgpt")["models"]==["cached-model"]
+        assert run.call_args.args[0]==("codex","login","status")
+        assert "NANOGPT_API_KEY" not in run.call_args.kwargs["env"]
+        result.stderr=b"Logged in using API key"
+        check("chatgpt",422)
+        result.stdout=b'{"loggedIn":true,"authMethod":"claude.ai","email":"demo-secret"}'
+        assert "sonnet" in check("claude")["models"]
+        result.stdout=b'{"loggedIn":true,"authMethod":"api_key"}'
+        check("claude",422)
+        result.stdout=b'| grok-test |\n| grok-hidden | unavailable'
+        assert check("grok")["models"]==["grok-test"]
+        run.side_effect=FileNotFoundError()
+        check("grok",422)
+    payload["endpoints"]["custom_text"]="https://other.example/v1"
+    assert not put()["profiles"]["custom_text"]["stored"]
+    assert "demo-secret" not in (Path(home)/"providers.json").read_text()
+    print("PASS settings, key isolation, endpoint changes, catalogs and CLI checks")
+
+
 def check():
     with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"NANOGPT_API_KEY": "dummy-key"}):
         with running(home) as base:
+            settings_check(base,home)
             api = base + "/api/projects"
             assert b'Visual Novel Studio' in call(base + "/", headers={})
             call(base + "/studio.sqlite3", status=404)
@@ -138,6 +220,7 @@ def check():
             assert json.loads(call(url + "?revision=2", changed, method="PUT")) == saved
         with running(home) as base:
             api = base + "/api/projects"
+            assert json.loads(call(base+"/api/settings"))["defaults"]["session_cents"]==550
             assert json.loads(call(api)) == [dict(saved, title="Revised")]
             assert call(api + "/" + key) == changed
             assert len(list(Path(home).rglob("project.json"))) == 2
@@ -157,12 +240,44 @@ def browser_check():
             page.get_by_role("button", name=name, exact=True).first.click()
 
         page.goto(base + "/#studio=" + TOKEN)
+        click("Provider settings")
+        expect(page.locator("#providers")).to_be_visible()
+        page.select_option('[name=connection]',"custom_text")
+        page.fill('[name=custom_text_base]',"https://example.org/v1")
+        page.fill('[name=custom_text_key]',"fictional-test-key")
+        click("Text")
+        page.select_option('[name=analysis_provider]',"chatgpt")
+        page.fill('[name=analysis_model]',"sample-model")
+        page.select_option('[name=prompts_provider]',"claude")
+        page.fill('[name=prompts_model]',"sonnet")
+        click("Images")
+        page.select_option('[name=scenes_aspect]',"9:16")
+        click("Limits")
+        page.fill('[name=session_cents]',"1.25")
+        click("Save settings")
+        expect(page.locator("#providers [role=status]")).to_have_text("Settings saved")
+        click("Connections")
+        expect(page.locator('[name=custom_text_key]')).to_have_value("")
+        with patch("studio_settings.catalog",return_value=dict(provider="custom_text",models=["demo-id"],note="Catalog reached")):
+            click("Test connection")
+            expect(page.locator('#catalog')).to_contain_text("1 model suggestions")
+        click("Close")
+        click("Provider settings")
+        click("Text")
+        expect(page.locator('[name=analysis_provider]')).to_have_value("chatgpt")
+        expect(page.locator('[name=prompts_model]')).to_have_value("sonnet")
+        click("Images")
+        expect(page.locator('[name=scenes_aspect]')).to_have_value("9:16")
+        click("Limits")
+        expect(page.locator('[name=session_cents]')).to_have_value("1.25")
+        click("Close")
         click("Try demo")
         assert TOKEN not in page.url
         click("More ▾")
         click("Settings")
         click("Save to disk")
         expect(page.locator("output")).to_contain_text("revision 1")
+        assert all(b"fictional-test-key" not in path.read_bytes() for path in Path(home).rglob("project.json"))
         page.select_option("#provider", "Manual")
         expect(page.locator("output")).to_contain_text("Saved on this device")
         click("Save revision")

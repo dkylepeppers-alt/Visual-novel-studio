@@ -48,9 +48,14 @@ document.addEventListener('focusin',e=>{
  if(!menu.hidden&&!menu.contains(e.target)&&e.target!==more)closeTools()
 })
 
+function displayOnly(image){
+ if(!image)return
+ for(const attribute of ['role','tabindex','aria-label'])image.removeAttribute(attribute)
+ image.loading='eager'
+}
 export function previewImage(image){
  const copy=image.cloneNode()
- copy.loading='eager'
+ displayOnly(copy)
  dialog.querySelector('.panes').replaceChildren(copy)
  dialog.showModal()
 }
@@ -70,6 +75,7 @@ export function compare(frame,photo){
   select.onchange=()=>{
    const take=frame.takes[select.selectedIndex]
    content.innerHTML=photo(take.image,take.version)
+   displayOnly(content.querySelector('img'))
   }
   select.onchange()
   panel.append(select,content)

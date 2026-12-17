@@ -2,7 +2,16 @@
 
 **For disk projects on Android**, follow the [Debian PRoot server setup](README.md#local-server-with-disk-projects). Open the terminal link, then use More → Settings → Save to disk. Edits remain in your browser until you save a revision.
 
-**Try browser-only mode on Android.** In Termux, install Python and Git, then launch the local app.
+## Connect providers on Android
+
+1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Provider settings** in Library. Inside a project, use **More → Settings → Provider settings**.
+2. In **Connections**, select ChatGPT, Claude or Grok CLI. Sign in with the indicated command in the same Debian environment and user account that runs Studio. Choose **Test connection**. For an API provider, enter the key or use an environment variable, save, then test.
+3. In **Text**, choose providers and models separately for analysis and prompt writing. In **Images**, set reference and scene profiles, resolution and framing. Use **Limits** for concurrency, retries and USD defaults. Tap **Save settings**. These preferences apply across projects.
+4. Connection checks do not generate content. Keep using the existing [manual or CLI workflow](TOOLS.md) for rendering. See [account and key details](TOOLS.md#provider-settings).
+
+## Try browser-only mode on Android
+
+In Termux, install Python and Git, then launch the local app.
 
 ```sh
 pkg install python git

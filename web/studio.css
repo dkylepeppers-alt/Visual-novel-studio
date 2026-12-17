@@ -114,3 +114,19 @@ body:has(dialog[open]){overflow:hidden}
  .row{gap:6px}
  .row button,.row .file{padding:9px 10px;font-size:14px}
 }
+#providers{background:var(--paper);color:var(--ink);max-width:730px;padding:12px 4% max(12px,env(safe-area-inset-bottom));height:min(100dvh,930px)}
+#providers::backdrop{background:#081916bb}
+#providers h2,#providers h3{margin:0}
+#providers button{font-size:14px;padding:8px}
+#providers [aria-pressed=true]{background:var(--accent);color:var(--paper)}
+#providers input[type=checkbox]{width:22px;vertical-align:middle;accent-color:var(--accent)}
+#providers p,#providers pre{font-size:14px;color:var(--muted);white-space:pre-wrap}
+#providers pre{max-height:32dvh;overflow:auto}
+.prefBar,.prefTabs,.prefFooter{display:flex;justify-content:space-between;align-items:center;gap:4px}
+.prefTabs button{flex:auto}
+.prefScroll{flex:1;overflow:auto;overscroll-behavior:contain;padding:4px}
+.prefPair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.prefFooter{border-top:1px solid var(--line);padding-top:10px;font-size:14px}
+.prefFooter button{flex:none}
+body:has(#providers[open]){overflow:hidden}
+@media(max-width:365px){#providers .prefTabs button{font-size:12px;padding:6px}}

@@ -2,6 +2,43 @@
 
 Run Python commands from the Studio checkout after installing requirements.txt. Use a separate, trusted private directory for all project files. Only the web directory belongs on a static server.
 
+## Provider settings
+
+The local server exposes **Provider settings** in Library and in More → Settings. Browser-only hosting keeps manual editing, project export and the existing project render preference. Server preferences are separate from exported projects.
+
+### Subscription accounts
+
+This follows the [Marinara connection pattern](https://github.com/Pasta-Devs/Marinara-Engine/blob/main/docs/connections/subscription-clis.md) of using installed tools under the server user's account. Install the CLI in the environment that runs Studio. On Android, a CLI installed only in Termux may be unavailable inside Debian PRoot. Run the sign-in command there before checking the connection. Studio never asks for subscription tokens.
+
+| Text profile | Terminal sign-in | What Test connection checks |
+| --- | --- | --- |
+| ChatGPT | `codex login` | `codex login status` must identify ChatGPT. Suggestions use the local Codex model cache when available. |
+| Claude | `claude auth login` | `claude auth status` must report a Claude account. Sonnet, Opus and Haiku are aliases, not verified entitlements. |
+| Grok | `grok login` | `grok models` must return model IDs. This checks the catalog only. |
+
+No account test sends a chat message. CLI availability and account access depend on the installed versions and platform. Models may also be entered manually. Sessions are distinct from the separately billed API profiles.
+
+### API profiles
+
+| Connection | Server environment override | Catalog base URL |
+| --- | --- | --- |
+| NanoGPT | `NANOGPT_API_KEY` | `https://api.nano-gpt.com/api/v1` |
+| SpicyAPI | `SPICYAPI_API_KEY` | `https://api.spicyapi.ai/api/v1` |
+| OpenAI | `OPENAI_API_KEY` | `https://api.openai.com/v1` |
+| Anthropic | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1` |
+| xAI | `XAI_API_KEY` | `https://api.x.ai/v1` |
+| Custom text or image | Separate saved keys | Trusted HTTPS base URL ending before `/models` |
+
+Save a profile before testing. A test issues a GET to the base URL plus `/models` with no project content. Redirects are refused. Custom connections can test public catalogs without keys. Built-ins require keys. Public catalogs may respond even with invalid credentials. Suggestions cover the returned listing, which may be partial or omit image models. Choose a task provider, then type in its model field for suggestions. Tests do not validate generation access.
+
+Stored keys are write-only from the browser. Leave the field blank to retain one or check **Remove stored key on save** to clear it. Changing a custom URL discards its previous key. Environment values take precedence and must be changed in the server environment. `providers.json` contains plaintext keys, protected by file mode 0600. Exclude this file from shared backups. If another tab saves first, reopen settings before editing again.
+
+### Task defaults
+
+Text profiles store model, temperature and output tokens for manuscript analysis and prompt writing. Reference and scene image profiles store separate providers, model IDs, aspect ratios and resolutions. Set facial and figure framing and a maximum of 1–10 reference images. Limits store concurrency, retry count and separate session and project amounts in USD to the cent. Zero indicates no paid jobs. Automatic spending stays disabled.
+
+Phase 2 stores these server defaults for the upcoming analysis, rendering and queue integrations. The standalone CLI still takes its own flags, environment keys and project preference. Its charges are independent of these limits.
+
 ## Open a production project
 
 Use a verified local checkout of a version 2 production project. A Git bundle can be cloned into a new directory. A ZIP must be extracted first. Keep the original untouched. The packer reads JSON-compatible project.yaml, 01_Manuscript/original.txt, 05_Production/scene-manifest.json and 05_Production/asset-map.csv. It checks the manuscript hash and preserves input slots, take records and manuscript order.
