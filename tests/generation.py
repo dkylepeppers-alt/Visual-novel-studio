@@ -123,12 +123,12 @@ def adapter_checks():
         for name,expected in (("chatgpt","Codex"),("claude","Claude"),("grok","Grok")):
             profile.provider=name
             assert studio_inference.text_result(settings,sample)["text"]==expected+" result"
-    for name in ("nano","openai","anthropic","xai"):
+    for name in ("nano","spicy","openai","anthropic","xai"):
         profile.provider=name
         settings.keys[name]="dummy"
         answer={"content":[{"type":"text","text":"demo"}]} if name=="anthropic" else {
             "choices":[{"message":{"content":"demo"}}]}
-        env={k:"" for k in ("OPENAI_API_KEY","ANTHROPIC_API_KEY","NANOGPT_API_KEY","XAI_API_KEY")}
+        env={k:"" for k in ("OPENAI_API_KEY","ANTHROPIC_API_KEY","NANOGPT_API_KEY","XAI_API_KEY","SPICYAPI_API_KEY")}
         with patch.dict(os.environ,env),patch.object(studio_inference,"transfer",return_value=json.dumps(answer).encode()) as send:
             assert studio_inference.text_result(settings,sample)["text"]=="demo"
             url,method,content,headers=send.call_args.args
@@ -137,6 +137,9 @@ def adapter_checks():
                 assert url.endswith("/messages") and headers["x-api-key"]=="dummy"
             else:
                 assert url.endswith("/chat/completions") and headers["Authorization"]=="Bearer dummy"
+            if name=="spicy":
+                # SpicyAPI chat is OpenAI-compatible at the origin's /v1, not under the native /api/v1 task base.
+                assert url=="https://api.spicyapi.ai/v1/chat/completions",url
     from fastapi import HTTPException
     for raw,expected in ((2e-06,"0.000002"),("1E-3","0.001"),(0.035,"0.035"),(3,"3"),("0.50","0.5"),
                          (-1,None),(True,None),("nan",None),("inf",None),("free",None),(None,None),
@@ -286,6 +289,7 @@ def browser_check():
         click("Analysis")
         click("Analyze manuscript")
         expect(page.locator("#analysis")).to_have_value("A synthetic chapter.",timeout=8500)
+        expect(page.locator("#analysisJob")).to_contain_text("complete")
         click("Save analysis")
         click("Assets")
         page.fill("#refname","Pond")
@@ -388,7 +392,7 @@ def browser_check():
         page.locator(".record details summary").click()
         click("Regenerate from citations")
         expect(page.locator("#runStatus")).to_contain_text("1 selected passage")
-        page.locator("#engine > summary").click()
+        expect(page.locator("#runStatus")).to_be_visible()
         click("Save production draft")
         sent=json.loads(calls[-1][1]["messages"][-1]["content"])
         assert [x["id"] for x in sent["passages"]]==["P000001"]
@@ -401,7 +405,7 @@ def browser_check():
         page.locator(".chapterPick").first.check()
         page.select_option("#runKind","location")
         click("Analyze selected chapters")
-        page.locator("#engine > summary").click()
+        expect(page.locator("#runStatus")).to_be_visible()
         click("Save production draft")
         click("Preview changes")
         click("Commit to production records")

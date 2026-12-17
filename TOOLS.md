@@ -16,7 +16,7 @@ Run Python commands from the Studio checkout after installing requirements.txt. 
 
 The local server exposes **Provider settings** in Library and in More → Settings. Browser-only hosting keeps manual editing, project export and the existing project render preference. Server preferences are separate from exported projects.
 
-**Load models** checks the saved connection for the selected task. Save credential or endpoint changes first. Lists last until the dialog closes. The selected ID persists after **Save settings**. Enter an ID manually if the catalog is incomplete.
+**Load models** checks the saved connection for the selected task and lists only models of that task's type: text models for analysis and prompts, image models for references and scenes. NanoGPT and xAI publish separate catalogs (`/image-models`; `/language-models` and `/image-generation-models`), and SpicyAPI filters `/models` by `modality`. Text lists include only chat models, never embedding, rerank or classifier models. Video and audio models appear in neither list. Other catalogs are filtered by their declared output modality or type. OpenAI's listing has no type, so IDs such as `gpt-image-*` and `dall-e-*` count as image models, and embedding, speech, transcription, moderation and video models are left out of text. Declared output modalities take precedence over model type. Otherwise, embedding, audio, video, speech, transcription, rerank and moderation types appear in neither picker, in any letter case. Custom models with missing or unrecognized types remain visible in both. Save credential or endpoint changes first. Lists last until the dialog closes. The selected ID persists after **Save settings**. Enter an ID manually if the catalog is incomplete.
 
 ### Subscription accounts
 
@@ -41,7 +41,7 @@ No account test sends a chat message. Analysis and prompt drafting invoke the se
 | xAI | `XAI_API_KEY` | `https://api.x.ai/v1` |
 | Custom text or image | Separate saved keys | Trusted HTTPS base URL ending before `/models` |
 
-Save a profile before testing. A test issues a GET to the base URL plus `/models` with no project content. Redirects are refused. Custom connections can test public catalogs without keys. Built-ins require keys. Public catalogs may respond even with invalid credentials. Suggestions cover the returned listing, which may be partial or omit image models. Choose a task provider, then type in its model field for suggestions. Tests do not validate generation access.
+Save a profile before testing. A test issues a GET to the base URL plus `/models`, or the provider's typed catalog path, with no project content. Redirects are refused. Custom connections can test public catalogs without keys. Built-ins require keys. Public catalogs may respond even with invalid credentials. Test connection lists text models for providers that offer text and image models for image-only providers. Suggestions cover the returned listing, which may be partial. Choose a task provider, then type in its model field for suggestions. Tests do not validate generation access.
 
 ### Protecting settings
 
@@ -50,6 +50,8 @@ Saved keys are write-only from the browser. Leave a field blank to retain it or 
 Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private path with `VNS_KEY_FILE` before startup. Back it up separately. A missing or mismatched key stops settings decryption. Restore the matching pair to recover. Encryption protects a copied settings file. Access to both files or the running server account can still expose credentials. Project data, job results and receipts are separate and unencrypted.
 
 ### Structured analysis
+
+POST `/api/jobs/{id}/cancel` cancels a running manuscript analysis locally. Structured runs use `/api/analysis/{id}/cancel`. Late responses cannot publish results. Provider billing may continue.
 
 **Story → Structured analysis** uses the configured analysis profile, sampling settings and output limit. The default model window is an estimate of 32,768 tokens. Set the actual window for the selected model. Studio conservatively budgets a token per serialized UTF-8 byte, targets 8,000 units per segment (512–16,000), reserves space for the prompt, schema and response and includes up to 400 bytes of prior context. It starts a segment at each chapter and prefers scene and passage breaks, then sentences and character boundaries. The maximum run is 2 million source characters, 100,000 passages and 10,000 initial segments. No tokenizer or provider lookup runs at import.
 
@@ -91,7 +93,7 @@ New frames take lettered IDs after the preceding frame (F013A, F013B) or the nex
 
 ### Running jobs
 
-The server reads the selected task profile on each request. API text profiles use Chat Completions, except Anthropic Messages. Some OpenAI reasoning models use their own temperature. Native CLI profiles use signed-in headless sessions. **Analyze manuscript** is a single request, so the entire manuscript must fit the selected model’s context window. Drafting a frame prompt sends only that frame's passage, title, notes, brief, reference labels and continuity.
+The server reads the selected task profile on each request. API text profiles use Chat Completions, except Anthropic Messages. SpicyAPI chat uses `/v1/chat/completions`. Some OpenAI reasoning models use their own temperature. Native CLI profiles use signed-in headless sessions. **Analyze manuscript** is a single request, so the entire manuscript must fit the selected model’s context window. Drafting a frame prompt sends only that frame's passage, title, notes, brief, reference labels and continuity.
 
 Image profiles support SpicyAPI tasks, OpenAI generation and multipart edits, xAI generation and edits, and NanoGPT or compatible JSON generation with `input_references`. Choose model IDs, sizes and aspect ratios the provider accepts. OpenAI offers 1:1, 3:2 and 2:3 as 1024×1024, 1536×1024 and 1024×1536; another aspect is refused before any request rather than approximated. xAI uses a single image object for one bound reference and an ordered array for multiple references. SpicyAPI accepts up to 10 MB per reference here. Use local PNG, JPEG or WebP images. Drive links and demo SVGs need local raster replacements. Studio validates slot order, prompt tags and image hashes before upload, for reference and scene jobs alike. A reference prompt with an `@image` tag but no bound image is rejected without a request. Expression, gaze and eyeline bindings are refused before Draft prompt, Generate reference or Generate scene sends anything. The server limits request bodies to 128 MiB and individual results to 25 MB.
 

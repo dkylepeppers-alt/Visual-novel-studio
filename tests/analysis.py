@@ -124,6 +124,29 @@ class EngineTests(unittest.TestCase):
                 wait(url,"complete")
                 self.assertEqual(len(calls),3)
 
+    def test_cancel_discards_late_manuscript_response(self):
+        started,release=Event(),Event()
+        def delayed(*args):
+            started.set()
+            release.wait(5)
+            return dict(text="late answer")
+
+        with tempfile.TemporaryDirectory() as home,generation.local_provider() as (endpoint,_):
+            with backend.running(home) as base,patch("studio_jobs.text_result",delayed):
+                generation.configure(base,endpoint)
+                key=str(uuid4())
+                url=base+"/api/jobs"
+                data=dict(id=key,project="fixture",target="",task="analysis",revision=1,text="Synthetic scene")
+                backend.call(url,json.dumps(data).encode(),202)
+                assert started.wait(3)
+                try:
+                    backend.call(url+"/"+key+"/cancel",b"")
+                finally:
+                    release.set()
+            with backend.running(home) as base:
+                result=json.loads(backend.call(base+"/api/jobs/"+key))
+                assert result["state"]=="cancelled" and "text" not in result
+
     def test_pause_restart_and_retry(self):
         entered,release=Event(),Event()
         calls=[]
