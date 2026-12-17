@@ -1,5 +1,6 @@
 """Provider layer test. Mock transport only, synthetic project, no credentials."""
 import base64, io, json, os, subprocess, sys, tempfile, unittest
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -46,6 +47,15 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn('Provider spicy', out.stderr)
         self.assertIn('Nothing was uploaded', out.stdout)
+
+    def test_reference_cli_accepts_hyphenated_asset_ids(self):
+        run = lambda asset, take: subprocess.run([sys.executable, root/'studio_render.py', 'reference', asset, take,
+                                                  '--state', self.state/'r', '--prompt', 'A grey harbour'],
+                                                 capture_output=True, text=True)
+        self.assertEqual(run('C01-F', 'v1').returncode, 0)
+        self.assertEqual(run('R6830bf82-8b41-40f1', 'v1').returncode, 0)
+        self.assertNotEqual(run('C01-F', 'v-1').returncode, 0)
+        self.assertNotEqual(run('../x', 'v1').returncode, 0)
 
     def test_validation(self):
         bad = json.loads(json.dumps(PROJECT))
@@ -144,6 +154,97 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(posts, ['https://images.invalid/v1'])
         self.assertEqual(set(timeouts), {7})
         self.assertEqual((self.state/'take-F001-v1-01.png').read_bytes(), out)
+
+    def test_spicy_reference_from_text(self):
+        portrait = io.BytesIO()
+        Image.new('RGB', (36, 48), 'gray').save(portrait, 'PNG')
+        sent, polls = [], []
+
+        def fake(url, method='GET', payload=None, headers=None, timeout=120):
+            if url.startswith('https://storage.invalid/'):
+                return portrait.getvalue()
+            name = url.split('?')[0].split('/')[-1]
+            if name == 'createTask':
+                sent.append((headers['Idempotency-Key'], json.loads(payload)))
+            if name == 'recordInfo':
+                polls.append(1)
+                if len(polls) == 1:
+                    raise TimeoutError()
+            return json.dumps(dict(data={
+                'models': dict(items=[dict(model=sp.TEXT_TO_IMAGE, enabled=True, available=True,
+                                           inputSchema={'type': 'object', 'required': ['prompt']})]),
+                'createTask': dict(taskId='t2', estimatedCost='0.035'),
+                'recordInfo': dict(state='succeeded', output=dict(assets=[dict(url='https://storage.invalid/r')])),
+            }[name])).encode()
+
+        spicy = sp.PROVIDERS['spicy']
+        args = lambda action: SimpleNamespace(state=self.state, take='v1', action=action, prompt='Ilse, 40s, grey coat',
+                                              aspect='3:4', resolution='2k', timeout=2)
+        with patch.dict(os.environ, SPICYAPI_API_KEY='x'), patch.object(sp.engine, 'transfer', fake):
+            spicy.reference('ILSE', args('check'))
+            self.assertEqual(sent, [])
+            with self.assertRaises(TimeoutError):
+                spicy.reference('ILSE', args('submit'))
+            with self.assertRaises(ValueError):
+                spicy.reference('ILSE', args('submit'))
+            spicy.reference('ILSE', args('resume'))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][1]['model'], sp.TEXT_TO_IMAGE)
+        self.assertEqual(sent[0][1]['input']['aspect_ratio'], '3:4')
+        receipt = json.loads((self.state/'ref-ILSE-v1.json').read_text())
+        self.assertEqual(receipt['held_cost'], '0.035')
+        self.assertTrue(receipt['outputs'][0]['aspect_ok'])
+        self.assertTrue((self.state/'ref-ILSE-v1-01.png').exists())
+
+    def test_spicy_reference_from_input_uses_edit(self):
+        (self.state/'in').mkdir()
+        face = self.state/'in'/'face.png'
+        face.write_bytes(png('red'))
+        sent, puts = [], []
+
+        def fake(url, method='GET', payload=None, headers=None, timeout=120):
+            if url.startswith('https://storage.invalid/'):
+                if method == 'PUT':
+                    puts.append(payload)
+                    return b''
+                return png('blue')
+            name = url.split('?')[0].split('/')[-1]
+            if name == 'createTask':
+                sent.append(json.loads(payload))
+            return json.dumps(dict(data={
+                'models': dict(items=[dict(model=sp.EDIT, enabled=True, available=True,
+                                           inputSchema={'type': 'object', 'required': ['prompt', 'image_urls']})]),
+                'upload-url': dict(uploadUrl='https://storage.invalid/u', fileId='fil_7'),
+                'commit': dict(uri='spicy://f/fil_7', expiresAt='2099-01-01T00:00:00Z'),
+                'createTask': dict(taskId='t3', estimatedCost='0.05'),
+                'recordInfo': dict(state='succeeded', output=dict(assets=[dict(url='https://storage.invalid/r')])),
+            }[name])).encode()
+
+        spicy = sp.PROVIDERS['spicy']
+        args = lambda take, prompt, inputs, action='submit': SimpleNamespace(
+            state=self.state, take=take, action=action, prompt=prompt, input=inputs,
+            aspect='3:4', resolution='2k', timeout=2)
+        with patch.dict(os.environ, SPICYAPI_API_KEY='x'), patch.object(sp.engine, 'transfer', fake):
+            for bad in (args('v1', 'No tag', [face]), args('v1', '@image1 and @image2', [face]),
+                        args('v1', 'Use @image1', [face, face]), args('v1', 'Use @image1', [face.with_name('none.png')])):
+                with self.assertRaises(ValueError):
+                    spicy.reference('C01-W1', bad)
+            spicy.reference('C01-W1', args('v1', 'Use @image1 for her face. Knees-up.', [face], 'check'))
+            self.assertEqual((sent, puts), ([], []))
+            spicy.reference('C01-W1', args('v1', 'Use @image1 for her face. Knees-up.', [face]))
+            spicy.reference('C01-W2', args('v1', 'Use @image1 for her face. Croft dress.', [face]))
+        self.assertEqual(len(puts), 1)  # the face is uploaded once and reused
+        self.assertEqual([b['model'] for b in sent], [sp.EDIT, sp.EDIT])
+        self.assertEqual(sent[0]['input']['image_urls'], ['spicy://f/fil_7'])
+        receipt = json.loads((self.state/'ref-C01-W1-v1.json').read_text())
+        self.assertEqual(receipt['inputs'], [dict(slot=1, file='face.png', sha256=sha256(face.read_bytes()).hexdigest())])
+        self.assertTrue((self.state/'ref-C01-W1-v1-01.png').exists())
+
+    def test_text_reference_rejects_image_tags(self):
+        with self.assertRaises(ValueError):
+            sp.PROVIDERS['spicy'].reference('X', SimpleNamespace(
+                state=self.state, take='v1', action='check', prompt='Use @image1', input=[],
+                aspect='3:4', resolution='2k', timeout=2))
 
 
 if __name__ == '__main__':

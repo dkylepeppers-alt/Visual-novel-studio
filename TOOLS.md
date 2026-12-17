@@ -43,6 +43,15 @@ That default `check` action runs offline. It validates the prompt, @image tags, 
 
 **SpicyAPI** (`spicy`) is the default. Put SPICYAPI_API_KEY in your shell environment. It renders Seedream 5.5 Edit at 16:9, 3k, PNG and needs at least one reference. Submissions go straight to createTask, and the held amount is printed and saved in the receipt. Spend caps on your SpicyAPI key are the simplest budget guard. Quoting is optional: run `--action quote` to see the exact price first, then `--action submit --ceiling "$MAX_USD"` to bind the task to that quote and maximum. A quote expires after five minutes.
 
+**Reference images.** SpicyAPI can also create character, location and prop references. With only `--prompt` it uses Seedream 5.5 Text-to-Image, for subjects that do not exist yet: a new face master, a location plate, a prop. Add `--input FILE` once per `@imageN` tag, in slot order, to build from existing images with Seedream 5.5 Edit: a wardrobe reference from its face master, or a creature form from its pelt. The prompt's tags must match the inputs exactly. Inputs are hashed, uploaded once per SHA-256 and recorded in the receipt. The default `check` sends nothing; `--action submit` generates the image as `ref-ASSET-TAKE-01.png` in the state directory, with `resume` and `retry` working as for scenes. Add the result in Studio under References. Use 3:4 for character sheets and 16:9 for locations.
+
+```sh
+python studio_render.py reference L01-A v1 --state ../private/state --aspect 16:9 \
+  --prompt "Unoccupied photorealistic 16:9 view of a fishing harbor at dawn ..." --action submit
+python studio_render.py reference C01-W1 v1 --state ../private/state --input refs/C01-F.png \
+  --prompt "Use @image1 for Ilse's exact facial identity and hair. Knees-up portrait ..." --action submit
+```
+
 **NanoGPT** (`nano`) and **custom** OpenAI-compatible services take `--model`. Configure NANOGPT_API_KEY for nano, or STUDIO_ENDPOINT (HTTPS) and STUDIO_API_KEY for custom. The endpoint must accept model, prompt, n and input_references as data URLs and return data[0].url or data[0].b64_json. These have no quote step.
 
 The older SpicyAPI packet form still works without `--project`: `studio.py unpack` the export, then pass `--manifest`, `--assets` and `--files` from the packet.

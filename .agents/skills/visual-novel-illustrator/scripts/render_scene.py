@@ -66,6 +66,30 @@ def save(path, value):
     temp.replace(path)
 
 
+UPLOAD_LIMIT = 10 * 1000 * 1000  # SpicyAPI rejects larger files: "File exceeds the 10 MB limit"
+
+
+def fit(raw, mime, limit=UPLOAD_LIMIT):
+    """Return bytes within the upload limit. Oversized references become a high-quality
+    JPEG at full resolution, then are scaled down only if that is still too large."""
+    if len(raw) <= limit:
+        return raw, mime, None
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as im:
+        im = im.convert('RGB')
+        scale = 1.0
+        while True:
+            size = (max(1, round(im.width*scale)), max(1, round(im.height*scale)))
+            frame = im if scale == 1.0 else im.resize(size, Image.LANCZOS)
+            for quality in (95, 90):
+                out = io.BytesIO()
+                frame.save(out, 'JPEG', quality=quality, optimize=True)
+                if out.tell() <= limit:
+                    return out.getvalue(), 'image/jpeg', 'jpeg q%d %dx%d' % (quality, *size)
+            scale *= 0.85
+            require(scale > 0.2, 'Reference cannot fit the upload limit')
+
+
 def upload(raw, mime):
     ticket = api('common/upload-url', {'contentType': mime, 'bytes': len(raw)})
     fid = ticket['fileId']
@@ -108,7 +132,7 @@ def plan(args, offline=False):
             with Image.open(io.BytesIO(raw)) as im:
                 mime = Image.MIME[im.format]
                 im.verify()
-            pending[sha] = (raw, mime)
+            pending[sha] = fit(raw, mime)
             trial[sha] = dict(uri='spicy://f/fil_' + sha, expiresAt='9999-01-01T00:00:00Z')
     preview = prepare(frame, assets, trial)
     if offline:
@@ -121,8 +145,11 @@ def plan(args, offline=False):
     for k in ('resolution', 'aspect_ratio', 'output_format'):
         choices = model['inputSchema'].get('properties', {}).get(k, {}).get('enum')
         require(not choices or fields[k] in choices, 'Unsupported setting ' + k)
-    for sha, pair in pending.items():
-        cache[sha] = upload(*pair)
+    for sha, (raw, mime, derived) in pending.items():
+        cache[sha] = upload(raw, mime)
+        if derived:
+            # The original stays the reference of record; note exactly what was sent.
+            cache[sha].update(uploaded_sha256=sha256(raw).hexdigest(), transcoded=derived)
         save(cache_file, cache)
     body = prepare(frame, assets, cache)
     validator.validate(body['input'])
@@ -166,8 +193,10 @@ def collect(job, path, timeout):
                     else:
                         with target.open('xb') as stream:
                             stream.write(raw)
+                    w, hgt = map(int, job.get('submission', {}).get('input', {})
+                                 .get('aspect_ratio', '16:9').split(':'))
                     outputs.append(dict(file=target.name, sha256=h, size=size,
-                                        aspect_ok=abs(size[0]/size[1]-16/9) < 0.02))
+                                        aspect_ok=abs(size[0]/size[1]-w/hgt) < 0.02))
                 job.update(outputs=outputs, review='pending')
                 save(path, job)
                 print('Downloaded for review:', outputs)
@@ -217,13 +246,18 @@ def run(args):
                    request_sha256=digest(body), submission=bound,
                    idem='vn-' + uuid.uuid4().hex, submitted_at=time.time())
         save(path, job)
+    dispatch(job, path, args.timeout)
+
+
+def dispatch(job, path, timeout):
+    """Create the saved submission with its saved idempotency key, then collect the output."""
     task = api('jobs/createTask', job['submission'], job['idem'])
     require(task.get('taskId'), 'Submission uncertain')
     job['taskId'] = task['taskId']
     job['held_cost'] = task.get('estimatedCost')
     save(path, job)
     print('Task', job['taskId'], 'held USD', job['held_cost'], flush=True)
-    collect(job, path, args.timeout)
+    collect(job, path, timeout)
 
 
 @contextlib.contextmanager

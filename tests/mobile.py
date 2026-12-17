@@ -32,7 +32,14 @@ with sync_playwright() as pw:
         expect(t.locator('#image')).to_have_value('')
     upload('red')
     upload('blue')
-    upload('blue')
+    # Choosing another scene while a save is running must not be dropped.
+    t.fill('#notes','queued edit')
+    click('Save scene')
+    t.select_option('#choose','1')
+    second=t.locator('#choose option').nth(1).inner_text().split(' · ',1)[1]
+    expect(t.locator('#title')).to_have_value(second)
+    t.select_option('#choose','0')
+    expect(t.locator('#notes')).to_have_value('queued edit')
     click('History')
     expect(t.locator('article')).to_have_count(2)
     assert 'Selected' in t.locator('article').first.inner_text()
