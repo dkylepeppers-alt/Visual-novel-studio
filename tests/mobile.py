@@ -91,7 +91,9 @@ with sync_playwright() as pw:
         if width<=950:
             t.locator('#more').click()
             expect(t.locator('#tools')).to_be_visible()
-        assert t.evaluate('''() => [...document.querySelectorAll('nav button')].every(b =>
+        buttons=t.locator('nav button:visible')
+        expect(buttons).to_have_count(9 if width<=950 else 8)
+        assert buttons.evaluate_all('''buttons => buttons.every(b =>
           b.clientWidth && b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= innerWidth)'''), width
         t.keyboard.press('Escape')
     t.set_viewport_size(dict(width=390,height=844))
