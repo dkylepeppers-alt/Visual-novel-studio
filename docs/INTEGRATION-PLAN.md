@@ -78,6 +78,8 @@ Configure providers, keys, endpoints and models by task. Add connection checks a
 
 ## 3. LLM integration and import
 
+See the [Phase 3 delivery plan](PHASE-3.md) for milestones 3A–3G and their acceptance tests.
+
 Accept Markdown, plain text, pasted manuscripts, Studio projects and eventually production checkouts. Support NanoGPT and OpenAI-compatible text endpoints with configurable model IDs. Analyze chapters, beats, aliases, characters, physical details, wardrobe changes, locations, recurring objects, relationships, continuity and suggested anchors. Present editable counts and records. Allow merging, removing and regenerating entries before committing an analysis.
 
 ## 4. Skill integration and frame planning
