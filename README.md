@@ -2,7 +2,7 @@
 
 A mobile-first workspace for turning a manuscript into an illustrated story. Read scenes in order, see the reference images for missing frames, edit prompts and compare takes. Use a browser alone or take the project into a private production repository.
 
-**[Start here on Android](START-HERE.md)** · [Assistant entry point](AGENTS.md) · [Storage and rendering](TOOLS.md) · [Portable workflow](.agents/skills/visual-novel-illustrator/SKILL.md)
+**[Start here on Android](START-HERE.md)** · [Assistant entry point](AGENTS.md) · [Storage and rendering](TOOLS.md) · [Portable workflow](.agents/skills/visual-novel-illustrator/SKILL.md) · [Manuscript pre-processor](.agents/skills/manuscript-preprocessor/SKILL.md)
 
 ## Local server with disk projects
 
@@ -103,6 +103,7 @@ python -m playwright install chromium --only-shell
 S=.agents/skills/visual-novel-illustrator
 python "$S/repository/selftest.py"
 python -m unittest discover -s "$S/scripts"
+python -m unittest discover -s .agents/skills/manuscript-preprocessor/scripts
 python tests/check.py
 node tests/manuscript.mjs  # Node 22.18+ for this test only
 python tests/providers.py

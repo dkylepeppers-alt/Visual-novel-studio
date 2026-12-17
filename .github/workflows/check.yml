@@ -15,6 +15,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium --only-shell
       - run: python .agents/skills/visual-novel-illustrator/repository/selftest.py
       - run: python -m unittest discover -s .agents/skills/visual-novel-illustrator/scripts
+      - run: python -m unittest discover -s .agents/skills/manuscript-preprocessor/scripts
       - run: python tests/check.py
       - run: node tests/manuscript.mjs
       - run: node tests/production.mjs
