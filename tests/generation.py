@@ -91,7 +91,66 @@ def run(base,task,**extra):
     raise AssertionError("No job result")
 
 
+def adapter_checks():
+    from types import SimpleNamespace
+    from studio_jobs import Job
+    settings=Settings()
+    sample=Job(id=str(uuid4()),project="demo",target="frame",task="prompts",text="A pond",revision=0)
+    profile=settings.defaults.prompts
+    profile.model="sample"
+    def fake_cli(args,**kwargs):
+        command=args[0]
+        assert "A pond" not in " ".join(args)
+        assert not any(k.endswith("_API_KEY") for k in kwargs["env"])
+        if command=="codex":
+            assert "read-only" in args and b"A pond" in kwargs["input"]
+            Path(args[args.index("--output-last-message")+1]).write_text("Codex result")
+            raw=b""
+        elif command=="claude":
+            assert args[args.index("--tools")+1]=="" and b"A pond" in kwargs["input"]
+            raw=b"Claude result"
+        else:
+            assert "A pond" in Path(args[args.index("--prompt-file")+1]).read_text()
+            raw=b'Welcome\n{"text":"Grok result","stopReason":"end"}'
+        return SimpleNamespace(returncode=0,stdout=raw)
+    with patch.object(studio_inference,"check_account"),patch.object(subprocess,"run",side_effect=fake_cli):
+        for name,expected in (("chatgpt","Codex"),("claude","Claude"),("grok","Grok")):
+            profile.provider=name
+            assert studio_inference.text_result(settings,sample)["text"]==expected+" result"
+    for name in ("nano","openai","anthropic","xai"):
+        profile.provider=name
+        settings.keys[name]="dummy"
+        answer={"content":[{"type":"text","text":"demo"}]} if name=="anthropic" else {
+            "choices":[{"message":{"content":"demo"}}]}
+        env={k:"" for k in ("OPENAI_API_KEY","ANTHROPIC_API_KEY","NANOGPT_API_KEY","XAI_API_KEY")}
+        with patch.dict(os.environ,env),patch.object(studio_inference,"transfer",return_value=json.dumps(answer).encode()) as send:
+            assert studio_inference.text_result(settings,sample)["text"]=="demo"
+            url,method,content,headers=send.call_args.args
+            assert method=="POST" and json.loads(content)["model"]=="sample"
+            if name=="anthropic":
+                assert url.endswith("/messages") and headers["x-api-key"]=="dummy"
+            else:
+                assert url.endswith("/chat/completions") and headers["Authorization"]=="Bearer dummy"
+    ref=dict(digest=hashlib.sha256(png()).hexdigest(),data=base64.b64encode(png()).decode())
+    job=Job(id=str(uuid4()),project="demo",target="frame",task="scenes",text="@image1",revision=0,references=[ref])
+    image={"data":[{"b64_json":ref["data"]}]}
+    for name in ("nano","openai","xai"):
+        settings.defaults.scenes.provider=name
+        with patch.object(studio_inference,"call",return_value=image) as send:
+            result=studio_inference.image_result(settings,job,None)
+            assert result["image"].startswith("data:image/png;base64,")
+            path,body=send.call_args.args[2:]
+            if name=="xai":
+                assert body["image"]["url"]==result["image"] and path=="images/edits"
+            elif name=="openai":
+                assert png() in send.call_args.kwargs["multipart"][0] and path=="images/edits"
+            else:
+                assert body["input_references"]==[result["image"]]
+    print("PASS CLI invocation, text API and image adapter payloads")
+
+
 def check():
+    adapter_checks()
     with tempfile.TemporaryDirectory() as home,local_provider() as (endpoint,calls):
         initial=Settings().model_dump()
         initial["keys"]["custom_text"]="old-key"

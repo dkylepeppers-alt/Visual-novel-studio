@@ -64,7 +64,7 @@ projects/<id>/
 
 **Review fixes** preserve the description in image controls, remove inactive controls inside previews and apply consecutive swipe gestures in queue order.
 
-**Current generation behavior** uses the selected text and image profiles from Story, Assets and the scene editor. One tap submits the job. Cost reporting is informational only. No spending check, quote gate or budget approval is part of Studio. Credentials use a separate master key. See [storage and recovery](../TOOLS.md#protecting-settings). Connection checks do not run inference.
+**Current generation behavior** uses the selected text and image profiles from Story, Assets and the scene editor. One tap submits the job. Cost reporting is informational only. No spending check, quote gate or budget approval is part of Studio. Credentials use a separate master key. See [storage and recovery](../TOOLS.md#protecting-settings). Connection checks do not run inference. Regression coverage includes CLI invocation, text and image request formats, and a browser flow with a synthetic local HTTPS provider.
 
 **Original goals**
 

@@ -106,8 +106,9 @@ def cli_text(provider, model, message):
             return (directory/"answer.txt").read_text()
         output=result.stdout.decode()
         if provider=="grok":
-            obj=json.loads(output)
-            return obj.get("result") or obj.get("text") or obj.get("content")
+            clean=re.sub(r"\x1b\[[0-9;]*m","",output).strip()
+            obj=json.loads(clean[clean.index("{"):])
+            return obj.get("text") or obj.get("result") or obj.get("content")
         return output
 
 
@@ -254,7 +255,11 @@ def image_result(settings,job,record_task):
         body.update(response_format="b64_json",aspect_ratio=profile.aspect,resolution=profile.resolution)
         if refs:
             path="images/edits"
-            body["images"]=[dict(url=url,type="image_url") for _,url in refs]
+            sources=[dict(url=url,type="image_url") for _,url in refs]
+            if len(sources)==1:
+                body["image"]=sources[0]
+            else:
+                body["images"]=sources
     else:
         body.update(aspect_ratio=profile.aspect,resolution=profile.resolution)
         if refs:
