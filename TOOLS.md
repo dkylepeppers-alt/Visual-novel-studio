@@ -2,6 +2,43 @@
 
 Run Python commands from the Studio checkout after installing requirements.txt. Use a separate, trusted private directory for all project files. Only the web directory belongs on a static server.
 
+## Provider settings
+
+The local server exposes **Provider settings** in Library and in More → Settings. Browser-only hosting keeps manual editing, project export and the existing project render preference. Server preferences are separate from exported projects.
+
+### Subscription accounts
+
+This follows the [Marinara connection pattern](https://github.com/Pasta-Devs/Marinara-Engine/blob/main/docs/connections/subscription-clis.md) of using installed tools under the server user's account. Install the CLI in the environment that runs Studio. On Android, a CLI installed only in Termux may be unavailable inside Debian PRoot. Run the sign-in command there before checking the connection. Studio never asks for subscription tokens.
+
+| Text profile | Terminal sign-in | What Test connection checks |
+| --- | --- | --- |
+| ChatGPT | `codex login` | `codex login status` must identify ChatGPT. Suggestions use the local Codex model cache when available. |
+| Claude | `claude auth login` | `claude auth status` must report a Claude account. Sonnet, Opus and Haiku are aliases, not verified entitlements. |
+| Grok | `grok login` | `grok models` must return model IDs. This checks the catalog only. |
+
+No account test sends a chat message. CLI availability and account access depend on the installed versions and platform. Models may also be entered manually. Sessions are distinct from the separately billed API profiles.
+
+### API profiles
+
+| Connection | Server environment override | Catalog base URL |
+| --- | --- | --- |
+| NanoGPT | `NANOGPT_API_KEY` | `https://api.nano-gpt.com/api/v1` |
+| SpicyAPI | `SPICYAPI_API_KEY` | `https://api.spicyapi.ai/api/v1` |
+| OpenAI | `OPENAI_API_KEY` | `https://api.openai.com/v1` |
+| Anthropic | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1` |
+| xAI | `XAI_API_KEY` | `https://api.x.ai/v1` |
+| Custom text or image | Separate saved keys | Trusted HTTPS base URL ending before `/models` |
+
+Save a profile before testing. A test issues a GET to the base URL plus `/models` with no project content. Redirects are refused. Custom connections can test public catalogs without keys. Built-ins require keys. Public catalogs may respond even with invalid credentials. Suggestions cover the returned listing, which may be partial or omit image models. Choose a task provider, then type in its model field for suggestions. Tests do not validate generation access.
+
+Stored keys are write-only from the browser. Leave the field blank to retain one or check **Remove stored key on save** to clear it. Changing a custom URL discards its previous key. Environment values take precedence and must be changed in the server environment. `providers.json` contains plaintext keys, protected by file mode 0600. Exclude this file from shared backups. If another tab saves first, reopen settings before editing again.
+
+### Task defaults
+
+Text profiles store model, temperature and output tokens for manuscript analysis and prompt writing. Reference and scene image profiles store separate providers, model IDs, aspect ratios and resolutions. Set facial and figure framing and a maximum of 1–10 reference images. Limits store concurrency, retry count and separate session and project amounts in USD to the cent. Zero indicates no paid jobs. Automatic spending stays disabled.
+
+Phase 2 stores these server defaults for the upcoming analysis, rendering and queue integrations. The standalone CLI still takes its own flags, environment keys and project preference. Its charges are independent of these limits.
+
 ## Open a production project
 
 Use a verified local checkout of a version 2 production project. A Git bundle can be cloned into a new directory. A ZIP must be extracted first. Keep the original untouched. The packer reads JSON-compatible project.yaml, 01_Manuscript/original.txt, 05_Production/scene-manifest.json and 05_Production/asset-map.csv. It checks the manuscript hash and preserves input slots, take records and manuscript order.
@@ -23,7 +60,7 @@ This captures the selected checkout plus live text. It does not scan for new mas
 
 ## Backups
 
-Export from Settings. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
+Choose More → Export project. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
 
 ```sh
 python studio.py snapshot ../private/project.studio.json ../private/story-vault
@@ -31,19 +68,19 @@ python studio.py snapshot ../private/project.studio.json ../private/story-vault
 
 ## Rendering
 
-**Manual** works entirely in the browser. Copy the prompt, attach references in the displayed order in your preferred tool and import the resulting image in Scenes. The queue is a plan. Provider preferences travel with exports. Explicit CLI arguments determine what runs.
+**Manual** works entirely in the browser. Copy the prompt, attach references in the displayed order in your preferred tool and import the resulting image in Scenes → Editor. The queue is a plan. Provider preferences travel with exports. Explicit CLI arguments determine what runs.
 
-**CLI rendering** works the same way for every provider. Export the project from Settings, then name a frame and a new take ID. The provider defaults to the project's render preference in Settings; `--provider` overrides it. Use a separate private state directory per project. Receipts and downloaded takes (`take-F001-v1-01.png`) are written there.
+**CLI rendering** works the same way for every provider. Choose More → Export project, then name a frame and a new take ID. The provider defaults to the project's render preference in Settings; `--provider` overrides it. Use a separate private state directory per project. Receipts and downloaded takes (`take-F001-v1-01.png`) are written there.
 
 ```sh
 python studio_render.py F001 v1 --project ../private/project.studio.json --state ../private/state
 ```
 
-That default `check` action runs offline. It validates the prompt, @image tags, slot order and reference hashes, and sends nothing. Add `--action submit` to send the request. That uploads the references and can incur a charge. Then import the downloaded image in Scenes for review. Repeating a submit for the same take is refused; use a new take ID for a new render. After a timeout or lost connection, use `--action resume` for a known SpicyAPI task, or check provider records and use `--action retry`. A retry resends the identical request, and SpicyAPI's idempotency key means a replay is never charged twice.
+That default `check` action runs offline. It validates the prompt, @image tags, slot order and reference hashes, and sends nothing. Add `--action submit` to send the request. That uploads the references and can incur a charge. Then import the downloaded image in Scenes → Editor for review. Repeating a submit for the same take is refused; use a new take ID for a new render. After a timeout or lost connection, use `--action resume` for a known SpicyAPI task, or check provider records and use `--action retry`. A retry resends the identical request, and SpicyAPI's idempotency key means a replay is never charged twice.
 
 **SpicyAPI** (`spicy`) is the default. Put SPICYAPI_API_KEY in your shell environment. It renders Seedream 5.5 Edit at 16:9, 3k, PNG and needs at least one reference. Submissions go straight to createTask, and the held amount is printed and saved in the receipt. Spend caps on your SpicyAPI key are the simplest budget guard. Quoting is optional: run `--action quote` to see the exact price first, then `--action submit --ceiling "$MAX_USD"` to bind the task to that quote and maximum. A quote expires after five minutes.
 
-**Reference images.** SpicyAPI can also create character, location and prop references. With only `--prompt` it uses Seedream 5.5 Text-to-Image, for subjects that do not exist yet: a new face master, a location plate, a prop. Add `--input FILE` once per `@imageN` tag, in slot order, to build from existing images with Seedream 5.5 Edit: a wardrobe reference from its face master, or a creature form from its pelt. The prompt's tags must match the inputs exactly. Inputs are hashed, uploaded once per SHA-256 and recorded in the receipt. The default `check` sends nothing; `--action submit` generates the image as `ref-ASSET-TAKE-01.png` in the state directory, with `resume` and `retry` working as for scenes. Add the result in Studio under References. Use 3:4 for character sheets and 16:9 for locations.
+**Reference images.** SpicyAPI can also create character, location and prop references. With only `--prompt` it uses Seedream 5.5 Text-to-Image, for subjects that do not exist yet: a new face master, a location plate, a prop. Add `--input FILE` once per `@imageN` tag, in slot order, to build from existing images with Seedream 5.5 Edit: a wardrobe reference from its face master, or a creature form from its pelt. The prompt's tags must match the inputs exactly. Inputs are hashed, uploaded once per SHA-256 and recorded in the receipt. The default `check` sends nothing; `--action submit` generates the image as `ref-ASSET-TAKE-01.png` in the state directory, with `resume` and `retry` working as for scenes. Add the result in Studio under Assets. Use 3:4 for character sheets and 16:9 for locations.
 
 ```sh
 python studio_render.py reference L01-A v1 --state ../private/state --aspect 16:9 \

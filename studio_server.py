@@ -9,6 +9,8 @@ import secrets
 import sqlite3
 from uuid import UUID, uuid4
 
+from studio_settings import Preferences
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -117,7 +119,7 @@ class Projects:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         temp = path.with_name(uuid4().hex + ".tmp")
         try:
-            with temp.open("xb") as stream:
+            with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
                 stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -153,13 +155,13 @@ class Projects:
         return {"id": str(key), "revision": rev + 1}
 
 
-async def body(request):
+async def body(request, limit=LIMIT):
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
         raise HTTPException(415, "Expected JSON.")
     raw = bytearray()
     async for chunk in request.stream():
-        if len(raw) + len(chunk) > LIMIT:
-            raise HTTPException(413, "Snapshot exceeds 128 MiB. Use Export project instead.")
+        if len(raw) + len(chunk) > min(limit, LIMIT):
+            raise HTTPException(413, "Settings too large." if limit < LIMIT else "Snapshot exceeds 128 MiB. Use Export project instead.")
         raw.extend(chunk)
     return raw
 
@@ -189,6 +191,20 @@ def create_app(home, token, port):
         return {"version": 1, "limit": LIMIT, "automatic_spending": False,
                 "configured": {name: bool(os.getenv(name)) for name in
                                ("SPICYAPI_API_KEY", "NANOGPT_API_KEY")}}
+
+    preferences = Preferences(store.home, store.write)
+
+    @app.get("/api/settings")
+    def settings():
+        return preferences.read().public()
+
+    @app.put("/api/settings")
+    async def save_settings(request: Request):
+        return await run_in_threadpool(preferences.update, await body(request, 65536))
+
+    @app.post("/api/settings/{name}/models")
+    def discover(name: str, revision: int):
+        return preferences.discover(name, revision)
 
     app.get("/api/projects")(store.list)
 

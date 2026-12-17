@@ -2,6 +2,19 @@
 
 Run the complete production workflow on an Android phone, from importing a manuscript to reading the illustrated novel. Preserve the static browser app for offline use. Deliver each phase as a reviewable pull request with automated checks, synthetic fixtures and updated operating instructions.
 
+## Delivery status
+
+Update this roadmap and the affected guides in every implementation PR, including fixes and review follow-ups. See [AGENTS.md](../AGENTS.md#required-roadmap-and-documentation-updates) for the checklist. Status describes the code in this checkout. Use the linked PRs for merge state.
+
+| Phase | Status | Delivered or next step |
+| --- | --- | --- |
+| 1 | Foundation delivered in [PR #4](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/4) | Optional local server, private snapshots, revision checks and restore |
+| 2 | Workspace and provider configuration implemented in [PR #5](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/5) | Mobile navigation, appearance, previews, subscription checks, API profiles, model discovery, task and budget defaults. |
+| 3 | Next | Use saved text profiles for authorized inference and editable manuscript analysis |
+| 4–7 | Planned | Skill planning, reference and scene generation, persistent job and cost tracking |
+| 8 | Started | Reader hides draft controls. Portable production export checks remain. |
+| 9–10 | Planned | Library migration, external agents and assistant |
+
 ## Architecture
 
 One command in Termux with Debian PRoot starts FastAPI on loopback. It serves only web/ as static files. Keep vanilla JavaScript and split it into modules as features grow. The UI calls local endpoints for project storage, LLM tasks and image jobs. Reuse the existing Python renderers through provider adapters. No external hosting required.
@@ -9,6 +22,10 @@ One command in Termux with Debian PRoot starts FastAPI on loopback. It serves on
 Store API credentials on the backend, separate from projects and exports. Require deliberate user authorization for provider requests. Default to NanoGPT for text, SpicyAPI with configurable Seedream 5.5 for images, one concurrent job and automatic spending disabled.
 
 ## 1. Local backend and storage
+
+**In this checkout** the optional FastAPI server uses a per-launch session. IndexedDB still owns live edits. Explicit disk saves write an initial manuscript and immutable, complete snapshots under `projects/<id>/revisions/<digest>/project.json`. SQLite indexes the current revision. The server rejects malformed frame text and take lists, syncs directory entries before publishing, and rejects stale updates. The snapshot limit is 128 MiB. See [disk setup and recovery](../README.md#local-server-with-disk-projects).
+
+**Remaining work** includes the expanded directory layout below, separate media storage on disk, job records and bulk library migration in later phases.
 
 - Provide startup, backend detection, local configuration, project creation, listing, reading and revision-checked writes. Support browser-only operation when the backend is absent.
 - Keep private data outside the repository and served directory. Use SQLite for indexing, job state and application records. Define one owner for each field and a recovery path for interrupted writes.
@@ -38,6 +55,16 @@ projects/<id>/
 - Test restart recovery, isolation, stale edits, invalid inputs and compatibility with existing projects. Keep a user's current library intact during migration.
 
 ## 2. Mobile workspace and settings
+
+**In this checkout** projects have five primary destinations on a bottom bar up to 950 CSS pixels wide and a top bar on larger screens. Story shows the original text and a scene index. Assets holds reusable references. Scenes groups Storyboard and Editor. Reader shows the illustrated text. More groups Queue, History, Diagnostics, Settings and Export project. Import stays in Library. Color preferences persist on the device. The editor and History support horizontal swipes and Previous/Next. Images open in a full-screen viewer. History compares two takes. Progress counts selected masters.
+
+**Provider settings** are available from Library and More → Settings with the local server. API profiles cover NanoGPT, SpicyAPI, OpenAI, Anthropic, xAI and separate custom text/image endpoints. Subscription profiles check local ChatGPT (Codex), Claude Code and Grok CLI sessions. Model suggestions come from provider catalogs, a local cache or CLI aliases as documented in [TOOLS.md](../TOOLS.md#provider-settings). Server defaults cover four tasks, text sampling, image framing and resolution, references, concurrency, retries and USD limits. Automatic spending remains off.
+
+**Review fixes** preserve the description in image controls, remove inactive controls inside previews and apply consecutive swipe gestures in queue order.
+
+**Next integrations** use saved settings to run text tasks in Phase 3 and image jobs in Phases 5–6. Phase 7 will enforce budgets and retry policies for queued jobs and add cost views. The standalone rendering CLI retains its own options. Connection tests use no generation requests.
+
+**Original goals**
 
 Use a bottom bar for Library, Story, Assets, Scenes and Reader. Put queue, history, costs, project and API settings, diagnostics, import and export in a secondary menu. Provide light and dark themes, collapsible panels, compact cards, large previews, touch targets, swipe navigation, progress indicators and full-screen take comparison. Separate reading and production views.
 

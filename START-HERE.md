@@ -1,8 +1,17 @@
 # Start here
 
-**For disk projects on Android**, follow the [Debian PRoot server setup](README.md#local-server-with-disk-projects). Open the terminal link, then use Settings → Save to disk. Edits remain in your browser until you save a revision.
+**For disk projects on Android**, follow the [Debian PRoot server setup](README.md#local-server-with-disk-projects). Open the terminal link, then use More → Settings → Save to disk. Edits remain in your browser until you save a revision.
 
-**Try browser-only mode on Android.** In Termux, install Python and Git, then launch the local app.
+## Connect providers on Android
+
+1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Provider settings** in Library. Inside a project, use **More → Settings → Provider settings**.
+2. In **Connections**, select ChatGPT, Claude or Grok CLI. Sign in with the indicated command in the same Debian environment and user account that runs Studio. Choose **Test connection**. For an API provider, enter the key or use an environment variable, save, then test.
+3. In **Text**, choose providers and models separately for analysis and prompt writing. In **Images**, set reference and scene profiles, resolution and framing. Use **Limits** for concurrency, retries and USD defaults. Tap **Save settings**. These preferences apply across projects.
+4. Connection checks do not generate content. Keep using the existing [manual or CLI workflow](TOOLS.md) for rendering. See [account and key details](TOOLS.md#provider-settings).
+
+## Try browser-only mode on Android
+
+In Termux, install Python and Git, then launch the local app.
 
 ```sh
 pkg install python git
@@ -11,12 +20,14 @@ cd Visual-novel-studio
 python -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [Studio on this phone](http://127.0.0.1:8080/) in Chrome. Tap **Try demo** and switch between Reader and Storyboard. The first scene has a reference and an empty frame. The second has a selected take. Check the last scene in Diagnostics. Use Chrome’s install or home screen option after the first load.
+Open [Studio on this phone](http://127.0.0.1:8080/) in Chrome. Tap **Try demo**. In **Scenes → Storyboard**, the first scene has references and an empty frame. The second has a selected take. Switch to **Reader** to see the story with the finished illustration. Tap it to enlarge. Check the last scene in **More → Diagnostics**. Use Chrome’s install or home screen option after the first load.
 
-**Create your own.** Tap **Import manuscript** for a UTF-8 Markdown or text file, or **New story** to paste text. Check the title and scene count before tapping **Plan scenes**. The default groups wrapped lines into paragraphs separated by blank lines. Choose Markdown heading to group paragraphs under each # heading, or Nonempty line for one frame per line. Paragraph and heading modes use headings as scene titles and keep them in the manuscript. On phones, find References, Queue, History, Diagnostics and Settings under **More**. Add reusable images in References. In Scenes, bind images in order, write the matching @image tags and describe each visible expression. Save a draft or attach an image with it. A failed save leaves your edits visible for retry. Choose alternate images and record approvals separately in History.
+**Create your own.** Tap **Import manuscript** for a UTF-8 Markdown or text file, or **New story** to paste text. Check the title and scene count before tapping **Plan scenes**. The default groups wrapped lines into paragraphs separated by blank lines. Choose Markdown heading to group paragraphs under each # heading, or Nonempty line for one frame per line. Paragraph and heading modes use headings as scene titles and keep them in the manuscript. Open **Story → Scene index** to jump to a scene. Add reusable images in **Assets**. In **Scenes → Editor**, bind images in order, write the matching @image tags and describe each visible expression. Save a draft or attach an image with it. A failed save leaves your edits visible for retry. Swipe across the scene to move between frames or use Previous and Next. Open **More → History** to compare two takes, choose a master and record approvals separately.
 
-**Back up.** Settings → Export project saves one private JSON. On Android, save it through the system file picker to your private Drive or device. In the Library, **Restore project (.json)** opens a Studio backup or a frame list as a separate copy. Keep using the same browser and address. Browser data can be cleared. Export before moving devices or switching origins.
+**Reading and appearance.** Reader hides empty frames and editing controls. Return to Scenes for production work. Choose Auto, Light or Dark in the header. The browser remembers your choice.
 
-**Connect an assistant.** Give it [AGENTS.md](AGENTS.md) and access to a separate private project folder or a Studio export. Specify review, planning, import or generation and the intended frames. It can read the full project instead of asking for individual prompts. For manual work, Scenes → Copy prompt works on localhost or HTTPS.
+**Back up.** More → Export project saves one private JSON. On Android, save it through the system file picker to your private Drive or device. In the Library, **Restore project (.json)** opens a Studio backup or a frame list as a separate copy. Keep using the same browser and address. Browser data can be cleared. Export before moving devices or switching origins.
+
+**Connect an assistant.** Give it [AGENTS.md](AGENTS.md) and access to a separate private project folder or a Studio export. Specify review, planning, import or generation and the intended frames. It can read the full project instead of asking for individual prompts. For manual work, Scenes → Editor → Copy prompt works on localhost or HTTPS.
 
 **Continue an existing production checkout.** Follow [the bridge guide](TOOLS.md). Use a verified snapshot and retain its original files. This application never changes your live worksheet automatically.

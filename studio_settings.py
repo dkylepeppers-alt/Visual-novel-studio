@@ -1,0 +1,215 @@
+"""Server-wide Studio preferences. Never embed this file's state in a project."""
+from contextlib import contextmanager
+import fcntl
+from http.client import HTTPSConnection, HTTPException as TransportError
+import json
+import os
+import re
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException
+from studio_accounts import COMMANDS, check_account
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+BUILTINS = {
+    "nano": ("https://api.nano-gpt.com/api/v1", "NANOGPT_API_KEY"),
+    "spicy": ("https://api.spicyapi.ai/api/v1", "SPICYAPI_API_KEY"),
+    "anthropic": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
+    "xai": ("https://api.x.ai/v1", "XAI_API_KEY"),
+    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+}
+CUSTOM = ("custom_text", "custom_image")
+NAMES = (*BUILTINS, *CUSTOM)
+SEEDREAM = "bytedance/seedream-5.5/"
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class Text(Strict):
+    provider: Literal["nano", "openai", "anthropic", "xai", "custom_text", "chatgpt", "claude", "grok"] = "nano"
+    model: str = Field(default="", max_length=256)
+    temperature: float = Field(default=0.5, ge=0, le=2)
+    tokens: int = Field(default=4096, ge=1, le=1000000)
+
+
+class Image(Strict):
+    provider: Literal["spicy", "nano", "openai", "xai", "custom_image"] = "spicy"
+    model: str = Field(max_length=256)
+    aspect: Literal["1:1","2:3","3:2","3:4","4:3","9:16","16:9","4:5","5:4","21:9"]
+    resolution: Literal["1k","2k","3k","4k"]
+
+
+class Defaults(Strict):
+    analysis: Text = Text()
+    prompts: Text = Text(temperature=0.7)
+    references: Image = Image(model=SEEDREAM+"text-to-image", aspect="3:4", resolution="2k")
+    scenes: Image = Image(model=SEEDREAM+"edit", aspect="16:9", resolution="3k")
+    face: Literal["head and bare shoulders", "head and shoulders", "close-up"] = "head and bare shoulders"
+    figure: Literal["knees up", "waist up", "full length"] = "knees up"
+    reference_limit: int = Field(default=10, ge=1, le=10)
+    concurrency: int = Field(default=1, ge=1, le=16)
+    retries: int = Field(default=0, ge=0, le=10)
+    session_cents: int = Field(default=0, ge=0, le=100000000)
+    project_cents: int = Field(default=0, ge=0, le=100000000)
+
+
+class Settings(Strict):
+    revision: int = Field(default=0, ge=0)
+    defaults: Defaults = Defaults()
+    endpoints: dict[str, str] = {"custom_text": "", "custom_image": ""}
+    keys: dict[str, str] = {}
+
+    @field_validator("endpoints")
+    @classmethod
+    def validate_urls(cls, values):
+        if set(values) != set(CUSTOM):
+            raise ValueError
+        for name, value in values.items():
+            if not value:
+                continue
+            if len(value)>512 or not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9._~/-]*)?", value):
+                raise ValueError
+            parsed = urlsplit(value)
+            if not parsed.hostname or parsed.port == 0 or ".." in parsed.path.split("/"):
+                raise ValueError
+            values[name] = value.rstrip("/")
+        return values
+
+    @field_validator("keys")
+    @classmethod
+    def validate_keys(cls, values):
+        if any(k not in NAMES or not re.fullmatch(r"[!-~]{0,4096}", v) for k,v in values.items()):
+            raise ValueError
+        return values
+
+    @model_validator(mode="after")
+    def configured_endpoint(self):
+        for task in ("analysis", "prompts", "references", "scenes"):
+            name = getattr(self.defaults, task).provider
+            if name in CUSTOM and not self.endpoints[name]:
+                raise ValueError
+        if any(self.keys.get(name) and not self.endpoints[name] for name in CUSTOM):
+            raise ValueError
+        return self
+
+    def credentials(self, name):
+        if name in BUILTINS:
+            base, env = BUILTINS[name]
+            if os.getenv(env):
+                return base, os.environ[env], "environment"
+        else:
+            base = self.endpoints[name]
+        key = self.keys.get(name)
+        return base, key, "saved" if key else "unset"
+
+    def public(self):
+        profiles = {}
+        for name in NAMES:
+            base, _, source = self.credentials(name)
+            profiles[name] = dict(base=base, source=source, stored=bool(self.keys.get(name)))
+        return dict(revision=self.revision, defaults=self.defaults.model_dump(), profiles=profiles)
+
+
+class Preferences:
+    def __init__(self, home, write):
+        self.file = home / "providers.json"
+        self.write = write
+
+    @contextmanager
+    def lock(self):
+        with (self.file.parent / "providers.lock").open("a") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            yield
+
+    def read(self):
+        if not self.file.exists():
+            return Settings()
+        if self.file.is_symlink() or self.file.stat().st_mode & 0o077:
+            raise HTTPException(500, "Check providers.json permissions. Use mode 600.")
+        try:
+            return Settings.model_validate_json(self.file.read_bytes())
+        except ValidationError:
+            raise HTTPException(500, "Invalid server preferences. Check providers.json.") from None
+
+    def update(self, raw):
+        # Validate manually so FastAPI never returns an input containing a key.
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict) or set(data) != {"revision","defaults","endpoints","keys"}:
+                raise ValueError
+            new = Settings.model_validate(data)
+        except (ValueError, RecursionError):
+            raise HTTPException(422, "Check task values, keys and custom HTTPS base URLs.") from None
+        with self.lock():
+            old = self.read()
+            if new.revision != old.revision:
+                raise HTTPException(409, "Settings changed elsewhere. Close and reopen to reload.")
+            for name in NAMES:
+                if name in new.keys:
+                    if new.keys[name] and name in BUILTINS and os.getenv(BUILTINS[name][1]):
+                        raise HTTPException(409, "An environment key is active. Change it on the server.")
+                elif name in CUSTOM and new.endpoints[name] != old.endpoints[name]:
+                    # Never forward a saved key to a different endpoint.
+                    continue
+                elif name in old.keys:
+                    new.keys[name] = old.keys[name]
+            new.keys = {k:v for k,v in new.keys.items() if v}
+            new.revision += 1
+            self.write(self.file, new.model_dump_json(indent=2).encode())
+            return new.public()
+
+    def discover(self, name, revision):
+        if name not in NAMES and name not in COMMANDS:
+            raise HTTPException(404, "Unknown provider.")
+        settings = self.read()
+        if revision != settings.revision:
+            raise HTTPException(409, "Reopen settings before testing the connection.")
+        if name in COMMANDS:
+            return check_account(name)
+        base, key, _ = settings.credentials(name)
+        if not base or (not key and name in BUILTINS):
+            raise HTTPException(422, "Save the endpoint and provider key before testing.")
+        return catalog(name, base, key)
+
+
+def catalog(name, base, key):
+    """Only GET the configured catalog. Never follow redirects or return upstream errors."""
+    url = urlsplit(base)
+    headers = {"Accept":"application/json"}
+    if name == "anthropic":
+        headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
+    elif key:
+        headers["Authorization"] = "Bearer " + key
+    connection = HTTPSConnection(url.hostname, url.port, timeout=12)
+    try:
+        connection.request("GET", url.path + "/models", headers=headers)
+        response = connection.getresponse()
+        if response.status != 200:
+            raise HTTPException(502, f"Model listing returned HTTP {response.status}. Check endpoint and access.")
+        raw = response.read(8_000_001)
+        if len(raw)>8_000_000:
+            raise ValueError
+        payload = json.loads(raw)
+        rows = payload["data"] if "data" in payload else payload
+        if isinstance(rows, dict):
+            rows = rows.get("items")
+        if not isinstance(rows, list):
+            raise ValueError
+        models = set()
+        for row in rows:
+            if not isinstance(row,dict):
+                continue
+            if name=="spicy" and (row.get("enabled") is not True or row.get("available") is not True):
+                continue
+            model = row.get("model" if name=="spicy" else "id")
+            if isinstance(model,str) and 0<len(model)<=256 and model.isprintable() and not (key and key in model):
+                models.add(model)
+        return {"models": sorted(models), "provider": name,
+                "note": "Catalog reached. A public listing does not verify billing or generation access."}
+    except (OSError, TransportError, ValueError, TypeError, RecursionError):
+        raise HTTPException(502, "Could not read model list. Check HTTPS, network and provider format.") from None
+    finally:
+        connection.close()

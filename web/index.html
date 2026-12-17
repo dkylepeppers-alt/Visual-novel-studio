@@ -1,6 +1,19 @@
 <!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <meta name=theme-color content="#182523"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Visual Novel Studio</title><link rel=manifest href="./manifest.webmanifest"><link rel=icon href="icon.svg"><link rel=stylesheet href="studio.css"></head>
-<body><header><img alt="" src="icon.svg" width="36"><strong>Visual Novel Studio</strong><span id="state">Local library</span></header>
-<nav></nav><main>Opening local library…</main><output role=status hidden></output>
+<body>
+<header>
+ <img alt="" src="icon.svg" width="30"><strong>Visual Novel Studio</strong>
+ <select id="theme" aria-label="Color theme">
+  <option value="system">Auto</option><option value="light">Light</option><option value="dark">Dark</option>
+ </select>
+ <button id="more" aria-controls="tools" aria-expanded="false" hidden>More ▾</button>
+ <div id="tools" hidden></div>
+</header>
+<nav aria-label="Workspace" hidden></nav>
+<main>Opening local library…</main>
+<output role="status" hidden></output>
+<dialog id="preview" aria-label="Image viewer">
+ <button autofocus>Close</button><div class="panes"></div>
+</dialog>
 <script type=module src="studio.js"></script></body></html>
