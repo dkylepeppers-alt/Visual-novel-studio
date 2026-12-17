@@ -5,7 +5,7 @@ const profiles={
  xai:'xAI API',custom_text:'Custom text API',custom_image:'Custom image API'
 }
 const login={chatgpt:'codex login',claude:'claude auth login',grok:'grok login'}
-const textProviders=['chatgpt','claude','grok','nano','openai','anthropic','xai','custom_text']
+const textProviders=['chatgpt','claude','grok','nano','spicy','openai','anthropic','xai','custom_text']
 const imageProviders=['spicy','nano','openai','xai','custom_image']
 const tasks={analysis:'Manuscript analysis',prompts:'Prompt writing',references:'Reference images',scenes:'Scene illustrations'}
 const kindOf=task=>['analysis','prompts'].includes(task)?'text':'image'

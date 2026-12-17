@@ -123,7 +123,18 @@ def settings_check(base,home):
                 assert "fiction-model" in check(name)["models"]
             response.read.return_value=b'{"data":{"items":[{"model":"edit","enabled":true,"available":true},{"model":"disabled","enabled":false,"available":true}]}}'
             assert check("spicy")["models"]==["edit"]
-            check("spicy",422,"text")
+            # SpicyAPI tags each row with a modality and tasks; video, audio and non-chat text stay out.
+            response.read.return_value=json.dumps({"data":{"items":[dict(r,enabled=True,available=True) for r in (
+                {"model":"seedream","modality":"image","tasks":["text-to-image"]},
+                {"model":"seedance","modality":"video","tasks":["text-to-video"]},
+                {"model":"voice","modality":"audio","tasks":["text-to-speech"]},
+                {"model":"grok/chat","modality":"text","tasks":["chat"]},
+                {"model":"embed","modality":"text","tasks":["embedding"]})]}}).encode()
+            assert check("spicy",kind="image")["models"]==["seedream"]
+            connection.request.assert_called_with("GET","/api/v1/models?modality=image",headers=connection.request.call_args.kwargs["headers"])
+            text=check("spicy",kind="text")
+            assert text["models"]==["grok/chat"] and text["kind"]=="text"
+            connection.request.assert_called_with("GET","/api/v1/models?modality=text",headers=connection.request.call_args.kwargs["headers"])
             check("anthropic",422,"image")
             check("nano",422,"video")
             # Each task type lists only its own models.

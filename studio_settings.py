@@ -24,12 +24,13 @@ CUSTOM = ("custom_text", "custom_image")
 NAMES = (*BUILTINS, *CUSTOM)
 SEEDREAM = "bytedance/seedream-5.5/"
 KINDS = {
-    "text": {"nano", "openai", "anthropic", "xai", "custom_text", "chatgpt", "claude", "grok"},
+    "text": {"nano", "spicy", "openai", "anthropic", "xai", "custom_text", "chatgpt", "claude", "grok"},
     "image": {"spicy", "nano", "openai", "xai", "custom_image"},
 }
 # Providers that publish separate catalogs per model type. Others use /models and are filtered.
 CATALOG_PATHS = {("nano", "image"): "/image-models", ("xai", "text"): "/language-models",
-                 ("xai", "image"): "/image-generation-models"}
+                 ("xai", "image"): "/image-generation-models",
+                 ("spicy", "text"): "/models?modality=text", ("spicy", "image"): "/models?modality=image"}
 OPENAI_IMAGE = re.compile(r"(?:^|[/-])(?:dall-e|gpt-image|chatgpt-image)", re.I)
 OPENAI_NOT_TEXT = re.compile(r"embed|tts|whisper|transcri|moderation|realtime|audio|speech|sora|dall-e|image"
                              r"|^(?:babbage|davinci)", re.I)
@@ -40,7 +41,7 @@ class Strict(BaseModel):
 
 
 class Text(Strict):
-    provider: Literal["nano", "openai", "anthropic", "xai", "custom_text", "chatgpt", "claude", "grok"] = "nano"
+    provider: Literal["nano", "spicy", "openai", "anthropic", "xai", "custom_text", "chatgpt", "claude", "grok"] = "nano"
     model: str = Field(default="", max_length=256)
     temperature: float = Field(default=0.5, ge=0, le=2)
     tokens: int = Field(default=4096, ge=1, le=1000000)
@@ -206,8 +207,9 @@ def row_kinds(row):
     arch = row.get("architecture") if isinstance(row.get("architecture"), dict) else {}
     out = row.get("output_modalities", arch.get("output_modalities"))
     if not isinstance(out, list):
+        # "text+image->image" names inputs and output; a bare "video" or "text" is the output alone.
         modality = row.get("modality", arch.get("modality"))
-        out = modality.split("->")[-1].split("+") if isinstance(modality, str) and "->" in modality else None
+        out = modality.split("->")[-1].split("+") if isinstance(modality, str) else None
     if isinstance(out, list):
         return {kind for kind in KINDS if kind in out}
     kind = row.get("type")
@@ -219,6 +221,9 @@ def row_kinds(row):
 
 
 def matches(name, row, model, kind):
+    tasks = row.get("tasks")
+    if kind == "text" and isinstance(tasks, list) and "chat" not in tasks:
+        return False  # Embedding, rerank and classifier models cannot draft text.
     kinds = row_kinds(row)
     if kinds is not None:
         return kind in kinds
