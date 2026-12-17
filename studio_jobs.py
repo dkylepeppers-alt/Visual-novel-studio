@@ -14,6 +14,9 @@ from studio_settings import Strict
 from studio_inference import image_result, text_result, spicy_result, require
 
 
+STALE="Provider settings changed in another window. Studio loaded the new settings. Check the provider shown and try again."
+
+
 class Reference(Strict):
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     data: str = Field(max_length=34_000_000)
@@ -60,7 +63,8 @@ class Jobs:
         require(job.text.strip(),"Enter text before generating.")
         with self.prefs.lock(), self.db() as db:
             settings=self.prefs.read()
-            require(settings.revision==job.revision,"Provider settings changed. Reopen the project and try again.")
+            if settings.revision!=job.revision:
+                raise HTTPException(409,STALE)
             profile=getattr(settings.defaults,job.task)
             if db.execute("SELECT 1 FROM jobs WHERE id=?",(job.id,)).fetchone():
                 raise HTTPException(409,"This request already has a receipt. Check Generation history.")
@@ -92,19 +96,25 @@ class Jobs:
         return {"id":key}
 
     def perform(self,settings,key,job,remote=None):
-        def record(task_id):
+        noted={}
+        def note(field,value):
+            # Persist task receipts and reported costs as soon as the provider returns them,
+            # so a later download, validation or storage failure keeps them in Queue.
+            if field not in ("remote","cost") or noted.get(field)==value:
+                return
+            noted[field]=value
             with self.db() as db:
-                db.execute("UPDATE jobs SET remote=? WHERE id=?",(task_id,key))
+                db.execute(f"UPDATE jobs SET {field}=? WHERE id=?",(value,key))
         try:
             if remote:
-                result=spicy_result(settings,remote)
+                result=spicy_result(settings,remote,note)
             elif job.task in ("analysis","prompts"):
-                result=text_result(settings,job)
+                result=text_result(settings,job,note)
             else:
-                result=image_result(settings,job,record)
+                result=image_result(settings,job,note)
             self.store.write(self.output(key),json.dumps(result).encode())
             with self.db() as db:
-                db.execute("UPDATE jobs SET state='complete',cost=? WHERE id=?",(result.get("cost"),key))
+                db.execute("UPDATE jobs SET state='complete',cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
         except Exception as exc:
             # Never expose upstream bodies, subprocess logs, credentials or prompts.
             error=exc.detail if isinstance(exc,HTTPException) else "Generation interrupted. Check provider records before resubmitting."

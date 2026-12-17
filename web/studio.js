@@ -251,9 +251,9 @@ function draw(){
  if(view==='Story'){
   const words=p.manuscript.match(/\S+/g)?.length||0
   html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>
-   ${settings?`<section><h2>Story analysis</h2><p>Send the complete manuscript to the selected text provider.</p>
-    ${generateButton('analysis',settings)}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
-    ${btn('saveAnalysis','Save analysis')}</section>`:''}
+   <section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
+    ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
+    ${btn('saveAnalysis','Save analysis')}</section>
    <details class=outline><summary>Scene index</summary>
    ${p.frames.map(x=>btn('edit',x.id+' · '+x.title,x.id)).join('')||'No scenes yet.'}</details>
    <div class="reader source">${esc(p.manuscript)}</div>`
@@ -429,7 +429,16 @@ async function act(action,id,blob){
   if(!settings)return
   const key=p.key,frame=p.frames[idx],field=id==='analysis'?'#analysis':id==='prompts'?'#prompt':null
   const original=field?$(field).value:null
-  const job=await submit(api,p,frame,id,settings,assetBytes)
+  let job
+  try{job=await submit(api,p,frame,id,settings,assetBytes)}
+  catch(e){
+   // Another window saved provider settings. Load them without redrawing so drafts stay intact.
+   if(e.message.startsWith('Provider settings changed')){
+    await refreshSettings()
+    if(settings)for(const box of document.querySelectorAll('.generate'))box.outerHTML=generateButton(box.querySelector('button').dataset.id,settings)
+   }
+   throw e
+  }
   toast('Started. Results are available in Queue.')
   monitor(api,job,result=>run('received','',{result,key,field,original}),toast)
   return

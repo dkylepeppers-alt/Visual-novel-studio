@@ -25,6 +25,7 @@ export async function submit(api,project,frame,task,settings,assetBytes){
   const bindings=frame.inputs.map((i,j)=>{
    const asset=project.assets.find(a=>a.id===i.asset)
    if(i.slot!==j+1||!asset)throw Error('Check reference order before generating.')
+   if(/expression|gaze|eyeline/i.test(i.role||''))throw Error('Describe expression and gaze in the prompt, not as a reference. Remove that binding before generating.')
    return asset
   })
   if(task==='prompts'){
