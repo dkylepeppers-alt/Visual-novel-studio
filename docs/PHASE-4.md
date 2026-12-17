@@ -1,6 +1,6 @@
 # Phase 4 · Skill-driven storyboard planning
 
-**Status — merged in [PR #16](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/16); verification on main remains.** One implementation PR after the [3C production workspace](PHASE-3.md). The [integration roadmap](INTEGRATION-PLAN.md) tracks delivery. This document defines proposed behavior.
+**Status — delivered in [PR #16](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/16) and verified on main; Debian PRoot testing remains.** One implementation PR after the [3C production workspace](PHASE-3.md). The [integration roadmap](INTEGRATION-PLAN.md) tracks delivery. This document defines proposed behavior.
 
 **Implementation branch** — `claude/charming-shannon-xu6yi3` implements this plan. See the [integration roadmap](INTEGRATION-PLAN.md#4-skill-integration-and-frame-planning) for what ships, its limits and what remains before Phase 4 is delivered.
 
