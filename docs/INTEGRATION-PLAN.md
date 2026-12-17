@@ -11,11 +11,17 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 1 | Foundation delivered in [PR #4](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/4) | Optional local server, private snapshots, revision checks and restore |
 | 2 | Workspace and provider configuration implemented in [PR #5](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/5) | Mobile navigation, appearance, previews, subscription checks, API profiles, model discovery, task defaults. |
 | 3 | 3A merged in [PR #9](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/9), 3B in [PR #10](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/10) and 3C in [PR #13](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/13) | Import, outline, resumable analysis and the server-backed production workspace with selective revision and hand-off are on main. |
-| 4 | Implemented on branch `claude/charming-shannon-xu6yi3`, not merged | [Storyboard planning](PHASE-4.md), illustration density, exact placements and continuity. Verification on main remains. |
-| 5–6 | Started | Generate references, draft prompts and render alternate takes. Automated reference dependencies remain. |
-| 7 | Started | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling and cancellation remain. |
-| 8 | Started | Reader hides draft controls. Portable production export checks remain. |
-| 9–10 | Planned | Library migration, external agents and assistant |
+| 4 | Merged in [PR #16](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/16) | [Storyboard planning](PHASE-4.md), illustration density, exact placements and continuity. Verification on main and Debian PRoot testing remain. |
+| Pre-processor | Merged in [PR #17](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/17) | [Manuscript pre-processor skill](../.agents/skills/manuscript-preprocessor/SKILL.md) for scene headings and likely breaks before import |
+| 1B | Planned in [PHASE-1B.md](PHASE-1B.md) | Content-addressed media files, readable project directory and private file projections |
+| 5 | Started, planned in [PHASE-5.md](PHASE-5.md) | Generate references exists. Reference takes, masters, locks and automated dependencies remain. |
+| 6 | Started, planned in [PHASE-6.md](PHASE-6.md) | Draft prompts and alternate takes exist. Brief-driven prompts, rewrites, reference resolution, structural edits and a custom image adapter remain. |
+| 7 | Started, planned in [PHASE-7.md](PHASE-7.md) | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling, pausing, cancellation and reconciliation remain. |
+| 8 | Started, planned in [PHASE-8.md](PHASE-8.md) | Reader hides draft controls and frames without masters. Alternate takes in Reader, round-trip export checks and a reading copy remain. |
+| 9 | Planned in [PHASE-9.md](PHASE-9.md) | Library migration to disk, production directories and external edit reconciliation |
+| 10 | Planned in [PHASE-10.md](PHASE-10.md) | Scoped project assistant with previewed change sets |
+
+**PR #18 review clarifications on the planning branch.** Phase 1B reserves media during saves and preserves external edits for Phase 9. Phases 5 and 6 track approved take identities through reference changes and frame merges. Phase 7 separates recovery from resubmission and persists pending requests. Phase 8 verifies all portable fields against source digests. These remain implementation and regression requirements for the individual phase PRs.
 
 ## Architecture
 
@@ -27,7 +33,7 @@ Store API credentials on the backend, separate from projects and exports. Requir
 
 **In this checkout** the optional FastAPI server uses a per-launch session. IndexedDB still owns live edits. Explicit disk saves write an initial manuscript and immutable, complete snapshots under `projects/<id>/revisions/<digest>/project.json`. SQLite indexes the current revision. The server rejects malformed frame text and take lists, syncs directory entries before publishing, and rejects stale updates. The snapshot limit is 128 MiB. See [disk setup and recovery](../README.md#local-server-with-disk-projects).
 
-**Remaining work** includes the expanded directory layout below, separate media storage on disk and bulk library migration in later phases.
+**Remaining work** includes the expanded directory layout below, separate media storage on disk and bulk library migration in later phases. [Phase 1B](PHASE-1B.md) specifies the layout and media files and lands before Phase 5. [Phase 9](PHASE-9.md) covers library migration.
 
 - Provide startup, backend detection, local configuration, project creation, listing, reading and revision-checked writes. Support browser-only operation when the backend is absent.
 - Keep private data outside the repository and served directory. Use SQLite for indexing, job state and application records. Define one owner for each field and a recovery path for interrupted writes.
@@ -39,9 +45,15 @@ projects/<id>/
   START-HERE-AI.md
   project.json
   manuscript/original.md
-  characters/
-  locations/
-  objects/
+  analysis/
+  entities/characters/
+  entities/locations/
+  entities/wardrobes/
+  entities/objects/
+  relationships/
+  continuity/
+  narrative/
+  production/reference-plan.json
   references/
   scenes/F001/
     scene.json
@@ -100,17 +112,25 @@ Load relevant sections of the versioned, replaceable Visual Novel Illustrator sk
 
 Use @image1 as the facial master for a single character, head and bare shoulders for facial references and knees-up for character references by default. Derive expressions and gaze from the manuscript. Keep identity, wardrobe, physique, hair and environments consistent. Skip unnecessary single-use references. Write concise standalone prompts. Preserve existing masters, takes, held frames and placeholders. Continue independent work after a failed generation.
 
+**Merged in [PR #16](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/16).** Verification on main and Debian PRoot testing remain before Phase 4 is marked delivered.
+
 **PR #16 follow-up on the Phase 4 branch.** Applied manual frames retain brief and pin controls after the draft clears. Unpinning alone preserves placement and inputs. A later replan can still propose retirement. Offline cache 22 includes the planner fixes. Verification on main remains pending.
 
 ## 5. Reference workspace
+
+**Planned in [PHASE-5.md](PHASE-5.md).** One implementation PR. The section below keeps the original goals.
 
 Manage characters, locations and recurring objects. Track aliases, appearance, physique, wardrobes, alternate looks, lighting, camera angles, dependencies and linked scenes. Allow prompt generation and editing, uploads, generation, regeneration, comparison, master selection and locking, history and cost inspection. Use approved masters for dependent images.
 
 ## 6. Scene production
 
+**Planned in [PHASE-6.md](PHASE-6.md).** One implementation PR. The section below keeps the original goals.
+
 Show passage, anchor, cast, location, wardrobe, expressions, framing, ordered reference thumbnails, prompt, provider, model, settings, estimates and takes. Support AI rewrites with instructions, reordering references, external renders, alternate takes, master selection, moving anchors and splitting or merging frames. Preserve existing images on prompt changes. Connect SpicyAPI, NanoGPT and custom adapters.
 
 ## 7. Persistent queue and costs
+
+**Planned in [PHASE-7.md](PHASE-7.md).** One implementation PR. The section below keeps the original goals.
 
 Validate references, submit on explicit user action, monitor, download, register a new take and await review. Support selected jobs, missing references or frames, pausing, resuming, cancellation of pending work, retries, ordering, concurrency and restart recovery. Reconcile uncertain submissions before retrying to prevent duplicate charges.
 
@@ -118,16 +138,24 @@ Record provider, model, quote, reported cost, task ID, timestamps, settings, sub
 
 ## 8. Reader and export
 
+**Planned in [PHASE-8.md](PHASE-8.md).** One implementation PR. The section below keeps the original goals.
+
 Hide missing illustration placeholders in reading mode. Preserve the illustrated manuscript order, inline anchors and alternate takes. Test portable round trips, including media and approval history.
 
 ## 9. Migration and external agents
+
+**Planned in [PHASE-9.md](PHASE-9.md).** One implementation PR. The section below keeps the original goals.
 
 Import existing IndexedDB libraries without losing images, prompts, history or takes. Support production directories, bundled instructions and skill updates for Codex, Claude Code and other assistants. Detect conflicting external edits and offer reconciliation. Keep all story content out of the framework repository.
 
 ## 10. Project assistant
 
+**Planned in [PHASE-10.md](PHASE-10.md).** One implementation PR. The section below keeps the original goals.
+
 Allow scoped requests such as revising prompts without masters, auditing chapter continuity, locating reference use, generating missing references and reducing frame density. Preview changes, respect locks, retain revision history and preserve the one-tap generation workflow.
 
 ## Release order
 
-Phases 1–7 form the core workflow. Prioritize reader/export and migration next, then the conversational assistant. Validate each increment on mobile widths and test provider behavior with mocks before any authorized live trial.
+Phases 1–7 form the core workflow. Prioritize reader/export and migration next, then the conversational assistant.
+
+Remaining delivery sequence, one implementation PR per phase, each built to its phase document: [1B](PHASE-1B.md) → [5](PHASE-5.md) → [6](PHASE-6.md) → [7](PHASE-7.md) → [8](PHASE-8.md) → [9](PHASE-9.md) → [10](PHASE-10.md). A phase is marked delivered only after it is merged and verified on main. Validate each increment on mobile widths and test provider behavior with mocks before any authorized live trial.
