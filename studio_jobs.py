@@ -5,15 +5,17 @@ import hashlib
 import json
 import sqlite3
 import time
-from typing import Literal
+import re
+from typing import Literal, Optional, Union
 from uuid import uuid4
 
 from fastapi import BackgroundTasks, HTTPException, Request
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from studio_settings import Strict
-from studio_inference import image_result, text_result, spicy_result, require
+from studio_settings import ASPECTS, Strict
+from studio_inference import (GAZE, OPENAI_SIZE, TerminalTask, check_limits, custom_result, effective, estimate, image_result,
+                              options_of, require, spicy_result, text_result)
 
 
 STALE="Provider settings changed in another window. Studio loaded the new settings. Check the provider shown and try again."
@@ -32,6 +34,44 @@ class Basis(Strict):
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+# Fields an option may never replace in a provider request.
+RESERVED = {"prompt","model","n","image","images","image_urls","input_references","aspect_ratio","resolution",
+            "size","output_format","response_format"}
+# A merge holds both frame IDs against new jobs for at most this many seconds.
+HOLD = 120
+
+
+class Render(Strict):
+    """Phase 6. A scene's image profile overrides. Unset fields keep the server default."""
+    provider: Optional[Literal["spicy","nano","openai","xai","custom_image"]] = None
+    model: Optional[str] = Field(default=None,max_length=256)
+    aspect: Optional[Literal[ASPECTS]] = None
+    resolution: Optional[Literal["1k","2k","3k","4k"]] = None
+    options: dict[str, Union[bool,int,float,str]] = Field(default_factory=dict)
+
+    @field_validator("options")
+    @classmethod
+    def plain_options(cls,values):
+        if len(values)>12:
+            raise ValueError
+        for key,value in values.items():
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}",key) or key in RESERVED:
+                raise ValueError
+            if isinstance(value,str) and len(value)>200:
+                raise ValueError
+        return values
+
+
+class Input(Strict):
+    """Phase 6. The source of one scene reference, in slot order: an asset master or an earlier frame's selected take."""
+    slot: int = Field(ge=1,le=10)
+    role: str = Field(max_length=200)
+    source: Literal["asset","previous"]
+    id: str = Field(min_length=1,max_length=256)
+    version: Optional[str] = Field(default=None,pattern=r"^v[1-9][0-9]{0,6}$")
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class Job(Strict):
     id: str = Field(pattern="^[a-f0-9-]{36}$")
     project: str = Field(min_length=1,max_length=256)
@@ -42,6 +82,35 @@ class Job(Strict):
     references: list[Reference] = Field(default_factory=list,max_length=10)
     basis: list[Basis] = Field(default_factory=list,max_length=10)
     revision: int
+    mode: Literal["draft","rewrite"] = "draft"
+    instruction: str = Field(default="",max_length=2000)
+    render: Optional[Render] = None
+    inputs: list[Input] = Field(default_factory=list,max_length=10)
+    prompt_version: Optional[int] = Field(default=None,ge=0,le=1_000_000)
+
+
+class Hold(Strict):
+    project: str = Field(min_length=1,max_length=256)
+    targets: list[str] = Field(min_length=1,max_length=2)
+
+
+def scene_checks(job):
+    """Scene inputs match the bytes sent, slot for slot. Expression or gaze is never a binding."""
+    if job.task!="scenes":
+        require(not job.inputs and job.render is None,"Render settings and scene inputs apply to scenes only.")
+        require(job.mode=="draft" or job.task=="prompts","Rewrite applies to prompts only.")
+        if job.task=="prompts" and job.mode=="rewrite":
+            require(job.instruction.strip(),"Type an instruction for the rewrite.")
+        return
+    if len(job.inputs)!=len(job.references):
+        raise HTTPException(409,"Check reference order before generating.")
+    for slot,(item,ref) in enumerate(zip(job.inputs,job.references),1):
+        require(item.slot==slot,"Check reference order before generating.")
+        require(not GAZE.search(item.role),"Describe expression and gaze in the prompt, not as a reference.")
+        if item.digest!=ref.digest:
+            raise HTTPException(409,"A reference changed. Review it before generating.")
+        require(item.source=="asset" or item.version,"A previous-frame input needs its take version.")
+    require(len({r.digest for r in job.references})==len(job.references),"The same image is attached twice.")
 
 
 class Jobs:
@@ -53,6 +122,16 @@ class Jobs:
                 id TEXT PRIMARY KEY, project TEXT, target TEXT, task TEXT, provider TEXT,
                 model TEXT, created INTEGER, state TEXT, session TEXT, remote TEXT,
                 cost TEXT, error TEXT, profile TEXT, inputs TEXT)""")
+            # Phase 6 adds request detail: mode, instruction, prompt version, input sources and settings.
+            if "detail" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
+                db.execute("ALTER TABLE jobs ADD COLUMN detail TEXT")
+            if "terminal" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
+                db.execute("ALTER TABLE jobs ADD COLUMN terminal TEXT")
+                for outcome in ("failed","expired","canceled"):
+                    db.execute("UPDATE jobs SET terminal=? WHERE state='failed' AND error=?",
+                               (outcome, "Provider task "+outcome+"."))
+            db.execute("""CREATE TABLE IF NOT EXISTS holds(
+                token TEXT PRIMARY KEY, project TEXT, targets TEXT, created INTEGER)""")
             db.execute("UPDATE jobs SET state='interrupted' WHERE state='running'")
 
     @contextmanager
@@ -65,13 +144,52 @@ class Jobs:
     def output(self,key):
         return self.store.home/"results"/(key+".json")
 
+    @staticmethod
+    def row(row):
+        data=dict(row)
+        data["detail"]=json.loads(data["detail"]) if data.get("detail") else None
+        return data
+
     def list(self,project):
         with self.db() as db:
-            return [dict(row) for row in db.execute(
+            return [self.row(row) for row in db.execute(
                 "SELECT * FROM jobs WHERE project=? ORDER BY created DESC,rowid DESC LIMIT 100",(project,))]
+
+    @staticmethod
+    def held(db,project,target):
+        db.execute("DELETE FROM holds WHERE created<?",(int(time.time())-HOLD,))
+        for (targets,) in db.execute("SELECT targets FROM holds WHERE project=?",(project,)):
+            if target in json.loads(targets):
+                raise HTTPException(409,"This scene is being merged. Try again in a moment.")
+
+    def hold(self,hold):
+        """Serialize a merge with job admission: no new job for either frame until the merge is saved."""
+        token=uuid4().hex
+        with self.db() as db:
+            for target in hold.targets:
+                self.held(db,hold.project,target)
+            marks=",".join("?"*len(hold.targets))
+            rows=[dict(r) for r in db.execute(
+                f"SELECT id,target,task,state,remote,terminal,created FROM jobs WHERE project=? AND target IN ({marks})",
+                (hold.project,*hold.targets))]
+            db.execute("INSERT INTO holds VALUES(?,?,?,?)",(token,hold.project,json.dumps(hold.targets),int(time.time())))
+        return {"token":token,"jobs":rows}
+
+    def release(self,token):
+        with self.db() as db:
+            db.execute("DELETE FROM holds WHERE token=?",(token,))
+        return {"released":token}
+
+    def estimate(self,job):
+        scene_checks(job)
+        settings=self.prefs.read()
+        if settings.revision!=job.revision:
+            raise HTTPException(409,STALE)
+        return estimate(settings,job)
 
     def reserve(self,job,background):
         require(job.text.strip(),"Enter text before generating.")
+        scene_checks(job)
         # Dependent reference jobs are checked again here, before a receipt or a provider request exists.
         if job.task=="references" and (job.references or job.basis):
             if len(job.basis)!=len(job.references):
@@ -91,17 +209,30 @@ class Jobs:
             settings=self.prefs.read()
             if settings.revision!=job.revision:
                 raise HTTPException(409,STALE)
-            profile=getattr(settings.defaults,job.task)
+            check_limits(settings,job)
+            profile=effective(settings,job) if job.task in ("references","scenes") else getattr(settings.defaults,job.task)
             if db.execute("SELECT 1 FROM jobs WHERE id=?",(job.id,)).fetchone():
                 raise HTTPException(409,"This request already has a receipt. Check Generation history.")
             if db.execute("SELECT 1 FROM jobs WHERE project=? AND task=? AND target=? AND state='running'",
                           (job.project,job.task,job.target)).fetchone():
                 raise HTTPException(409,"Already generating this item. Check Generation history.")
+            self.held(db,job.project,job.target)
             self.capacity(db,settings)
-            db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs)
-                       VALUES(?,?,?,?,?,?,?,'running',?,?,?)""",
+            detail=dict(mode=job.mode,instruction=job.instruction or None,prompt_version=job.prompt_version,
+                        inputs=[i.model_dump() for i in job.inputs])
+            if job.task in ("references","scenes"):
+                detail["settings"]=dict(provider=profile.provider,model=profile.model,aspect=profile.aspect,
+                                        resolution=profile.resolution,options=options_of(job))
+                if profile.provider=="openai":
+                    detail["settings"].pop("resolution")
+                    detail["settings"]["size"]=OPENAI_SIZE[profile.aspect]
+                if profile.provider=="custom_image":
+                    detail["endpoint_hash"]=hashlib.sha256(settings.endpoints["custom_image"].encode()).hexdigest()
+            db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs,detail)
+                       VALUES(?,?,?,?,?,?,?,'running',?,?,?,?)""",
                        (job.id,job.project,job.target,job.task,profile.provider,profile.model,int(time.time()),
-                        self.session,profile.model_dump_json(),json.dumps([ref.digest for ref in job.references])))
+                        self.session,json.dumps(detail["settings"]) if profile.provider=="openai" and "settings" in detail else profile.model_dump_json(),json.dumps([ref.digest for ref in job.references]),
+                        json.dumps(detail)))
         background.add_task(self.perform,settings,job.id,job)
         return {"id":job.id}
 
@@ -116,14 +247,20 @@ class Jobs:
         settings=self.prefs.read()
         with self.db() as db:
             row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
-            require(row and row["state"] in ("interrupted","failed") and row["remote"] and row["provider"]=="spicy",
+            require(row and row["state"] in ("interrupted","failed") and row["remote"] and row["provider"] in ("spicy","custom_image"),
                     "No resumable provider receipt.")
+            require(not row["terminal"], "Provider task already ended.")
+            if row["provider"]=="custom_image":
+                endpoint=hashlib.sha256(settings.endpoints["custom_image"].encode()).hexdigest()
+                require(json.loads(row["detail"] or "{}").get("endpoint_hash")==endpoint,
+                        "Cannot verify the original custom image endpoint. Check the receipt and settings.")
+            self.held(db,row["project"],row["target"])
             self.capacity(db,settings)
             db.execute("UPDATE jobs SET state='running',session=?,error=NULL WHERE id=?",(self.session,key))
-        background.add_task(self.perform,settings,key,None,row["remote"])
+        background.add_task(self.perform,settings,key,None,row["remote"],row["provider"])
         return {"id":key}
 
-    def perform(self,settings,key,job,remote=None):
+    def perform(self,settings,key,job,remote=None,provider="spicy"):
         noted={}
         def note(field,value):
             # Persist task receipts and reported costs as soon as the provider returns them,
@@ -135,7 +272,7 @@ class Jobs:
                 db.execute(f"UPDATE jobs SET {field}=? WHERE id=?",(value,key))
         try:
             if remote:
-                result=spicy_result(settings,remote,note)
+                result=(custom_result if provider=="custom_image" else spicy_result)(settings,remote,note)
             elif job.task in ("analysis","prompts"):
                 result=text_result(settings,job,note)
             else:
@@ -151,14 +288,15 @@ class Jobs:
             # Never expose upstream bodies, subprocess logs, credentials or prompts.
             error=exc.detail if isinstance(exc,HTTPException) else "Generation interrupted. Check provider records before resubmitting."
             with self.db() as db:
-                db.execute("UPDATE jobs SET state='failed',error=? WHERE id=?",(error,key))
+                db.execute("UPDATE jobs SET state='failed',error=?,terminal=? WHERE id=?",
+                           (error,exc.outcome if isinstance(exc,TerminalTask) else None,key))
 
     def get(self,key):
         with self.db() as db:
             row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
         if not row:
             raise HTTPException(404,"Unknown job.")
-        data=dict(row)
+        data=self.row(row)
         if row["state"]=="complete":
             result=json.loads(self.output(row["id"]).read_bytes())
             if result.get("cost") is None:
@@ -184,6 +322,27 @@ def install_jobs(app,store,preferences,body):
     @app.get("/api/jobs")
     def list_jobs(project: str):
         return jobs.list(project)
+
+    @app.post("/api/jobs/estimate")
+    async def estimate_job(request: Request):
+        raw=await body(request)
+        try:
+            job=Job.model_validate_json(raw)
+        except ValidationError:
+            raise HTTPException(422,"Check generation inputs and image sizes.") from None
+        return await run_in_threadpool(jobs.estimate,job)
+
+    @app.post("/api/jobs/hold")
+    async def hold(request: Request):
+        try:
+            item=Hold.model_validate_json(await body(request))
+        except ValidationError:
+            raise HTTPException(422,"Check the frames to hold.") from None
+        return await run_in_threadpool(jobs.hold,item)
+
+    @app.delete("/api/jobs/hold/{token}")
+    def release(token: str):
+        return jobs.release(token)
 
     @app.get("/api/jobs/{key}")
     def get_job(key: str):

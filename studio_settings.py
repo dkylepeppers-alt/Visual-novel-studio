@@ -23,6 +23,16 @@ BUILTINS = {
 CUSTOM = ("custom_text", "custom_image")
 NAMES = (*BUILTINS, *CUSTOM)
 SEEDREAM = "bytedance/seedream-5.5/"
+ASPECTS = ("1:1","2:3","3:2","3:4","4:3","9:16","16:9","4:5","5:4","21:9")
+# Phase 6. Checked before any request, in the browser and again on the server. Nothing is truncated.
+# references: most input images; bytes: per reference; aspects: None means every Studio aspect; options: extra fields.
+LIMITS = {
+    "spicy": dict(references=10, bytes=10_000_000, aspects=None, options=True),
+    "nano": dict(references=10, bytes=25_000_000, aspects=None, options=False),
+    "openai": dict(references=10, bytes=25_000_000, aspects=["1:1","3:2","2:3"], options=False),
+    "xai": dict(references=10, bytes=25_000_000, aspects=None, options=False),
+    "custom_image": dict(references=10, bytes=25_000_000, aspects=None, options=True),
+}
 
 
 class Strict(BaseModel):
@@ -110,7 +120,7 @@ class Settings(Strict):
         for name in NAMES:
             base, _, source = self.credentials(name)
             profiles[name] = dict(base=base, source=source, stored=bool(self.keys.get(name)))
-        return dict(revision=self.revision, defaults=self.defaults.model_dump(), profiles=profiles)
+        return dict(revision=self.revision, defaults=self.defaults.model_dump(), profiles=profiles, limits=LIMITS)
 
 
 class Preferences:

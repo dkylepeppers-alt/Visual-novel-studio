@@ -43,11 +43,13 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 | Assets → Reference images | Draft prompt | Editable prompt from the reference evidence, using the text profile |
 | Assets → Reference images | Generate reference | One new take on that reference. The master stays until you select it |
 | Assets → Reference images | Upload take | One new take from a PNG, JPEG or WebP file. The master stays until you select it |
-| Scenes → Editor | Draft prompt | Editable draft from the passage, title, notes and reference labels |
-| Scenes → Editor | Generate scene | New take in History with the current master preserved |
-| More → Queue | Refresh jobs | Provider receipts, reported costs, saved results and resumable SpicyAPI downloads |
+| Scenes → Editor → Prompt | Draft prompt | Draft beside the prompt from the passage, title, notes, brief, bindings and continuity, using the text profile. **Use draft** replaces the prompt. |
+| Scenes → Editor → Prompt | Rewrite | Draft beside the prompt that follows your typed instruction. **Use draft** replaces the prompt. |
+| Scenes → Editor → Render | Get estimate | SpicyAPI quote for the saved scene. Creates no task. Other providers show no estimate. |
+| Scenes → Editor → Render | Generate scene | New take recording the prompt version, inputs, settings and reported cost. The current master is preserved |
+| More → Queue | Refresh jobs | Provider receipts, reported costs, saved results and resumable SpicyAPI and custom adapter downloads |
 
-Planning illustrations runs locally and sends nothing. Structured analysis sends one segment at a time and can make several calls including [bounded repairs](TOOLS.md#structured-analysis). The other generation actions each start one job. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically resubmits an uncertain generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
+Planning illustrations runs locally and sends nothing. Get estimate uploads the scene's references to SpicyAPI to price the request. Structured analysis sends one segment at a time and can make several calls including [bounded repairs](TOOLS.md#structured-analysis). The other generation actions each start one job. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically resubmits an uncertain generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
 
 ## Browser-only mode
 
@@ -68,8 +70,8 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
 | Story | Manuscript, Overview, Chapters, Timeline, Issues and Analysis. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
 | Assets | Review production records in Characters, Locations, Wardrobes and Objects. **Reference images** builds masters for the reference plan: draft a prompt, upload or generate a take, compare takes, select a master, lock it and record approval. Dependent references wait for an approved master. |
-| Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. |
-| Scenes → Editor | Bind references, edit prompts and notes, and upload takes up to 25 MB per image |
+| Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. Each card offers **Move anchor**, **Split frame**, **Merge with next** and **Lock** or **Unlock**, previewed first and undoable. Approved, locked or pinned frames need **Unlock** first. Merging frames with possible server work requires a connection. Undo keeps subsequent renders and edits. |
+| Scenes → Editor | One frame from brief to master. The header shows ID, chapter, scene, excerpt, the insertion point and review flags. **Brief** edits the shot brief and each visible person's expression and gaze. **References** offers **Resolve plan**, **Attach previous frame**, Move up and Move down. **Prompt** keeps provenance and earlier versions. **Render** saves provider, model, aspect, resolution (fixed pixel size on OpenAI) and options for this scene, flags provider limits and adds external renders up to 25 MB. **Takes** selects the master and records approval. |
 | Reader | Read continuous prose with available illustrations, without draft cards or editing controls |
 | More → Queue | Check jobs and recover results or plan missing frames for the CLI |
 | More → History | Compare two takes, select a master and record a human decision |
@@ -114,6 +116,7 @@ python tests/disk.py --browser
 node tests/production.mjs
 node tests/references.mjs
 node tests/storyboard.mjs
+node tests/scenes.mjs
 python studio_skill.py --check
 python tests/analysis.py
 python tests/production.py
@@ -121,6 +124,7 @@ python tests/review.py
 python tests/references.py
 python tests/mobile.py
 python tests/storyboard.py
+python tests/scenes.py
 ```
 
 Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.

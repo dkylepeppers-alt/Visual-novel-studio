@@ -48,6 +48,23 @@ def find(project, frame_id):
     return matches[0]
 
 
+def embedded_images(project):
+    # Studio embeds each digest once, visiting asset masters and takes before frames. Search them all.
+    for a in project.get('assets') or []:
+        yield a
+        if isinstance(a.get('master'), dict):
+            yield a['master']
+        for take in a.get('takes') or []:
+            if isinstance(take.get('image'), dict):
+                yield take['image']
+    for f in project.get('frames') or []:
+        if isinstance(f.get('master'), dict):
+            yield f['master']
+        for t in f.get('takes') or []:
+            if isinstance(t.get('image'), dict):
+                yield t['image']
+
+
 def references(project, frame, minimum=0):
     """Validate a frame and return its prompt and verified references in slot order."""
     require(frame.get('status') != 'archived' and not frame.get('sync_warning'),
@@ -62,20 +79,33 @@ def references(project, frame, minimum=0):
     assets = {a['id']: a for a in project['assets']}
     refs = []
     for item in inputs:
-        require(not re.search(r'expression|gaze|eyeline', item.get('role', ''), re.I),
+        require(not re.search(r'expression|gaze|eyeline', item.get('role', '') or '', re.I),
                 'Describe expression and gaze in the prompt, not as a reference')
-        asset = assets.get(item['asset'])
-        require(asset, 'Unknown reference '+item['asset'])
+        if item.get('previous'):
+            # Phase 6. An earlier frame's selected take, verified by version and digest.
+            prior, label = item['previous'], 'previous frame '+str(item['previous'].get('frame'))
+            source = find(project, prior['frame'])
+            target = find(project, frame['id'])
+            require(project['frames'].index(source) < project['frames'].index(target),
+                    'Continuity must come from an earlier frame')
+            require(source.get('selected') == prior.get('version') and (source.get('master') or {}).get('sha256') == prior.get('digest'),
+                    'Changed '+label+'. Attach continuity again in Studio')
+            embedded = [x for x in embedded_images(project) if x.get('sha256') == prior['digest'] and RASTER.fullmatch(x.get('src') or '')]
+            require(embedded, label+' needs an embedded PNG, JPEG or WebP image')
+            asset, name = embedded[0], prior['frame']
+        else:
+            asset, name = assets.get(item['asset']), item['asset']
+            require(asset, 'Unknown reference '+item['asset'])
         m = RASTER.fullmatch(asset.get('src') or '')
-        require(m, 'Reference '+item['asset']+' needs an embedded PNG, JPEG or WebP image')
+        require(m, 'Reference '+name+' needs an embedded PNG, JPEG or WebP image')
         raw = base64.b64decode(m[2], validate=True)
         h = sha256(raw).hexdigest()
-        require(asset.get('sha256', h) == h, 'Reference changed '+item['asset'])
+        require(asset.get('sha256', h) == h, 'Reference changed '+name)
         with Image.open(io.BytesIO(raw)) as im:
-            require(im.format in FORMATS, 'Unsupported reference '+item['asset'])
+            require(im.format in FORMATS, 'Unsupported reference '+name)
             mime = Image.MIME[im.format]
             im.verify()
-        refs.append(Reference(item['asset'], item['slot'], item.get('role', ''), h, mime, raw))
+        refs.append(Reference(name, item['slot'], item.get('role', '') or '', h, mime, raw))
     return prompt, refs
 
 

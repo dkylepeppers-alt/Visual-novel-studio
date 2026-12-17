@@ -1,51 +1,61 @@
-import {normalizeLines} from './manuscript.js'
 import {assertCurrent} from './references.js'
+import * as R from './references.js'
+import * as SC from './scenes.js'
 const $=s=>document.querySelector(s)
 const active=new Set()
 const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const label={analysis:'Analyze manuscript',prompts:'Draft prompt',references:'Generate reference',scenes:'Generate scene'}
 
-export function generateButton(task,settings){
- const profile=settings?.defaults[task]
+export function generateButton(task,settings,frame){
+ const profile=task==='scenes'&&frame?SC.renderProfile(settings,frame):settings?.defaults[task]
  if(!profile)return ''
  const endpoint=settings.profiles[profile.provider]?.base
  return `<div class=generate><button class=primary data-act=generate data-id="${task}">${label[task]}</button>
  <span>${esc(profile.provider)} · ${esc(profile.model||'default')} ${profile.provider.startsWith('custom')?esc(endpoint):''}</span></div>`
 }
 
-export async function submit(api,project,frame,task,settings,assetBytes){
+// Phase 6. Draft prompt and Rewrite send the brief, bindings and passage to the text profile.
+// Generate scene sends the saved prompt, the inputs as resolved in slot order and the frame's render settings.
+async function sceneRequest(project,frame,task,settings,bytesOf,extra,data){
+ if(frame.status==='archived'||frame.sync_warning)throw Error('Check scene status and bindings before generating.')
+ if(frame.anchor_review)throw Error('The manuscript changed around this scene. Check its passage and save the scene before generating.')
+ data.target=frame.id
+ if(task==='prompts'){
+  data.mode=extra.mode==='rewrite'?'rewrite':'draft'
+  if(data.mode==='rewrite')data.instruction=extra.instruction.trim()
+  data.text=SC.promptSource(project,frame,data.mode,extra.instruction||'')
+  return
+ }
+ const sent=SC.sendable(project,frame)
+ const profile=SC.renderProfile(settings,frame)
+ const problems=SC.limitProblems(settings,profile,sent)
+ if(problems.length)throw Error(problems[0])
+ data.text=frame.prompt.trim()
+ if(!R.tagsMatch(data.text,sent.length))throw Error('Match @image tags to the bound reference slots.')
+ data.prompt_version=SC.promptInfo(frame).version
+ if(frame.render)data.render={...frame.render}
+ data.references=[];data.inputs=[]
+ for(const x of sent){
+  data.references.push(await bytesOf(x.digest))
+  data.inputs.push({slot:x.slot,role:x.role,source:x.source,id:x.id,version:x.version||null,digest:x.digest})
+ }
+}
+
+export async function submit(api,project,frame,task,settings,bytesOf,extra={}){
  const data={id:crypto.randomUUID(),project:project.key,task,revision:settings.revision,target:''}
  if(task==='analysis')data.text=project.manuscript
- if(task==='references'){
-  const field=document.querySelector('[data-refprompt]')
-  data.target=$('#refname')?.value.trim()||field?.dataset.refprompt||'Generated reference'
-  data.text=field?.value.trim()||''
-  data.framing=document.querySelector('[data-preset]')?.value||'free'
- }
- if(task==='prompts'||task==='scenes'){
-  if(frame.status==='archived'||frame.sync_warning)throw Error('Check scene status and bindings before generating.')
-  if(frame.anchor_review)throw Error('The manuscript changed around this scene. Check its passage and save the scene before generating.')
-  data.target=frame.id
-  const bindings=frame.inputs.map((i,j)=>{
-   const asset=project.assets.find(a=>a.id===i.asset)
-   if(i.slot!==j+1||!asset)throw Error('Check reference order before generating.')
-   if(/expression|gaze|eyeline/i.test(i.role||''))throw Error('Describe expression and gaze in the prompt, not as a reference. Remove that binding before generating.')
-   return asset
-  })
-  if(task==='prompts'){
-   const [a,b]=frame.source_lines
-   const passage=normalizeLines(project.manuscript).split('\n').slice(a-1,b).join('\n')
-   data.text=JSON.stringify({passage,title:$('#title').value,notes:$('#notes').value,
-    references:bindings.map((asset,j)=>`@image${j+1} ${asset.label||asset.id} · ${frame.inputs[j].role}`)})
-  }else{
-   data.text=$('#prompt').value.trim()
-   data.references=[]
-   for(const asset of bindings)data.references.push(await assetBytes(asset))
-  }
- }
- if(!data.text.trim())throw Error('Enter text before generating.')
+ if(task==='prompts'||task==='scenes')await sceneRequest(project,frame,task,settings,bytesOf,extra,data)
+ if(!data.text?.trim())throw Error('Enter text before generating.')
  const result=await api('jobs','POST',new Blob([JSON.stringify(data)],{type:'application/json'}))
  return (await result.json()).id
+}
+
+// An estimate creates no task and no receipt. Only SpicyAPI returns one.
+export async function estimate(api,project,frame,settings,bytesOf){
+ const data={id:crypto.randomUUID(),project:project.key,task:'scenes',revision:settings.revision,target:''}
+ await sceneRequest(project,frame,'scenes',settings,bytesOf,{},data)
+ if(!data.text.trim())throw Error('Enter text before generating.')
+ return (await api('jobs/estimate','POST',new Blob([JSON.stringify(data)],{type:'application/json'}))).json()
 }
 
 // Draft prompt uses the text profile. Generate reference sends the image profile and the approved masters.
@@ -94,5 +104,5 @@ export async function receipts(api,project,button){
  box.innerHTML=jobs.map(j=>`<article><small>${esc(j.state)} · ${esc(j.provider)} · ${esc(new Date(j.created*1000).toLocaleString())}</small>
  <b>${label[j.task]} · ${esc(j.target||'Story')}</b><p>${esc(j.model||'default')} · ${j.cost==null?'Cost not reported':'Reported cost $'+esc(j.cost)}</p>
  ${j.remote?'<p>Task '+esc(j.remote)+'</p>':''}${esc(j.error)}
- <div class=row>${j.state==='complete'?button('retrieve','Open result',j.id):j.remote&&j.state!=='running'?button('resume','Resume download',j.id):''}</div></article>`).join('')||'No requests in this project.'
+ <div class=row>${j.state==='complete'?button('retrieve','Open result',j.id):j.remote&&!j.terminal&&j.state!=='running'?button('resume','Resume download',j.id):''}</div></article>`).join('')||'No requests in this project.'
 }

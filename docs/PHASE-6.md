@@ -1,6 +1,6 @@
 # Phase 6 · Scene production
 
-**Status — planned.** One implementation PR after [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#6-scene-production) tracks delivery. This document defines proposed behavior.
+**Status — on branch, not merged.** One implementation PR after [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#6-scene-production) tracks delivery. This document defines proposed behavior.
 
 A writer should be able to open any planned frame, see everything that determines the image in one place, produce a prompt from the Phase 4 shot brief, render alternate takes with approved masters and choose the one that appears in Reader. Editing a prompt or a binding never loses an existing image.
 
@@ -42,13 +42,21 @@ Update browser and server validators, readiness checks and export/restore togeth
 - Locked, approved or pinned frames require an explicit unlock before structural edits.
 - A completed job targets a frame by ID. After a split, flag the result on the frame retaining the ID. Serialize merge with job admission and recheck both IDs at commit. Block merge while either has queued, active, uncertain or unregistered results.
 
+## Review regressions
+
+- Undo a split after adding a take, approving it and editing the prompt. Undo a merge with later takes, preserving their version IDs while separating the copied versions. Restore pins on undo of Unlock.
+- Split mid-line and verify the exact excerpts in the editor and draft. Move across scenes and check the destination header. Reject stale previews after switching projects, changing revisions or choosing a different sentence.
+- Resolve an unapproved planned master alongside manual references. Preserve manual inputs and keep continuity last. Reject a later reset, a different timeline or a future CLI source. Search asset takes for shared media.
+- Verify that edited drafts survive redraws without moving between projects. Treat imported review flags as text. Change a provider override before submission and check that the displayed destination updates before any request.
+- Verify explicit Reader anchors, nested merge history, alias reservation and downstream continuity warnings. Require server checks for unknown work. Test terminal failures separately from interrupted downloads and refuse resume on an unverified custom endpoint.
+
 ## Acceptance checklist
 
-- [ ] Produce three synthetic frames from brief to selected master with fake providers. Verify prompt provenance, input order, deduplication, previous-frame input and recorded takes.
-- [ ] Draft and rewrite prompts, change bindings and settings, and verify existing takes and masters survive every change.
-- [ ] Split, merge and move frames with takes and approvals. Merge two frames each with `v1`. Verify selection, approval history, input links, Reader positions and undo. Block merge for a pending job on either frame and verify completion on the original ID.
-- [ ] Round-trip legacy and previous bindings through both validators. Verify text fallback for resets, drift and pending reviews. Reject a changed take or digest before submission.
-- [ ] Exercise the custom adapter with a local HTTPS fixture: direct image, polled task, error and limit violation.
-- [ ] Reject expression or gaze bindings, unresolved `@image` tags and missing masters before any request.
-- [ ] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload.
+- [x] Produce three synthetic frames from brief to selected master with fake providers. Verify prompt provenance, input order, deduplication, previous-frame input and recorded takes.
+- [x] Draft and rewrite prompts, change bindings and settings, and verify existing takes and masters survive every change.
+- [x] Split, merge and move frames with takes and approvals. Merge two frames each with `v1`. Verify selection, approval history, input links, Reader positions and undo. Block merge for a pending job on either frame and verify completion on the original ID.
+- [x] Round-trip legacy and previous bindings through both validators. Verify text fallback for resets, drift and pending reviews. Reject a changed take or digest before submission.
+- [x] Exercise the custom adapter with a local HTTPS fixture: direct image, polled task, error and limit violation.
+- [x] Reject expression or gaze bindings, unresolved `@image` tags and missing masters before any request.
+- [x] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload.
 - [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 6 delivered.

@@ -5,8 +5,9 @@ import * as review from './review.js'
 import * as S from './storyboard.js'
 import * as planner from './planner.js'
 let sources=[]
-import {generateButton,monitor,receipts,submit,submitDraft,submitReference} from './generation.js'
+import {estimate,generateButton,monitor,receipts,submit,submitDraft,submitReference} from './generation.js'
 import * as ref from './references.js'
+import * as SC from './scenes.js'
 import {showProviders} from './providers.js'
 import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe} from './workspace.js'
 const $=s=>document.querySelector(s)
@@ -21,6 +22,18 @@ const sub={Story:'Manuscript',Assets:null}
 let recordFilter='all',focus=null
 // Phase 4. The bundled rules resource and the planner screen state. Proposals stay out of p.frames until applied.
 let rules=null,planState=null
+// Phase 6. Editor panels left open, drafts waiting for Use draft, continuity notes and the open structural edit.
+const panels=new Set(['References','Prompt','Render']),drafts=new Map(),continuityNote=new Map()
+let struct=null
+// Frame IDs repeat across stories, so drafts and notes are keyed by project and frame.
+const sceneKey=id=>JSON.stringify([p.key,id])
+const workKey=id=>'vns-work-'+sceneKey(id)
+function offlineMerge(ids){
+ if(server)return []
+ if(!localStorage.getItem('vns-local-'+p.key)||ids.some(id=>localStorage.getItem(workKey(id))))
+  return ['Reconnect to the local server to check outstanding jobs before merging.']
+ return []
+}
 // The launch secret stays in this tab, outside IndexedDB and project exports.
 let server=null,settings=null
 function diskLink(){
@@ -238,7 +251,8 @@ function check(q){
   if(!Array.isArray(items)||items.some(x=>!x.id||typeof x.id!=='string')||new Set(items.map(x=>x.id)).size!==items.length)throw Error('Missing or duplicate IDs')
  }
  for(const f of q.frames){
-  f.takes??=[];f.prompt??='';f.notes??='';if(typeof f.prompt!=='string'||typeof f.notes!=='string'||!Array.isArray(f.inputs)||!Array.isArray(f.takes)||!Array.isArray(f.source_lines)||f.inputs.some(i=>typeof i.asset!=='string')||f.takes.some(t=>!t.image))throw Error('Invalid frame '+f.id)
+  f.takes??=[];f.prompt??='';f.notes??='';if(typeof f.prompt!=='string'||typeof f.notes!=='string'||!Array.isArray(f.inputs)||!Array.isArray(f.takes)||!Array.isArray(f.source_lines)||f.takes.some(t=>!t.image))throw Error('Invalid frame '+f.id)
+  SC.validateFrame(f)
  }
  if(!Array.isArray(q.queue))throw Error('Invalid queue')
  const patches=ref.normalize(q).patches
@@ -280,12 +294,17 @@ function photo(a,alt='No image yet'){
  return '<div class=empty>'+esc(alt)+'</div>'
 }
 function refs(f){return '<div class=strip>'+f.inputs.map(i=>{
+ if(i.previous){
+  const g=p.frames.find(x=>x.id===i.previous.frame)
+  const image=g?.takes.find(t=>t.version===i.previous.version)?.image||{sha256:i.previous.digest}
+  return `<figure>${photo(image,i.previous.frame)}<figcaption>@image${esc(i.slot)} · ${esc(i.role)}<br>${esc(i.previous.frame+' '+i.previous.version)}</figcaption></figure>`
+ }
  const a=p.assets.find(a=>a.id===i.asset)
  return `<figure>${photo(a,i.asset)}<figcaption>@image${esc(i.slot)} · ${esc(i.role)}<br>${esc(a?.label||i.asset)}</figcaption></figure>`
 }).join('')+'</div>'}
 function label(f){return esc(f.id)+' · '+esc(f.title)}
 function card(f){
- return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}${f.pinned?' · Pinned':''}${f.status==='held'?' · Held':''}${f.plan?' · '+esc(f.plan.revision||'Planned'):''}${ref.flagged(f,p.assets)?' · '+esc(ref.FLAG):''}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id)}${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</div></article>`
+ return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}${f.pinned?' · Pinned':''}${f.locked?' · Locked':''}${f.status==='held'?' · Held':''}${f.plan?' · '+esc(f.plan.revision||'Planned'):''}${SC.flags(p,f).map(x=>' · '+esc(SC.FLAG_TEXT[x]||x)).join('')}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id)}${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</div></article>`
 }
 function problems(f){
  let out=[]
@@ -295,10 +314,15 @@ function problems(f){
  if(f.anchor_review)out.push('Check anchor after manuscript revision')
  const tags=new Set(Array.from((f.prompt||'').matchAll(/@image(\d+)/g),x=>+x[1]))
  if(tags.size!==f.inputs.length||f.inputs.some((i,j)=>i.slot!==j+1||!tags.has(i.slot)))out.push('Check @image order')
- if(f.inputs.some(i=>/expression|gaze|eyeline/i.test(i.role)))out.push('Describe expression in text')
- if(ref.flagged(f,p.assets))out.push(ref.FLAG)
- if(f.inputs.some(i=>!p.assets.some(a=>a.id===i.asset&&(urls.get(a.sha256)||DATA.test(a.src||'')||a.drive))))out.push('Unresolved references')
+ if(f.inputs.some(i=>/expression|gaze|eyeline/i.test(i.role||'')))out.push('Describe expression in text')
+ for(const flag of SC.flags(p,f))out.push(SC.FLAG_TEXT[flag]||flag)
+ if(f.inputs.some(i=>i.asset&&!p.assets.some(a=>a.id===i.asset&&(urls.get(a.sha256)||DATA.test(a.src||'')||a.drive))))out.push('Unresolved references')
+ if(f.inputs.some(i=>i.previous&&!p.frames.some(g=>g.id===i.previous.frame&&g.selected===i.previous.version&&g.master?.sha256===i.previous.digest)))out.push('Previous frame changed · attach continuity again')
  if(f.inputs.length>10)out.push('More than ten references')
+ if(settings){
+  const sent=f.inputs.map((i,j)=>({slot:j+1,image:i.previous?p.frames.find(g=>g.id===i.previous.frame)?.master:p.assets.find(a=>a.id===i.asset)}))
+  out.push(...SC.limitProblems(settings,SC.renderProfile(settings,f),sent))
+ }
  return out
 }
 function prose(chars,start,end){
@@ -326,39 +350,147 @@ function reader(frames=p.frames,marks=null){
  }
  return '<div class=reader>'+html+'<span class=prose>'+prose(chars,offset)+'</span></div>'
 }
-function inputs(f){
- return f.inputs.map((i,j)=>`<div class=row><b>@image${j+1} · ${esc(i.asset)}</b> ${esc(i.role)} ${btn('unbind','Remove',j)}</div>`).join('')+
- '<select id=asset>'+p.assets.map(a=>`<option value="${esc(a.id)}">${esc(a.label||a.id)}</option>`).join('')+'</select><div class=row><select id=role>'+['Identity','Wardrobe','Location','Prop','Pose','Proportions','Lighting'].map(x=>'<option>'+x+'</option>').join('')+'</select>'+btn('bind','Add reference')+'</div>'
-}
 // Keep the last loaded settings if a reload fails, so generation controls stay usable.
 async function refreshSettings(){
  try{settings=await (await api('settings')).json();return true}
  catch(e){toast(e.message);return false}
 }
+// Phase 6 scene editor. Header, then Brief, References, Prompt, Render and Takes. Each panel collapses.
+const panel=(name,summary,body)=>`<details class=panel data-panel="${name}" ${panels.has(name)?'open':''}><summary>${summary}</summary>${body}</details>`
 function scene(f){
- const [a,b]=f.source_lines
- return `<section><small>Manuscript · lines ${esc(a)}–${esc(b)}${ref.flagged(f,p.assets)?' · '+esc(ref.FLAG):''}</small><div class=prose>${esc(normalizeLines(p.manuscript).split('\n').slice(a-1,b).join('\n'))}</div>
- ${photo(f.master,f.title)}${refs(f)}<label>Scene title<input id=title value="${esc(f.title)}"></label>
- <label>Prompt · describe each visible face’s expression<textarea id=prompt>${esc(f.prompt)}</textarea></label>
- <label>Notes<textarea id=notes>${esc(f.notes)}</textarea></label>
- ${shotBrief(f)}
- ${settings?`<p>Draft sends passage, title, notes and reference labels. Generate sends the current prompt and bound images.</p>${generateButton('prompts',settings)}${generateButton('scenes',settings)}`:''}
- <label>New take · optional, up to 25 MB<input type=file id=image accept="image/png,image/jpeg,image/webp"></label>
- <div class=row>${btn('save','Save scene','','primary')}${btn('copy','Copy prompt')}${btn('queue','Save & queue')}</div>
- <p>First take becomes the master. Later takes stay unselected until you choose one in History.</p></section>
- <section><h2>Reference order</h2>Adding or removing a reference saves the current edits. Update prompt tags to match.${inputs(f)}</section>`
+ const [a,b]=f.source_lines,lines=SC.excerpt(p,f)
+ const at=S.fromReader(p.manuscript,f,p.numbered),near=S.context(p,{position:'after',start:at,end:at},160),place=SC.where(p,f)
+ const flags=SC.flags(p,f)
+ return `<section class=framehead><small>${esc(f.id)} · ${esc(place.chapter||'No chapter')}${place.scene?' · '+esc(place.scene):''} · lines ${esc(a)}–${esc(b)}${f.locked?' · Locked':''}</small>
+ <div class=prose>${esc(lines.length>600?lines.slice(0,600)+'…':lines)}</div>
+ <p class=insertion><span>…${esc(near.before.slice(-120))}</span><mark>▲ ${esc(f.id)}</mark><span>${esc(near.after.slice(0,120))}…</span></p>
+ ${flags.length?`<div class=flags>${flags.map(x=>`<p>${esc(SC.FLAG_TEXT[x]||x)} ${x===SC.FLAGS.reference?'':btn('flagClear','Mark reviewed',x)}</p>`).join('')}</div>`:''}
+ ${photo(f.master,f.title)}<label>Scene title<input id=title value="${esc(f.title)}"></label></section>
+ ${briefPanel(f)}${referencePanel(f)}${promptPanel(f)}${renderPanel(f)}${takesPanel(f)}`
 }
-// Phase 4 shot brief and planned dependencies. Attached references stay in Reference order below.
-function shotBrief(f){
- const b=f.plan?.brief,d=f.plan?.dependencies
- if(!b)return f.status==='held'?'<p>Held frame. Its action placeholder stays as written.</p>':''
- const label=id=>esc(p.assets.find(a=>a.id===id)?.label||id)
- return `<details class=brief><summary>Shot brief · ${esc(f.plan.revision||'plan')}${f.status==='held'?' · held':''}</summary>
- <p>${esc(b.instant)}</p><p>${esc(b.framing)} · ${esc(b.camera)}${b.lighting?' · '+esc(b.lighting):''}</p>
- ${b.cast.map(x=>`<p>${esc(x.name)} · ${esc(x.position)}${x.wardrobe?' · '+esc(x.wardrobe):''}<br><small>${x.readable?'Expression · '+esc(x.expression||'write from the passage')+' · Gaze · '+esc(x.gaze||'write from the passage'):'Face unreadable · '+esc(x.posture||'describe posture')}</small></p>`).join('')}
- ${b.flags.length?`<p>${b.flags.map(esc).join('<br>')}</p>`:''}
+function briefPanel(f){
+ const b=SC.briefOf(f),d=f.plan?.dependencies,label=id=>esc(p.assets.find(a=>a.id===id)?.label||id)
+ const gaps=SC.briefGaps(b)
+ const field=(key,name,value)=>`<label>${name}<input data-bf="${key}" value="${esc(value||'')}"></label>`
+ const cast=(b?.cast||[]).map((c,i)=>`<fieldset><legend>${esc(c.name)}</legend>${['name','position','wardrobe'].map(k=>`<label>${k[0].toUpperCase()+k.slice(1)}<input data-bc="${i}:${k}" value="${esc(c[k]||'')}"></label>`).join('')}
+  ${c.readable===false?`<label>Posture or gesture<input data-bc="${i}:posture" value="${esc(c.posture||'')}"></label>`:`<label>Expression<input data-bc="${i}:expression" value="${esc(c.expression||'')}"></label><label>Gaze<input data-bc="${i}:gaze" value="${esc(c.gaze||'')}"></label>`}</fieldset>`).join('')
+ const body=`${f.status==='held'?'<p>Held frame. Its action placeholder stays as written.</p>':''}
+ <label>Visible instant<textarea data-bf=instant>${esc(b?.instant||'')}</textarea></label>
+ ${field('framing','Framing',b?.framing)}${field('camera','Camera',b?.camera)}${field('lighting','Lighting',b?.lighting)}
+ ${field('location','Location',b?.location?.name)}${field('props','Props · comma separated',(b?.props||[]).map(x=>x.name).join(', '))}
+ <h3>Visible people</h3>${cast||'<p>No visible people.</p>'}${field('castAdd','Add visible person','')}
+ ${gaps.length?`<p>Write in text · ${esc(gaps.join(', '))}</p>`:''}
+ ${(b?.flags||[]).length?`<p>${b.flags.map(esc).join('<br>')}</p>`:''}
  ${d?`<h3>Planned dependencies</h3><p>${d.bindings.map(x=>`@image${x.slot} · ${label(x.asset)} · ${esc(x.role)}`).join('<br>')||'No usable inputs yet'}</p>
- ${d.missing.length?`<p>Missing · ${d.missing.map(m=>esc(m.purpose+' · '+m.name)).join(', ')}</p>`:''}${d.planned.length?`<p>Planned · ${d.planned.map(x=>esc((x.frame||x.name)+' · '+x.status)).join(', ')}</p>`:''}`:''}</details>`
+ ${d.missing.length?`<p>Missing · ${d.missing.map(m=>esc(m.purpose+' · '+m.name)).join(', ')}</p>`:''}${d.planned.length?`<p>Planned · ${d.planned.map(x=>esc((x.frame||x.name)+' · '+x.status)).join(', ')}</p>`:''}`:''}
+ <p>Clearing a name removes that person. Expression and gaze stay in text, never in a reference.</p>
+ <div class=row>${btn('briefSave','Save brief','','primary')}</div>`
+ const note=b?.manual?'Edited by you':f.plan?esc(f.plan.revision||'plan'):'No plan'
+ return panel('Brief',`Brief · ${note}${gaps.length?' · '+gaps.length+' to write':''}`,body)
+}
+function referencePanel(f){
+ const rows=f.inputs.map((i,j)=>{
+  let what,diff=''
+  if(i.previous)what=`Previous frame ${esc(i.previous.frame)} ${esc(i.previous.version)}`
+  else{
+   const a=p.assets.find(x=>x.id===i.asset),now=ref.masterDigest(a)
+   what=esc(a?.label||i.asset)
+   if(a&&i.digest&&now&&i.digest!==now){
+    const old=(a.takes||[]).find(t=>t.image?.sha256===i.digest)
+    diff=`<div class=diff><figure>${photo(old?.image||{sha256:i.digest},'Bound master')}<figcaption>Bound · ${esc(old?.version||i.digest.slice(0,10)+'…')}</figcaption></figure>
+     <figure>${photo(a.master||a,'Current master')}<figcaption>Now · ${esc(a.selected||now.slice(0,10)+'…')}</figcaption></figure></div>${btn('acceptMaster','Use new master',j)}`
+   }
+  }
+  return `<div class=inputrow><div class=row><b>@image${j+1} · ${what}</b> <span>${esc(i.role)}</span></div>${diff}
+   <div class=row>${j&&!i.previous?btn('inputUp','Move up',j):''}${j<f.inputs.length-1&&!i.previous&&!f.inputs[j+1].previous?btn('inputDown','Move down',j):''}${btn('unbind','Remove',j)}</div></div>`
+ }).join('')
+ const note=continuityNote.get(sceneKey(f.id))
+ const body=`${refs(f)}${rows||'<p>No references attached.</p>'}
+ <p>Slots renumber after every change. A repeated image is attached once. Update prompt tags to match.</p>
+ <div class=row>${f.plan?.dependencies?btn('resolvePlan','Resolve plan'):''}${f.inputs.some(i=>i.previous)?btn('detachPrevious','Detach previous frame'):btn('attachPrevious','Attach previous frame')}</div>
+ ${note?`<div class=note>${note}</div>`:''}
+ <label>Reference<select id=asset>${p.assets.filter(a=>!a.archived).map(a=>`<option value="${esc(a.id)}">${esc(a.label||a.id)}</option>`).join('')}</select></label>
+ <div class=row><select id=role aria-label="Reference role">${['Identity','Wardrobe','Location','Prop','Pose','Proportions','Lighting'].map(x=>'<option>'+x+'</option>').join('')}</select>${btn('bind','Add reference')}</div>`
+ return panel('References',`References · ${f.inputs.length} attached`,body)
+}
+function draftBox(f){
+ const d=drafts.get(sceneKey(f.id))
+ if(!d)return '<div id=draftBox></div>'
+ return `<div id=draftBox class=draft><h3>${d.mode==='rewrite'?'Rewrite · '+esc(d.instruction):'Draft from brief'}</h3>
+ <textarea id=promptDraft aria-label="Prompt draft">${esc(d.edited??d.text)}</textarea><p>The prompt above is unchanged until you tap Use draft.</p>
+ <div class=row>${btn('useDraft','Use draft','','primary')}${btn('discardDraft','Discard draft')}</div></div>`
+}
+function promptPanel(f){
+ const info=SC.promptInfo(f)
+ const source=info.version?`Version ${info.version} · ${info.provenance==='brief'?'drafted from brief':info.provenance==='rewrite'?'rewrite':'manual'}${info.job?' · job '+esc(info.job.slice(0,8)):''}${info.instruction?' · “'+esc(info.instruction)+'”':''}`:'No prompt yet'
+ const earlier=(f.prompts||[]).slice().reverse()
+ const body=`<label>Prompt · describe each visible face’s expression<textarea id=prompt>${esc(f.prompt)}</textarea></label><p>${source}</p>
+ <label>Notes<textarea id=notes>${esc(f.notes)}</textarea></label>
+ ${settings?`<p>Draft prompt and Rewrite send the passage, title, notes, brief and bindings to the text profile. Both return an editable draft.</p>${generateButton('prompts',settings)}
+ <label>Rewrite instruction<input id=rewrite placeholder="tighter framing on the envelope"></label><div class=row><button data-act=rewrite>Rewrite</button></div>`:''}
+ ${draftBox(f)}
+ ${earlier.length?`<details><summary>Earlier versions (${earlier.length})</summary>${earlier.map(x=>`<article><small>Version ${esc(x.version)} · ${esc(x.provenance)}${x.date?' · '+esc(x.date):''}${x.instruction?' · “'+esc(x.instruction)+'”':''}</small><p>${esc(x.text)}</p>${btn('promptRestore','Use this version',x.version)}</article>`).join('')}</details>`:''}
+ <div class=row>${btn('save','Save scene','','primary')}${btn('copy','Copy prompt')}${btn('queue','Save & queue')}</div>`
+ return panel('Prompt',`Prompt · ${info.version?'v'+info.version:'empty'}${(f.review||[]).includes(SC.FLAGS.prompt)?' · changed since master':''}`,body)
+}
+function renderPanel(f){
+ const r=f.render||{},profile=settings?SC.renderProfile(settings,f):null
+ const sent=f.inputs.map((i,j)=>({slot:j+1,image:i.previous?p.frames.find(g=>g.id===i.previous.frame)?.master:p.assets.find(a=>a.id===i.asset)}))
+ const problems=profile?SC.limitProblems(settings,profile,sent):[]
+ const opt=(list,value,none)=>`<option value="">${none}</option>`+list.map(x=>`<option ${value===x?'selected':''}>${x}</option>`).join('')
+ const fixed=(profile?.provider||r.provider)==='openai'
+ const size=fixed?({'1:1':'1024x1024','3:2':'1536x1024','2:3':'1024x1536'}[profile?.aspect||r.aspect]||'Choose a supported aspect'):null
+ const options=Object.entries(r.options||{}).map(([k,v])=>k+' = '+v).join('\n')
+ const body=`${profile?`<p>${esc(profile.provider)} · ${esc(profile.model||'no model')} · ${esc(profile.aspect)} · ${esc(size||profile.resolution)}${Object.keys(profile.options).length?' · '+esc(Object.keys(profile.options).join(', ')):''}</p>`:'<p>Open the local server link to see server defaults. Overrides are saved with the scene.</p>'}
+ <label>Provider<select id=rprovider>${opt(SC.IMAGE_PROVIDERS,r.provider,'Server default'+(settings?' · '+settings.defaults.scenes.provider:''))}</select></label>
+ <label>Model<input id=rmodel value="${esc(r.model||'')}" placeholder="${esc(settings?.defaults.scenes.model||'Server default')}"></label>
+ <label>Aspect ratio<select id=raspect>${opt(SC.ASPECTS,r.aspect,'Server default'+(settings?' · '+settings.defaults.scenes.aspect:''))}</select></label>
+ ${fixed?'<p>OpenAI size · '+size+'</p>':`<label>Resolution<select id=rresolution>${opt(SC.RESOLUTIONS,r.resolution,'Server default'+(settings?' · '+settings.defaults.scenes.resolution:''))}</select></label>`}
+ <label>Provider options · one key = value per line<textarea id=roptions>${esc(options)}</textarea></label>
+ <div class=row>${btn('renderSave','Save settings')}${f.render?btn('renderReset','Use defaults'):''}</div>
+ ${problems.length?`<div class=flags>${problems.map(x=>'<p>'+esc(x)+'</p>').join('')}</div>`:''}
+ ${settings&&profile?.provider==='spicy'?`<div class=row>${btn('estimate','Get estimate')}<span id=estimate>No estimate yet</span></div><p>An estimate uploads the references to SpicyAPI and creates no task.</p>`:settings?'<p>This provider gives no estimate before submission.</p>':''}
+ ${settings?`<p>Generate scene sends the saved prompt, the attached images in slot order and these settings. It adds a take and keeps the master.</p>${generateButton('scenes',settings,f)}`:''}
+ <label>Add external render · PNG, JPEG or WebP up to 25 MB<input type=file id=image accept="image/png,image/jpeg,image/webp"></label>
+ <p>Saving the scene adds this file as a take. The first take becomes the master. Later takes wait in Takes.</p>`
+ return panel('Render',`Render · ${esc(profile?profile.provider+' · '+profile.aspect:r.provider||'defaults')}${problems.length?' · '+problems.length+' to fix':''}`,body)
+}
+function takeMeta(t){
+ const bits=[t.upload?'External render':t.job?'Job '+t.job.slice(0,8):'Recorded',t.cost==null?(t.job?'Cost not reported':''):'Reported cost $'+t.cost,
+  t.prompt?'Prompt v'+t.prompt.version:'',t.settings?[t.settings.provider,t.settings.model,t.settings.aspect,t.settings.size||t.settings.resolution].filter(Boolean).join(' · '):'',
+  t.inputs?.length?t.inputs.map(x=>'@image'+x.slot+' '+(x.previous?x.previous.frame+' '+x.previous.version:x.asset)).join(', '):'',
+  t.origin?'From '+t.origin.frame+' '+t.origin.version:'',t.created||'']
+ return bits.filter(Boolean).map(esc).join(' · ')
+}
+function takesGrid(f){
+ return (f.takes.length>1?btn('compare','Compare takes','','primary'):'')+'<div class=grid>'+f.takes.map((t,i)=>`<article>${photo(t.image,t.version)}<h3>${esc(t.version)}</h3>${f.selected===t.version?'Selected':btn('select','Select master',i)} ${btn('approve','Record approval',i)}<p>${esc(t.approvedAt)}</p><p><small>${takeMeta(t)}</small></p></article>`).join('')+'</div>'+(f.takes.length?'':'No recorded takes.')
+}
+function takesPanel(f){
+ return panel('Takes',`Takes · ${f.takes.length}${f.selected?' · master '+esc(f.selected):''}`,`<p>Selecting a take updates Reader. The previous master stays here.</p>${takesGrid(f)}`)
+}
+// Phase 6 structural edits. Each one is previewed here before it is applied, and can be undone.
+function structPanel(){
+ const last=p.storyboard?.undo?.at(-1)
+ const undo=last?.kind==='structure'?`<div class=row>${btn('structUndo','Undo '+last.plan)}</div>`:''
+ if(struct&&(struct.key!==p.key||struct.rev!==p.rev))struct=null
+ if(!struct)return undo
+ const f=p.frames.find(x=>x.id===struct.id)
+ if(!f){struct=null;return undo}
+ const title={move:'Move anchor',split:'Split frame',merge:'Merge with next'}[struct.kind]
+ let body=''
+ if(struct.kind!=='merge'){
+  body=`<label>${struct.kind==='move'?'New insertion point · after':'Split after'}<select id=structOption>${struct.options.map((o,i)=>`<option value="${i}" ${struct.choice===i?'selected':''}>${esc(o.passage)} · ${esc(o.quote.slice(0,70))}${o.current?' · current':''}</option>`).join('')}</select></label>`
+  if(!struct.options.length)body='<p>No other sentence is available here.</p>'
+ }
+ const pv=struct.preview
+ if(pv&&struct.kind==='move')body+=`<p class=insertion><span>…${esc(pv.to.before.slice(-100))}</span><mark>▲ ${esc(f.id)}</mark><span>${esc(pv.to.after.slice(0,100))}…</span></p><p>${pv.moved?'New reading order · '+esc(pv.order.join(', ')):'Reading order unchanged.'} Takes, master and ID stay. The frame is flagged Anchor moved.</p>`
+ if(pv&&struct.kind==='split')body+=`<p class=insertion><span>…${esc(pv.at.before.slice(-100))}</span><mark>▲ ${esc(f.id)} ends · ${esc(pv.insert)} begins</mark><span>${esc(pv.at.after.slice(0,100))}…</span></p><p>${esc(f.id)} keeps its ${esc(pv.takes)} take${pv.takes===1?'':'s'} and master. ${esc(pv.insert)} is a new lettered insert with the same references and an empty prompt.</p>`
+ if(pv&&struct.kind==='merge')body+=`<p>${esc(pv.keep)} keeps its ID, takes and master. ${esc(pv.remove)}'s takes become ${Object.entries(pv.versions).map(([a,b])=>esc(a+' → '+b)).join(', ')||'none'}. ${pv.approvals?esc(pv.approvals)+' approval'+(pv.approvals===1?'':'s')+' stay in its history and do not transfer.':''}</p>
+  <p>Instants · ${esc(pv.instants[0])} · ${esc(pv.instants[1])}</p><p>Merge only when both show one visible instant.</p>`
+ if(pv?.affected?.length)body+='<p>Reattach continuity or describe it in text for '+esc(pv.affected.join(', '))+'. Copied takes do not inherit approval.</p>'
+ if(struct.blockers?.length)body+=`<div class=flags>${struct.blockers.map(x=>'<p>'+esc(x)+'</p>').join('')}</div>`
+ return `${undo}<section class=struct><h2>${title} · ${esc(f.id)}</h2>${body}
+ <div class=row>${struct.kind!=='merge'?btn('structPreview','Preview'):''}<button class=primary data-act=structApply ${!pv||struct.blockers?.length?'disabled':''}>Apply</button>${btn('structCancel','Cancel')}</div></section>`
 }
 function outline(){
  if(!p.manuscript.trim())return ''
@@ -705,14 +837,15 @@ function draw(){
  ${server?`<details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
  <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
  if(view==='Reader')html+=reader()
- if(view==='Storyboard')html+='<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div></article>`)).join('')+'</div>'
+ if(view==='Storyboard')html+=structPanel()+'<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div>
+  <div class=row>${btn('structMove','Move anchor',x.id)}${btn('structSplit','Split frame',x.id)}${i<p.frames.length-1?btn('structMerge','Merge with next',x.id):''}${SC.structuralBlock(x).length?btn('frameUnlock','Unlock',x.id):btn('frameLock','Lock',x.id)}</div></article>`)).join('')+'</div>'
  if(['Scenes','History'].includes(view)){
   html+='<select aria-label="Choose frame" id=choose>'+p.frames.map((x,i)=>`<option value="${i}" ${idx===i?'selected':''}>${label(x)}</option>`).join('')+'</select>'
   if(f)html+=`<div class=pager><button data-act="choose" data-id="${idx-1}" ${idx===0?'disabled':''}>Previous</button>
    <span>${idx+1} / ${p.frames.length}</span><button data-act="choose" data-id="${idx+1}" ${idx===p.frames.length-1?'disabled':''}>Next</button></div>`
   if(!f)html+='No scenes yet. Create a story from the library.'
   else if(view==='Scenes')html+=scene(f)
-  else html+=(f.takes.length>1?btn('compare','Compare takes','','primary'):'')+'<div class=grid>'+f.takes.map((t,i)=>`<article>${photo(t.image,t.version)}<h3>${esc(t.version)}</h3>${f.selected===t.version?'Selected':btn('select','Select master',i)} ${btn('approve','Record approval',i)}<p>${esc(t.approvedAt)}</p></article>`).join('')+'</div>'+(f.takes.length?'':'No recorded takes.')
+  else html+=takesGrid(f)
  }
  const assetTab=sub.Assets||(p?.production?'Characters':'Reference images')
  if(view==='Assets'){
@@ -721,8 +854,8 @@ function draw(){
  }
  if(view==='Assets'&&assetTab==='Reference images')html+=ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
- if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${problems(x).join(' · ')}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
- if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+problems(x).join(' · ')+'</p>':'').join('')||'No issues detected.'
+ if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
+ if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
  if(view==='Settings'&&!server)html+='<p>For provider settings, start studio_server.py and open its private link.</p>'
  if(view==='Settings'&&server){
@@ -819,6 +952,7 @@ async function install(q,files=[]){
  // A disk copy downloads its images after opening. Any other restore must be complete first.
  if(files)media.push(...await companion(q,files,media))
  q.key=uid();q.rev=0
+ try{localStorage.setItem('vns-local-'+q.key,'1')}catch{/* Unknown history requires a server hold. */}
  await save(q,media);view='Storyboard';idx=0
  Object.assign(sub,{Story:'Manuscript',Assets:null});recordFilter='all';focus=null
 }
@@ -853,6 +987,14 @@ async function assetBytes(asset){
  const rec=await request(db.transaction('media').objectStore('media').get(asset.sha256))
  if(!rec||!['image/png','image/jpeg','image/webp'].includes(rec.blob.type))throw Error('Bind local PNG, JPEG or WebP references first.')
  return {digest:asset.sha256,data:(await dataURL(rec.blob)).split(',')[1]}
+}
+// Phase 6. Bytes for one input by digest: an asset master or an earlier frame's selected take.
+async function mediaBytes(sha256){
+ const rec=sha256&&await request(db.transaction('media').objectStore('media').get(sha256))
+ if(!rec||!RASTER.has(rec.blob.type))throw Error('Bind local PNG, JPEG or WebP references first.')
+ const data=(await dataURL(rec.blob)).split(',')[1]
+ if(await digest(rec.blob)!==sha256)throw Error('Reference image hash mismatch.')
+ return {digest:sha256,data}
 }
 function reviewText(result){
  const dialog=document.createElement('dialog')
@@ -899,10 +1041,12 @@ async function registerImage(result){
  }else{
   const frame=q.frames.find(f=>f.id===result.target)
   if(!frame)throw Error('Scene no longer available.')
-  if(frame.takes.some(t=>t.job===result.id)){toast('Take already saved.');return}
-  let n=1
-  while(frame.takes.some(t=>t.version==='v'+n))n++
-  frame.takes.push({version:'v'+n,image:refImage,job:result.id})
+  const d=result.detail||{}
+  const inputs=(d.inputs||[]).map(x=>({slot:x.slot,role:x.role,...(x.source==='previous'?{previous:{frame:x.id,version:x.version,digest:x.digest}}:{asset:x.id}),digest:x.digest}))
+  const take=SC.addTake(frame,refImage,{job:result.id,cost:result.cost??null,promptVersion:d.prompt_version,inputs,settings:d.settings||null},new Date().toISOString())
+  if(!take){toast('Take already saved.');return}
+  // A job submitted before a split lands on the frame that kept the ID, flagged for review.
+  if(result.created&&SC.splitSince(frame,result.created))SC.addFlag(frame,SC.FLAGS.split)
  }
  await save(q,media,true)
  if(view==='History'||view==='Assets')draw()
@@ -915,7 +1059,7 @@ async function withCurrentProvider(send){
   if(e.message.startsWith('Provider settings changed')){
    if(!await refreshSettings())throw Error('Provider settings changed in another window, but Studio could not load them. Check the connection and try again.')
    engine.updateProvider(settings)
-   for(const box of document.querySelectorAll('.generate'))box.outerHTML=generateButton(box.querySelector('button').dataset.id,settings)
+   for(const box of document.querySelectorAll('.generate'))box.outerHTML=generateButton(box.querySelector('button').dataset.id,settings,p?.frames[idx])
   }
   throw e
  }
@@ -1192,13 +1336,29 @@ async function act(action,id,blob){
   return withCurrentProvider(()=>engine.action(id,p,settings,api,save,digest,showDraft))
  }
  if(action==='jobs')return receipts(api,p,btn)
- if(action==='generate'){
+ if(action==='generate'||action==='rewrite'){
   if(!settings)return
-  const key=p.key,frame=p.frames[idx],field=id==='analysis'?'#analysis':id==='prompts'?'#prompt':null
+  const task=action==='rewrite'?'prompts':id,instruction=$('#rewrite')?.value||''
+  if(action==='rewrite'&&!instruction.trim())throw Error('Type an instruction for the rewrite.')
+  // Scene requests use the saved frame, so the take records the prompt version that was sent.
+  const shown=task==='scenes'?blob?.profile:null
+  if((task==='prompts'||task==='scenes')&&view==='Scenes'&&dirty)await act('save')
+  const key=p.key,frame=p.frames[idx],field=task==='analysis'?'#analysis':null
+  if(shown&&shown!==JSON.stringify(SC.renderProfile(settings,frame)))throw Error('Render settings saved. Check the provider shown and tap Generate scene again.')
+  // Persist uncertainty before submission, including a lost HTTP response or a reload.
+  if(task==='scenes'||task==='prompts')localStorage.setItem(workKey(frame.id),'pending')
   const original=field?$(field).value:null
-  const job=await withCurrentProvider(()=>submit(api,p,frame,id,settings,assetBytes))
+  const job=await withCurrentProvider(()=>submit(api,p,frame,task,settings,mediaBytes,{mode:action==='rewrite'?'rewrite':'draft',instruction}))
   toast('Started. Results are available in Queue.')
   monitor(api,job,result=>run('received','',{result,key,field,original}),toast)
+  return
+ }
+ if(action==='estimate'){
+  if(!settings)return
+  if(dirty)await act('save')
+  const out=await withCurrentProvider(()=>estimate(api,p,p.frames[idx],settings,mediaBytes))
+  const box=$('#estimate')
+  if(box)box.textContent=out.estimate==null?out.note:'Estimate $'+out.estimate+(out.maximum?' · up to $'+out.maximum:'')+' · '+out.note
   return
  }
  if(action==='saveAnalysis'){
@@ -1217,6 +1377,18 @@ async function act(action,id,blob){
   const result=action==='received'?blob.result:await (await api('jobs/'+id)).json()
   if(!p||result.project!==p.key||result.state!=='complete'){toast('Result saved in the original project’s Queue.');return}
   if(view==='Queue')receipts(api,p,btn).catch(e=>toast(e.message))
+  if(result.text&&result.task==='prompts'&&p.frames.some(f=>f.id===result.target)){
+   // A frame draft waits beside the prompt. Nothing replaces the prompt until Use draft.
+   drafts.set(sceneKey(result.target),{text:result.text,job:result.id,mode:result.detail?.mode||'draft',instruction:result.detail?.instruction||''})
+   const here=view==='Scenes'&&p.frames[idx]?.id===result.target
+   if(here&&$('#draftBox')){$('#draftBox').outerHTML=draftBox(p.frames[idx]);panels.add('Prompt');$('[data-panel=Prompt]')?.setAttribute('open','')}
+   else if(action==='retrieve'){
+    if(!discard())return
+    idx=p.frames.findIndex(f=>f.id===result.target);view='Scenes';panels.add('Prompt');draw();$('#draftBox')?.scrollIntoView({block:'center'})
+   }
+   toast('Draft ready beside the prompt. Review it, then Use draft.')
+   return
+  }
   if(result.text){
    const drafted=$(blob?.field)
    const onAsset=result.task==='prompts'&&p.assets.some(a=>a.id===result.target)
@@ -1292,32 +1464,64 @@ async function act(action,id,blob){
  if(p&&await planAction(action,id))return
  if(p&&await reviewAction(action,id))return
  if(p&&(action.startsWith('ref')||action==='refUpload'))return referenceAction(action,id,blob)
+ if(p&&await structAction(action,id))return
  const q=structuredClone(p),f=q?.frames[idx]
- if(['save','queue','bind','unbind'].includes(action)){
-  const prompt=$('#prompt').value,notes=$('#notes').value
-  if(prompt!==f.prompt||notes!==f.notes)(f.revisions??=[]).push({prompt:f.prompt,notes:f.notes,date:new Date().toISOString()})
-  Object.assign(f,{title:$('#title').value,prompt,notes})
+ if(EDITOR.includes(action)){
+  if(view!=='Scenes'||!$('#prompt'))throw Error('Open the scene editor first.')
+  const now=new Date().toISOString(),prompt=$('#prompt').value,notes=$('#notes').value
+  if(notes!==f.notes)(f.revisions??=[]).push({notes:f.notes,date:now})
+  f.title=$('#title').value;f.notes=notes
+  let source={provenance:'manual'},text=prompt
+  if(action==='useDraft'){
+   const d=drafts.get(sceneKey(f.id)),field=$('#promptDraft')
+   if(!d||!field)throw Error('No draft to use.')
+   text=field.value
+   source=text===d.text?{provenance:d.mode==='rewrite'?'rewrite':'brief',job:d.job,instruction:d.instruction||null}:{provenance:'manual',job:d.job,instruction:d.instruction||null}
+  }
+  if(action==='promptRestore'){
+   const old=(f.prompts||[]).find(x=>x.version===+id)
+   if(!old)throw Error('That version is no longer kept.')
+   text=old.text
+  }
+  SC.setPrompt(f,text,source,now)
   if(action==='save')delete f.anchor_review
-  const upload=$('#image').files[0],media=[]
+  // Brief and render fields on screen are saved with any editor action.
+  const brief={},cast=[]
+  for(const el of document.querySelectorAll('[data-bf]'))brief[el.dataset.bf]=el.value
+  for(const el of document.querySelectorAll('[data-bc]')){const [i,k]=el.dataset.bc.split(':');(cast[+i]??={})[k]=el.value}
+  if(Object.keys(brief).length)SC.editBrief(f,{...brief,cast},now)
+  if($('#rprovider')&&action!=='renderReset')SC.setRender(f,{provider:$('#rprovider').value,model:$('#rmodel').value.trim(),aspect:$('#raspect').value,resolution:$('#rresolution')?.value,options:SC.parseOptions($('#roptions').value)})
+  if(action==='renderReset')SC.setRender(f,{})
+  const upload=$('#image')?.files[0],media=[]
   if(upload){
    const {ref:image,media:m}=await imageData(upload);media.push(m)
-   if(!f.takes.some(t=>t.image.sha256===image.sha256)){
-    let n=1;while(f.takes.some(t=>t.version==='v'+n))n++
-    const version='v'+n
-    f.takes.push({version,image})
-    if(!f.master){f.master=image;f.selected=version;q.queue=q.queue.filter(k=>k!==f.id)}
-   }
+   const take=SC.addTake(f,image,{upload:true,inputs:SC.inputRecord(q,f)},now)
+   if(take&&!f.master){f.master=image;f.selected=take.version;q.queue=q.queue.filter(k=>k!==f.id)}
   }
-  if(action==='bind'){
-   const asset=$('#asset').value
-   if(!asset||f.inputs.some(i=>i.asset===asset))throw Error('Choose an unused reference')
-   const bound=q.assets.find(a=>a.id===asset)
-   f.inputs.push({asset,slot:f.inputs.length+1,role:$('#role').value,digest:ref.masterDigest(bound)})
+  if(action==='bind')SC.bindAsset(q,f,$('#asset').value,$('#role').value)
+  if(action==='unbind')SC.unbind(f,+id)
+  if(action==='inputUp'||action==='inputDown')SC.moveInput(f,+id,action==='inputUp'?-1:1)
+  if(action==='acceptMaster')SC.acceptMaster(q,f,+id)
+  if(action==='resolvePlan'){
+   const out=SC.resolvePlan(q,f)
+   continuityNote.set(sceneKey(f.id),`Attached ${out.attached} planned reference${out.attached===1?'':'s'}.${out.missing.length?' Missing · '+out.missing.map(m=>esc(m.name+' · '+m.reason)).join(', ')+' '+btn('tab','Open Assets','Assets:Reference images'):''}`)
   }
-  if(action==='unbind'){f.inputs.splice(+id,1);f.inputs.forEach((i,j)=>i.slot=j+1)}
+  if(action==='attachPrevious'){
+   const out=SC.attachPrevious(q,f)
+   const skipped=out.skipped.map(x=>esc(x.frame+' · '+x.reason)).join('<br>')
+   continuityNote.set(sceneKey(f.id),out.input?`Attached ${esc(out.frame.id)} ${esc(out.frame.selected)} last, for blocking, lighting and object positions.${skipped?'<br>Skipped · '+skipped:''}`
+    :`No reliable previous render in this scene. Describe the carried state in the prompt.${out.carried?'<br>'+esc(out.carried):''}${skipped?'<br>'+skipped:''}`)
+  }
+  if(action==='detachPrevious'){SC.detachPrevious(f);continuityNote.delete(sceneKey(f.id))}
+  if(action==='flagClear')SC.clearFlag(f,id)
   if(action==='queue'&&!q.queue.includes(f.id))q.queue.push(f.id)
   await save(q,media)
+  if(action==='useDraft')drafts.delete(sceneKey(f.id))
   if(action==='queue')view='Queue'
+ }else if(action==='discardDraft'){
+  drafts.delete(sceneKey(p.frames[idx].id))
+  $('#draftBox').outerHTML=draftBox(p.frames[idx])
+  return
  }else{
   if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
@@ -1366,15 +1570,28 @@ async function act(action,id,blob){
    const t=f.takes[+id],date=new Date().toISOString()
    if(action==='approve'){
     if(!confirm('Record your approval of '+f.id+' '+t.version+'?'))return
-    t.approvedAt=date
-   }else{f.master=t.image;f.selected=t.version;q.queue=q.queue.filter(key=>key!==f.id)}
-   ;(f.decisions??=[]).push({action,version:t.version,date})
+    SC.approveTake(f,t.version,date)
+   }else{SC.selectTake(f,t.version,date);q.queue=q.queue.filter(key=>key!==f.id)}
+   await save(q)
+  }
+  if(action==='frameLock'||action==='frameUnlock'){
+   const g=q.frames.find(x=>x.id===id),date=new Date().toISOString()
+   const before=structuredClone(g)
+   if(action==='frameUnlock'){
+    if(!confirm('Unlock '+id+' for structural edits? A pin is removed. Approvals stay in its history.'))return
+    SC.unlock(g,date)
+   }else{
+    if(!confirm('Lock '+id+' against structural edits?'))return
+    SC.lock(g,date)
+   }
+   SC.remember(q,(action==='frameUnlock'?'Unlock ':'Lock ')+id,[before],[structuredClone(g)])
    await save(q)
   }
   if(['up','down'].includes(action)){
    const i=q.frames.findIndex(x=>x.id===id),j=i+(action==='up'?-1:1)
+   if(!q.frames[j]||[q.frames[i],q.frames[j]].some(x=>SC.structuralBlock(x).length))throw Error('Unlock both frames before swapping anchors.')
    if(q.frames[i].source_lines[0]!==q.frames[j].source_lines[0]&&!confirm('Move the illustration and swap manuscript anchors with its neighbor?'))return
-   for(const field of ['source_lines','insert_after','order'])[q.frames[i][field],q.frames[j][field]]=[q.frames[j][field],q.frames[i][field]]
+   for(const field of ['source_lines','sourceStart','sourceEnd','insert_after','order'])[q.frames[i][field],q.frames[j][field]]=[q.frames[j][field],q.frames[i][field]]
    ;[q.frames[i],q.frames[j]]=[q.frames[j],q.frames[i]]
    await save(q)
   }
@@ -1383,6 +1600,80 @@ async function act(action,id,blob){
  draw()
  if(action==='read')document.querySelectorAll('.reader .anchor')[idx].scrollIntoView({block:'center'})
  else if(['create','import','diskOpen','demo','go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
+}
+const EDITOR=['save','queue','bind','unbind','inputUp','inputDown','acceptMaster','resolvePlan','attachPrevious','detachPrevious',
+ 'briefSave','renderSave','renderReset','useDraft','promptRestore','flagClear']
+// Structural edits from Storyboard. Previewed first. A merge holds both IDs against new jobs while it saves.
+async function structAction(action,id){
+ if(!action.startsWith('struct'))return false
+ const now=new Date().toISOString()
+ if(action==='structCancel'){struct=null;draw();return true}
+ if(action==='structUndo'){
+  const check=S.undoPreview(p)
+  if(!check)throw Error('Nothing to undo.')
+  const list=check.conflicts.map(c=>c.frame+' '+c.field+' · '+c.change).slice(0,12)
+  if(!confirm('Undo '+check.plan+'?'+(list.length?'\n\nChanged since:\n'+list.join('\n'):'')))return true
+  await save(S.undo(p))
+  struct=null;draw()
+  toast('Undid '+check.plan)
+  return true
+ }
+ if(['structMove','structSplit','structMerge'].includes(action)){
+  if(!discard())return true
+  const f=p.frames.find(x=>x.id===id),kind={structMove:'move',structSplit:'split',structMerge:'merge'}[action]
+  const why=SC.structuralBlock(f)
+  if(why.length)throw Error(id+' is '+why.join(', ')+'. Unlock it before a structural edit.')
+  struct={kind,id,key:p.key,rev:p.rev,options:[],choice:0,preview:null,blockers:[]}
+  if(kind==='move'){struct.options=SC.moveOptions(p,f);struct.choice=Math.max(0,struct.options.findIndex(o=>!o.current))}
+  if(kind==='split')struct.options=SC.splitOptions(p,f)
+  if(kind==='merge'){
+   struct.preview=SC.previewMerge(p,id)
+   const jobs=server?await (await api('jobs?project='+encodeURIComponent(p.key))).json():[]
+   struct.blockers=[...offlineMerge([id,struct.preview.remove]),...SC.mergeBlockers(p,id,jobs)]
+  }
+  draw();scrollTo(0,0)
+  return true
+ }
+ if(!struct)return true
+ if(struct.key!==p.key||struct.rev!==p.rev)throw Error('Project changed. Preview again.')
+ if(action==='structPreview'){
+  struct.choice=+($('#structOption')?.value??0)
+  const option=struct.options[struct.choice]
+  if(!option)throw Error('Choose a sentence first.')
+  struct.preview=struct.kind==='move'?SC.previewMove(p,struct.id,option):SC.previewSplit(p,struct.id,option)
+  draw()
+  return true
+ }
+ if(action==='structApply'){
+  if(!struct.preview||struct.blockers.length||($('#structOption')&&+$('#structOption').value!==struct.choice))throw Error('Preview again before applying.')
+
+  const stored=await request(db.transaction('projects').objectStore('projects').get(p.key))
+  if(!stored||stored.rev!==p.rev)throw Error('Changed in another tab. Reload before saving.')
+  if(struct.kind==='move'){await save(SC.applyMove(p,struct.id,struct.options[struct.choice],now));toast('Anchor moved · '+struct.id)}
+  if(struct.kind==='split'){const out=SC.applySplit(p,struct.id,struct.options[struct.choice],now);await save(out.project);toast('Split · '+out.insert+' added after '+struct.id)}
+  if(struct.kind==='merge'){
+   const next=p.frames[p.frames.findIndex(x=>x.id===struct.id)+1]
+   const blocked=offlineMerge([struct.id,next.id])
+   if(blocked.length)throw Error(blocked[0])
+   let token=null,jobs=[]
+   try{
+    if(server){
+     const hold=await (await api('jobs/hold','POST',json({project:p.key,targets:[struct.id,next.id]}))).json()
+     token=hold.token;jobs=hold.jobs
+     if(!token||!Array.isArray(jobs))throw Error('Could not verify pending jobs.')
+    }
+    // Recheck both IDs against the stored copy while new jobs for them are held.
+    const latest=await request(db.transaction('projects').objectStore('projects').get(p.key))
+    const i=latest?.frames.findIndex(x=>x.id===struct.id)
+    if(!latest||latest.rev!==p.rev||i<0||latest.frames[i+1]?.id!==next.id)throw Error('The frames changed. Preview the merge again.')
+    await save(SC.applyMerge(p,struct.id,now,jobs))
+   }finally{if(token)await api('jobs/hold/'+token,'DELETE').catch(()=>{})}
+   toast('Merged '+next.id+' into '+struct.id)
+  }
+  struct=null;draw()
+  return true
+ }
+ return true
 }
 // Actions run one at a time in arrival order. Dropping one while a save was running
 // left the scene picker on a different frame from the editor.
@@ -1398,9 +1689,10 @@ onSceneSwipe(delta=>{
 document.onclick=e=>{
  if(e.target.matches('main img.shot')){previewImage(e.target);return}
  const b=e.target.closest('[data-act]')
- if(b?.dataset.act==='generate'||b?.dataset.act==='engine'||b?.dataset.act==='refGenerate'||b?.dataset.act==='refDraft'){
+ if(['generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
   b.disabled=true
-  run(b.dataset.act,b.dataset.id).finally(()=>{b.disabled=false})
+  const context=b.dataset.act==='generate'&&b.dataset.id==='scenes'?{profile:JSON.stringify(SC.renderProfile(settings,p.frames[idx]))}:null
+  run(b.dataset.act,b.dataset.id,context).finally(()=>{b.disabled=false})
  }else if(b)run(b.dataset.act,b.dataset.id)
 }
 document.onkeydown=e=>{
@@ -1415,10 +1707,17 @@ function editing(t){
  return true
 }
 document.oninput=e=>{
+ if(e.target.id==='promptDraft'){
+  const d=drafts.get(sceneKey(p.frames[idx].id))
+  if(d)d.edited=e.target.value
+ }
  if(['story','split'].includes(e.target.id))preview()
- if(['analysis','title','prompt','notes','image','revisionText'].includes(e.target.id)||e.target.dataset?.brief||e.target.dataset?.refprompt!=null||e.target.dataset?.light!=null||e.target.dataset?.angle!=null||editing(e.target))dirty=true}
+ if(['analysis','title','prompt','notes','image','revisionText','rmodel','roptions','rprovider','raspect','rresolution'].includes(e.target.id)||e.target.dataset?.bf!=null||e.target.dataset?.bc!=null||e.target.dataset?.brief||e.target.dataset?.refprompt!=null||e.target.dataset?.light!=null||e.target.dataset?.angle!=null||editing(e.target))dirty=true}
 document.onchange=e=>{
  const t=e.target
+ if(t.id==='structOption'&&struct){
+  struct.choice=+t.value;struct.preview=null;draw()
+ }
  if(t.id==='passage')excerpt()
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,t.dataset.id||'',['text','import'].includes(t.dataset.file)?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
@@ -1434,6 +1733,7 @@ document.onchange=e=>{
 }
 // Opening a record reads its citations from GET entities/{type}/{id}/evidence.
 document.addEventListener('toggle',e=>{
+ if(e.target.dataset?.panel){if(e.target.open)panels.add(e.target.dataset.panel);else panels.delete(e.target.dataset.panel);return}
  const box=e.target
  if(!server||!box.open||!box.dataset?.record||!p)return
  const query='entities/'+box.dataset.kind+'/'+box.dataset.record+'/evidence?project='+encodeURIComponent(p.key)

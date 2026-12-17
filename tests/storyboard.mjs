@@ -23,6 +23,11 @@ assert.deepEqual(adds(balanced).map(c=>c.group.beats[0]),['BEAT001','BEAT006','B
 assert.deepEqual(adds(balanced).map(c=>c.frame),['F001','F002','F003'])
 assert.equal(balanced.omitted.filter(o=>o.type==='dialogue').length,4)
 assert.match(balanced.omitted.find(o=>o.id==='C-BEAT002').reason,/composition held/)
+// Phase 6. Plans keep the group's timeline, and a merged-away ID stays reserved through its alias.
+assert.deepEqual(adds(balanced).map(c=>c.plan.timeline),['main','main','main'])
+const aliased=base()
+aliased.storyboard={version:1,settings:{density:'Balanced'},revisions:[],retired:[],undo:[],aliases:{F001:{frame:'F000',versions:{},date:'2026-01-01'}}}
+assert.ok(!adds(S.preview(aliased,{...one,settings:{density:'Balanced'}},rules)).some(c=>c.frame==='F001'))
 // The witness reaction sits after the recognition.
 const reaction=adds(balanced)[2].plan.placement,recognized=text.indexOf('Wren recognized the signature')
 assert.ok(S.anchorOffset(reaction)>=recognized+'Wren recognized the signature'.length)
@@ -88,7 +93,7 @@ const q=applied.project
 assert.equal(q.manuscript,text)
 assert.deepEqual(q.frames.map(f=>f.id),['F001','F002','F003'])
 assert.deepEqual(q.frames[2].insert_after,S.toReader(text,S.anchorOffset(reaction)))
-assert.deepEqual(q.frames[2].inputs,[{asset:'A-WREN',slot:1,role:'Identity + Wardrobe'},{asset:'A-INN',slot:2,role:'Location'}])
+assert.deepEqual(q.frames[2].inputs,[{planned:true,asset:'A-WREN',slot:1,role:'Identity + Wardrobe'},{planned:true,asset:'A-INN',slot:2,role:'Location'}])
 assert.equal(q.frames[2].prompt,'')
 assert.equal(q.frames[2].plan.skill.digest,rules.digest)
 assert.equal(q.storyboard.current,'PLAN001')
@@ -389,3 +394,9 @@ console.log('PASS storyboard planner: densities, placements, IDs, apply, undo, r
  assert.equal(remove.changes[0].kind,'unpin')
  assert.equal(S.apply(tq2,remove,[remove.changes[0].id]).project.frames.length,1)
 }
+
+const reservedProject=base()
+reservedProject.storyboard={aliases:{F002:{frame:'F001'}}}
+const reservedPlan=S.preview(reservedProject,{...one,settings:{density:'Balanced'}},rules)
+assert.ok(!adds(reservedPlan).some(c=>c.frame==='F002'))
+for(const c of adds(reservedPlan))assert.equal(c.plan.timeline,c.group.timeline||'main')

@@ -5,13 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import threading
 from uuid import UUID, uuid4
 
 from studio_settings import Preferences
-from studio_jobs import install_jobs
+from studio_jobs import RESERVED, install_jobs
 from studio_disk import Disk, MEDIA_LIMIT
 
 from fastapi import FastAPI, HTTPException, Request
@@ -25,6 +26,77 @@ LIMIT = 128 * 1024 * 1024
 
 def invalid_number(value):
     raise ValueError(value)
+
+
+VERSION = re.compile(r"v[1-9][0-9]{0,6}")
+SHA = re.compile(r"[0-9a-f]{64}")
+IMAGE_PROVIDERS = {"spicy", "nano", "openai", "xai", "custom_image"}
+PROMPT_SOURCES = {"manual", "brief", "rewrite"}
+ASPECTS = {"1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "4:5", "5:4", "21:9"}
+
+
+def check_input(item):
+    """Exactly one source: a legacy asset ID or an earlier frame's selected take."""
+    if not isinstance(item, dict) or (item.get("asset") is None) == (item.get("previous") is None):
+        raise ValueError
+    if item.get("asset") is not None and not (isinstance(item["asset"], str) and item["asset"]):
+        raise ValueError
+    previous = item.get("previous")
+    if previous is not None:
+        if not (isinstance(previous, dict) and isinstance(previous.get("frame"), str) and previous["frame"]
+                and VERSION.fullmatch(str(previous.get("version"))) and SHA.fullmatch(str(previous.get("digest")))):
+            raise ValueError
+    for field, kind in (("slot", int), ("role", str)):
+        if item.get(field) is not None and (not isinstance(item[field], kind) or isinstance(item[field], bool)):
+            raise ValueError
+
+
+def check_frame(frame):
+    """Phase 6 frame fields mirror web/scenes.js validateFrame."""
+    for item in frame["inputs"]:
+        check_input(item)
+    source = frame.get("prompt_source")
+    if source is not None and not (isinstance(source, dict) and source.get("provenance") in PROMPT_SOURCES
+                                   and type(source.get("version")) is int and source["version"] >= 0):
+        raise ValueError
+    prompts = frame.get("prompts")
+    if prompts is not None and not (isinstance(prompts, list) and all(
+            isinstance(x, dict) and isinstance(x.get("text"), str) and x.get("provenance") in PROMPT_SOURCES
+            and type(x.get("version")) is int for x in prompts)):
+        raise ValueError
+    render = frame.get("render")
+    if render is not None:
+        if not isinstance(render, dict) or set(render) - {"provider", "model", "aspect", "resolution", "options"}:
+            raise ValueError
+        if render.get("provider") is not None and render["provider"] not in IMAGE_PROVIDERS:
+            raise ValueError
+        if render.get("aspect") is not None and render["aspect"] not in ASPECTS:
+            raise ValueError
+        if render.get("resolution") is not None and render["resolution"] not in ("1k", "2k", "3k", "4k"):
+            raise ValueError
+        if render.get("model") is not None and not isinstance(render["model"], str):
+            raise ValueError
+        options = render.get("options")
+        if options is not None and not (isinstance(options, dict) and len(options) <= 12 and all(
+                isinstance(k, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", k) and k not in RESERVED
+                and isinstance(v, (str, bool, int, float)) and not (isinstance(v, str) and len(v) > 200)
+                for k, v in options.items())):
+            raise ValueError
+    review = frame.get("review")
+    if review is not None and not (isinstance(review, list) and all(isinstance(x, str) for x in review)):
+        raise ValueError
+    if frame.get("locked") is not None and not isinstance(frame["locked"], bool):
+        raise ValueError
+    for take in frame.get("takes") or []:
+        if take.get("inputs") is not None and not isinstance(take["inputs"], list):
+            raise ValueError
+        if take.get("prompt") is not None and not (isinstance(take["prompt"], dict) and type(take["prompt"].get("version")) is int):
+            raise ValueError
+    if frame.get("merged") is not None and not isinstance(frame["merged"], list):
+        raise ValueError
+    for key in ("sourceStart", "sourceEnd"):
+        if frame.get(key) is not None and not (type(frame[key]) is int and frame[key] >= 0):
+            raise ValueError
 
 
 def validate(raw):
@@ -46,8 +118,6 @@ def validate(raw):
         for frame in data["frames"]:
             if not all(isinstance(frame[k], list) for k in ("source_lines", "inputs")):
                 raise ValueError
-            if not all(isinstance(item["asset"], str) for item in frame["inputs"]):
-                raise ValueError
             # Mirror the browser's nullish defaults without accepting other falsey values.
             for field in ("prompt", "notes"):
                 if frame.get(field) is not None and not isinstance(frame[field], str):
@@ -56,6 +126,7 @@ def validate(raw):
             if takes is not None and (not isinstance(takes, list) or
                                       not all(isinstance(t["image"], dict) for t in takes)):
                 raise ValueError
+            check_frame(frame)
         data["title"].encode()
         data["manuscript"].encode()
         return data
