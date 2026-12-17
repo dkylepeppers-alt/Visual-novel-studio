@@ -158,8 +158,18 @@ def adapter_checks():
     ref=dict(digest=hashlib.sha256(png()).hexdigest(),data=base64.b64encode(png()).decode())
     job=Job(id=str(uuid4()),project="demo",target="frame",task="scenes",text="@image1",revision=0,references=[ref])
     image={"data":[{"b64_json":ref["data"]}]}
+    # Phase 6. OpenAI offers three sizes. Another aspect is refused before any request, never approximated.
+    settings.defaults.scenes.provider="openai"
+    with patch.object(studio_inference,"call") as send:
+        try:
+            studio_inference.image_result(settings,job,None)
+            raise AssertionError("Unsupported aspect accepted")
+        except HTTPException as exc:
+            assert exc.status_code==422 and "16:9" in exc.detail
+        assert not send.called
     for name in ("nano","openai","xai"):
         settings.defaults.scenes.provider=name
+        settings.defaults.scenes.aspect="3:2" if name=="openai" else "16:9"
         with patch.object(studio_inference,"call",return_value=image) as send:
             result=studio_inference.image_result(settings,job,None)
             assert result["image"].startswith("data:image/png;base64,")
@@ -168,6 +178,7 @@ def adapter_checks():
                 assert body["image"]["url"]==result["image"] and path=="images/edits"
             elif name=="openai":
                 assert png() in send.call_args.kwargs["multipart"][0] and path=="images/edits"
+                assert b'name="size"\r\n\r\n1536x1024' in send.call_args.kwargs["multipart"][0]
             else:
                 assert body["input_references"]==[result["image"]]
     print("PASS CLI invocation, text API, image adapter payloads, cost notation and reference tags")
@@ -196,14 +207,20 @@ def check():
             assert result["image"].startswith("data:image/png;base64,")
             assert "head and bare shoulders" in calls[-1][1]["prompt"]
             ref=dict(digest=hashlib.sha256(png()).hexdigest(),data=base64.b64encode(png()).decode())
-            scene=run(base,"scenes",text="@image1 a scene",references=[ref])
+            source=dict(slot=1,role="Identity",source="asset",id="A1",version="v1",digest=ref["digest"])
+            scene=run(base,"scenes",text="@image1 a scene",references=[ref],inputs=[source])
             assert scene["cost"]=="0.035" and calls[-1][1]["input_references"]==[result["image"]]
+            assert scene["detail"]["inputs"]==[source] and scene["detail"]["settings"]["model"]=="fiction-image"
             assert all(auth=="Bearer test-only" for _,_,auth in calls)
-            assert run(base,"scenes",text="@image1")["state"]=="failed"
+            # Phase 6. Unresolved tags, bytes without source identities and gaze bindings stop before a receipt.
+            bad=dict(id=str(uuid4()),project="fixture",target="demo",task="scenes",text="@image1",revision=1)
+            backend.call(base+"/api/jobs",json.dumps(bad).encode(),422)
+            backend.call(base+"/api/jobs",json.dumps(dict(bad,id=str(uuid4()),references=[ref])).encode(),409)
+            backend.call(base+"/api/jobs",json.dumps(dict(bad,id=str(uuid4()),references=[ref],inputs=[dict(source,role="Expression")])).encode(),422)
             assert len(calls)==4
         with backend.running(home) as base:
             assert json.loads(backend.call(base+"/api/jobs/"+scene["id"]))["image"]==scene["image"]
-            assert len(json.loads(backend.call(base+"/api/jobs?project=fixture")))==5
+            assert len(json.loads(backend.call(base+"/api/jobs?project=fixture")))==4
             assert b"test-only" not in path.read_bytes()
             stale=dict(id=str(uuid4()),project="fixture",target="stale",task="analysis",text="Hello",revision=99)
             assert "another window" in json.loads(backend.call(base+"/api/jobs",json.dumps(stale).encode(),409))["detail"]
@@ -281,24 +298,26 @@ def browser_check():
         click("Scenes")
         click("Edit scene")
         click("Draft prompt")
-        expect(page.locator("#prompt")).to_have_value("A synthetic chapter.",timeout=8500)
+        # Phase 6. The draft waits beside the prompt. Nothing replaces the prompt until Use draft.
+        expect(page.locator("#promptDraft")).to_have_value("A synthetic chapter.",timeout=8500)
+        expect(page.locator("#prompt")).to_have_value("")
+        click("Use draft")
+        expect(page.locator("#prompt")).to_have_value("A synthetic chapter.")
+        expect(page.locator("[data-panel=Prompt]")).to_contain_text("drafted from brief")
         click("Save scene")
-        # Imported expression or gaze bindings never reach a provider.
+        # Phase 6 refuses an expression or gaze binding when it is added. Imported ones are covered in tests/scenes.py.
         sent=len(calls)
         expect(page.locator("output")).to_contain_text("Saved")
+        # The toast appears before the editor redraws. Let the redraw finish so the injected role survives.
+        page.wait_for_timeout(400)
         page.evaluate("""() => {
           const s=document.querySelector('#role'),o=document.createElement('option')
           o.text='Expression';s.add(o);s.value='Expression'
           document.querySelector('[data-act=bind]').click()
         }""")
-        expect(page.locator("section b")).to_contain_text("@image1")
-        expect(page.locator("section:has(#role)")).to_contain_text("Expression")
-        click("Draft prompt")
         expect(page.locator("output")).to_contain_text("not as a reference")
-        click("Generate scene")
-        expect(page.locator("output")).to_contain_text("not as a reference")
+        expect(page.locator(".inputrow")).to_have_count(0)
         assert len(calls)==sent
-        click("Remove")
         # Another window saves provider settings; the next tap reports it and loads them without losing the draft.
         current=json.loads(backend.call(base+"/api/settings"))
         backend.call(base+"/api/settings",json.dumps(dict(revision=current["revision"],defaults=current["defaults"],

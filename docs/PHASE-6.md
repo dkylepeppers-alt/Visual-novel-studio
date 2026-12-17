@@ -1,6 +1,6 @@
 # Phase 6 · Scene production
 
-**Status — planned.** One implementation PR after [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#6-scene-production) tracks delivery. This document defines proposed behavior.
+**Status — on branch, not merged.** One implementation PR after [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#6-scene-production) tracks delivery. This document defines proposed behavior.
 
 A writer should be able to open any planned frame, see everything that determines the image in one place, produce a prompt from the Phase 4 shot brief, render alternate takes with approved masters and choose the one that appears in Reader. Editing a prompt or a binding never loses an existing image.
 
@@ -44,11 +44,11 @@ Update browser and server validators, readiness checks and export/restore togeth
 
 ## Acceptance checklist
 
-- [ ] Produce three synthetic frames from brief to selected master with fake providers. Verify prompt provenance, input order, deduplication, previous-frame input and recorded takes.
-- [ ] Draft and rewrite prompts, change bindings and settings, and verify existing takes and masters survive every change.
-- [ ] Split, merge and move frames with takes and approvals. Merge two frames each with `v1`. Verify selection, approval history, input links, Reader positions and undo. Block merge for a pending job on either frame and verify completion on the original ID.
-- [ ] Round-trip legacy and previous bindings through both validators. Verify text fallback for resets, drift and pending reviews. Reject a changed take or digest before submission.
-- [ ] Exercise the custom adapter with a local HTTPS fixture: direct image, polled task, error and limit violation.
-- [ ] Reject expression or gaze bindings, unresolved `@image` tags and missing masters before any request.
-- [ ] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload.
+- [x] Produce three synthetic frames from brief to selected master with fake providers. Verify prompt provenance, input order, deduplication, previous-frame input and recorded takes.
+- [x] Draft and rewrite prompts, change bindings and settings, and verify existing takes and masters survive every change.
+- [x] Split, merge and move frames with takes and approvals. Merge two frames each with `v1`. Verify selection, approval history, input links, Reader positions and undo. Block merge for a pending job on either frame and verify completion on the original ID.
+- [x] Round-trip legacy and previous bindings through both validators. Verify text fallback for resets, drift and pending reviews. Reject a changed take or digest before submission.
+- [x] Exercise the custom adapter with a local HTTPS fixture: direct image, polled task, error and limit violation.
+- [x] Reject expression or gaze bindings, unresolved `@image` tags and missing masters before any request.
+- [x] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload.
 - [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 6 delivered.

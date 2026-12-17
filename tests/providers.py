@@ -67,6 +67,28 @@ class ProviderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sp.references(bad, bad['frames'][0])
 
+    def test_previous_frame_input(self):
+        # Phase 6. An earlier frame's selected take is sent last, verified by version and digest.
+        prior = png('blue')
+        image = dict(sha256=sp.sha256(prior).hexdigest(), type='image/png',
+                     src='data:image/png;base64,'+base64.b64encode(prior).decode())
+        q = json.loads(json.dumps(PROJECT))
+        q['frames'].insert(0, dict(id='F000', title='Zero', source_lines=[1, 1], notes='', inputs=[], prompt='',
+                                   takes=[dict(version='v2', image=image)], master=image, selected='v2'))
+        f = q['frames'][1]
+        f['inputs'].append(dict(previous=dict(frame='F000', version='v2', digest=image['sha256']), slot=2, role='Continuity'))
+        f['prompt'] = '@image1 is Mara. @image2 keeps the lamp where it was.'
+        prompt, refs = sp.references(q, f)
+        self.assertEqual([r.asset for r in refs], ['R1', 'F000'])
+        self.assertEqual(refs[1].raw, prior)
+        q['frames'][0]['selected'] = 'v1'
+        with self.assertRaisesRegex(ValueError, 'Changed previous frame F000'):
+            sp.references(q, f)
+        q['frames'][0]['selected'] = 'v2'
+        f['inputs'][1]['role'] = 'Gaze'
+        with self.assertRaisesRegex(ValueError, 'not as a reference'):
+            sp.references(q, f)
+
     def test_spicy_direct_submit(self):
         sent = []
 

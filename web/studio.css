@@ -162,3 +162,20 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0}
 .planrow mark{white-space:nowrap}
 .planmark{display:block;margin:18px 0;padding:12px 14px;border:2px dashed var(--gold);border-radius:10px;font:600 15px/1.4 system-ui,sans-serif;color:var(--ink);white-space:normal}
 .brief p{margin:6px 0}
+/* Phase 6 scene editor and structural edits */
+.panel>summary{font-weight:600;padding:10px 0;cursor:pointer}
+.panel[open]>summary{margin-bottom:6px}
+.framehead .prose{max-height:12em;overflow:auto}
+.insertion{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.insertion mark{display:inline-block;margin:0 4px;padding:0 6px;white-space:nowrap}
+.flags p{margin:6px 0;padding:8px 10px;border-left:4px solid var(--gold);background:color-mix(in srgb,var(--gold) 12%,transparent);border-radius:6px;overflow-wrap:anywhere}
+.inputrow{border-top:1px solid var(--line);padding:8px 0}
+.inputrow .row,.struct .row,.panel .row{flex-wrap:wrap}
+.diff{display:flex;gap:10px;margin:8px 0}
+.diff figure{flex:0 0 96px;margin:0;font-size:12px}
+.diff .shot,.diff .empty{aspect-ratio:1}
+.note{font-size:14px;margin:8px 0;overflow-wrap:anywhere}
+.draft{margin:12px 0;padding:12px;border:2px dashed var(--gold);border-radius:12px}
+fieldset{border:1px solid var(--line);border-radius:10px;margin:8px 0;min-width:0}
+legend{font-weight:600;padding:0 4px}
+.struct select{max-width:100%}

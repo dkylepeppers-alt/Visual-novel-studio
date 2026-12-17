@@ -341,7 +341,10 @@ export function protection(f){
  // Inputs attached by a plan are not user work until they differ from its bindings.
  const planned=JSON.stringify((f.plan?.dependencies?.bindings||[]).map(b=>[b.asset,b.slot,b.role]))
  if(f.plan?JSON.stringify((f.inputs||[]).map(i=>[i.asset,i.slot,i.role]))!==planned:f.inputs?.length)reasons.push('references')
- if(f.revisions?.length)reasons.push('history')
+ if(f.revisions?.length||f.prompts?.length)reasons.push('history')
+ // Phase 6. A brief edited in the scene editor is user work.
+ if(f.brief||f.plan?.brief?.manual)reasons.push('brief')
+ if(f.locked)reasons.push('locked')
  return reasons
 }
 export const placeholder=f=>!f.plan&&!protection(f).length
@@ -613,7 +616,10 @@ export function simulate(project,plan,selected){
   }
   target.source_lines=[...c.plan.coverage.lines]
   target.insert_after=[...c.reader]
+  const manualBrief=target.plan?.brief?.manual?target.plan.brief:null
   target.plan={...structuredClone(c.plan),revision:plan.id||null,skill:plan.skill}
+  // A brief edited in the scene editor survives a replan.
+  if(manualBrief)target.plan.brief=manualBrief
   if(c.pinned)target.pinned=true
   if(c.unpin)delete target.pinned
   if(c.kind==='replace'&&!target.inputs?.length)target.inputs=bindings
@@ -668,6 +674,7 @@ const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null)
 export function undoPreview(project){
  const entry=project.storyboard?.undo?.at(-1)
  if(!entry)return null
+ if(entry.kind==='structure')return structurePreview(project,entry)
  const now=new Map(project.frames.map(f=>[f.id,f])),before=new Map(entry.before.map(f=>[f.id,f]))
  const conflicts=[]
  for(const f of project.frames)if(!before.has(f.id)&&!entry.after.some(a=>a.id===f.id))conflicts.push({frame:f.id,field:'frame',change:'Added or restored since the plan. Undo keeps it'})
@@ -682,6 +689,7 @@ export function undoPreview(project){
 export function undo(project){
  const q=structuredClone(project),sb=q.storyboard,entry=sb?.undo?.pop()
  if(!entry)throw Error('Nothing to undo.')
+ if(entry.kind==='structure')return structureUndo(q,entry)
  const now=new Map(q.frames.map(f=>[f.id,f])),before=new Map(entry.before.map(f=>[f.id,f])),after=new Map(entry.after.map(f=>[f.id,f]))
  const restored=[]
  for(const b of entry.before){
@@ -718,6 +726,50 @@ export function undo(project){
  if(rev)rev.undone=date
  return q
 }
+// Phase 6 structural edits (move anchor, split, merge) keep full snapshots of the frames they changed.
+// Undo restores the original IDs, takes and links. Frames linked by a previous-frame input get their inputs back.
+function structurePreview(project,entry){
+ const now=new Map(project.frames.map(f=>[f.id,f])),linked=new Set(entry.linked||[]),conflicts=[]
+ for(const a of entry.after){
+  const f=now.get(a.id)
+  if(!f){conflicts.push({frame:a.id,field:'frame',change:'Removed since the edit'});continue}
+  if(linked.has(a.id)){if(!same(f.inputs,a.inputs))conflicts.push({frame:a.id,field:'inputs',change:'References changed since the edit. Undo restores the earlier ones'});continue}
+  if(!same(f,a))conflicts.push({frame:a.id,field:'frame',change:'Edited since. Undo restores the earlier version'})
+  if(!entry.before.some(b=>b.id===a.id)&&!same(f,a))conflicts.push({frame:a.id,field:'work',change:'Edited after it was created. Undo retires it with its edits instead of deleting it'})
+ }
+ return {plan:entry.plan,conflicts}
+}
+function structureUndo(q,entry){
+ const sb=q.storyboard,linked=new Set(entry.linked||[]),before=new Map(entry.before.map(f=>[f.id,f]))
+ const touched=new Set([...entry.before,...entry.after].map(f=>f.id))
+ const now=new Map(q.frames.map(f=>[f.id,f])),date=new Date().toISOString()
+ const out=[]
+ for(const id of entry.order){
+  const f=now.get(id),b=before.get(id)
+  if(b&&linked.has(id)){if(f){f.inputs=structuredClone(b.inputs);out.push(f)}continue}
+  if(b)out.push(structuredClone(b))
+  else if(f)out.push(f)
+ }
+ // A retired frame linked to the merged frame gets its inputs back too.
+ for(const r of sb.retired||[])if(linked.has(r.frame.id)&&before.has(r.frame.id))r.frame.inputs=structuredClone(before.get(r.frame.id).inputs)
+ for(const f of q.frames){
+  if(entry.order.includes(f.id))continue
+  if(touched.has(f.id)){
+   // Created by the edit. Keep later work by retiring it.
+   const made=entry.after.find(a=>a.id===f.id)
+   if(made&&!same(f,made))sb.retired.push({frame:f,plan:entry.plan,retiredAt:date,undone:true})
+   continue
+  }
+  const map=lines(q.manuscript),at=fromReader(q.manuscript,f,q.numbered,map)
+  let j=out.findIndex(x=>fromReader(q.manuscript,x,q.numbered,map)>at)
+  if(j<0)j=out.length
+  out.splice(j,0,f)
+ }
+ q.frames=out
+ for(const id of entry.queue)if(before.has(id)&&!q.queue.includes(id))q.queue.push(id)
+ if(entry.aliases)sb.aliases=structuredClone(entry.aliases)
+ return q
+}
 // Restore a retired frame at its reading position.
 export function restoreRetired(project,id){
  const q=structuredClone(project),sb=q.storyboard
@@ -737,7 +789,11 @@ export function validate(sb){
  if(typeof sb!=='object'||sb.version!==1)bad()
  for(const k of ['revisions','retired','undo'])if(sb[k]!=null&&!Array.isArray(sb[k]))bad()
  for(const r of sb.retired||[])if(typeof r?.frame?.id!=='string'||!Array.isArray(r.frame.source_lines)||!Array.isArray(r.frame.takes||[])||!Array.isArray(r.frame.inputs||[]))bad()
- for(const u of sb.undo||[])if(!Array.isArray(u?.before)||!Array.isArray(u.after)||!Array.isArray(u.retired)||!Array.isArray(u.queue))bad()
+ for(const u of sb.undo||[]){
+  if(!Array.isArray(u?.before)||!Array.isArray(u.after)||!Array.isArray(u.retired)||!Array.isArray(u.queue))bad()
+  if(u.kind==='structure'&&(!Array.isArray(u.order)||u.order.some(x=>typeof x!=='string')||[...u.before,...u.after].some(f=>typeof f?.id!=='string'||!Array.isArray(f.inputs)||!Array.isArray(f.takes||[]))))bad()
+ }
+ if(sb.aliases!=null&&(typeof sb.aliases!=='object'||Array.isArray(sb.aliases)||Object.values(sb.aliases).some(a=>typeof a?.frame!=='string')))bad()
  if(sb.settings!=null&&(typeof sb.settings!=='object'||(sb.settings.density!=null&&!DENSITIES.includes(sb.settings.density))))bad()
  if(sb.draft!=null&&(typeof sb.draft!=='object'||Array.isArray(sb.draft)))bad()
 }

@@ -21,6 +21,7 @@ jobs:
       - run: node tests/production.mjs
       - run: node tests/references.mjs
       - run: node tests/storyboard.mjs
+      - run: node tests/scenes.mjs
       - run: python studio_skill.py --check
       - run: python tests/providers.py
       - run: python tests/disk.py --browser
@@ -30,3 +31,4 @@ jobs:
       - run: python tests/references.py
       - run: python tests/mobile.py
       - run: python tests/storyboard.py
+      - run: python tests/scenes.py
