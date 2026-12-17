@@ -118,9 +118,19 @@ python studio.py pack ../private/novel ../private/current.studio.json \
 
 This captures the selected checkout plus live text. It does not scan for new masters or publish drafts to the source. Compare live versions before applying any changes. For managed production reconciliation use the [refresh procedure](.agents/skills/visual-novel-illustrator/repository/REFRESH.md) and its trusted live.py. Review changes and preserve snapshots.
 
+## Disk project directory
+
+The local server keeps one directory per disk project under `projects/<id>/` in the private home. `revisions/<digest>/project.json` is authoritative and SQLite names the current one. `media/<sha256>` holds each PNG, JPEG or WebP image once. The server checks type, size and digest on upload, and again whenever a file's size or modification time changes.
+
+A save reserves every image it needs with `POST /api/projects/{id}/media/missing`, which returns a token, its expiry and the digests to upload. `PUT /api/projects/{id}/media/{sha256}?token=` stores each missing image and renews the reservation. The save itself passes the token. It is rejected if the token expired, a referenced image is absent or damaged, or the revision is stale. A failed save releases its reservation. Reservations last 15 minutes. `GET /api/projects/{id}/storage` reports revisions, media, size, unused media and projection conflicts. `POST /api/projects/{id}/media/collect?revision=` deletes only media outside every revision and live reservation. Reservation, upload, collection and publication share one lock per project.
+
+After each save and at startup Studio regenerates readable projections of the current revision: `project.json`, `manuscript/` (prior drafts, passages, structure), `analysis/` (manifest, configuration, overview, checkpoints, completed drafts, conflicts), `entities/`, `relationships/`, `continuity/` (events, timeline, states), `narrative/` (chapters, scenes, beats, anchors), `production/reference-plan.json`, `references/<asset>.json`, `scenes/<frame>/` (`scene.json`, `prompt.md`, `takes/`), `history/<frame>.jsonl` and `jobs/<job>.json`. Analysis and jobs come from the server's own records for the browser copies saved to this project, including failed jobs without a take. Projections never contain image bytes, credentials, launch tokens or provider settings. Editing them changes nothing in Studio. Studio records the digest it wrote for each file. A file that was edited, deleted or added outside Studio is left as found and listed under Disk storage until [Phase 9](docs/PHASE-9.md) reconciles it. If a file changes while Studio replaces it, the outside copy is kept, or moved to `.studio-conflicts/` when both writes collide.
+
 ## Backups
 
 Choose More → Export project. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
+
+**Restore project** accepts a portable export alone. For a disk revision copied off the server, select its `project.json` together with every file from the project's `media/` directory. Only files named by their digest are used. Studio checks type, size and digest and imports nothing until every image listed is present and intact, or already stored in this browser.
 
 ```sh
 python studio.py snapshot ../private/project.studio.json ../private/story-vault

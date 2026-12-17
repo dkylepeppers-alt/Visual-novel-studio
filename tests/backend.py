@@ -239,7 +239,9 @@ def check():
             assert json.loads(call(base+"/api/settings"))["defaults"]["concurrency"]==3
             assert json.loads(call(api)) == [dict(saved, title="Revised")]
             assert call(api + "/" + key) == changed
-            assert len(list(Path(home).rglob("project.json"))) == 2
+            assert len(list(Path(home).rglob("revisions/*/project.json"))) == 2
+            # The root copy is a projection of the current revision.
+            assert (Path(home) / "projects" / key / "project.json").read_bytes() == changed
     print("PASS loopback, access controls, persistence, interrupted writes, revision conflicts")
 
 

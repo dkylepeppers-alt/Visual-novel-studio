@@ -1,6 +1,6 @@
 # Phase 1B · Disk project layout and media files
 
-**Status — planned.** One implementation PR, delivered before [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#1-local-backend-and-storage) tracks delivery. This document defines proposed behavior.
+**Status — implemented on branch `claude/nifty-cerf-46zgs6`, not merged.** See the [integration roadmap](INTEGRATION-PLAN.md#1-local-backend-and-storage) for what ships and what remains. One implementation PR, delivered before [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#1-local-backend-and-storage) tracks delivery. This document defines proposed behavior.
 
 Phase 1 stores each disk revision as one complete JSON snapshot of up to 128 MiB with every image embedded. Reference masters, scene takes and queue results multiply that size with every save. This phase keeps images as content-addressed files, writes the readable project directory promised in the roadmap and uses the immutable revision published by SQLite as the project record. It also closes the private file projections left open by 3C.
 

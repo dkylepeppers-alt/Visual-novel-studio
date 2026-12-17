@@ -11,7 +11,7 @@ import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe} from './w
 const $=s=>document.querySelector(s)
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
-const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label class=file>${label}<input type=file ${action==='text'?'multiple':''} data-file="${action}" accept="${accept}"></label>`
+const file=(action,label,accept='image/png,image/jpeg,image/webp')=>`<label class=file>${label}<input type=file ${['text','import'].includes(action)?'multiple':''} data-file="${action}" accept="${accept}"></label>`
 const uid=()=>crypto.randomUUID()
 let db,p,view='Library',idx=0,books=[],timer,dirty=false
 // Story and Assets sections, the record status filter and a citation to highlight.
@@ -50,16 +50,68 @@ async function api(path,method='GET',body){
  }
  return response
 }
+// Phase 1B. Reserve every image the revision needs, upload only those the server lacks, then publish.
 async function diskSave(fork){
  const link=!fork&&diskLink()
- const data=await exported()
- if(data.size>server.limit)throw Error('Over the disk snapshot limit. Use Export project.')
- const response=link?await api('projects/'+link.id+'?revision='+link.revision,'PUT',data)
-                    :await api('projects','POST',data)
+ const key=link?link.id:uid()
+ const {blob,media}=await exported(true)
+ if(blob.size>server.limit)throw Error('Over the disk snapshot limit. Use Export project.')
+ let token=''
+ if(media.size){
+  const items=await Promise.all([...media].map(async([sha256,bytes])=>({sha256,bytes:bytes??(await request(db.transaction('media').objectStore('media').get(sha256)))?.blob.size})))
+  if(items.some(i=>!i.bytes))throw Error('Some images are still downloading. Try again shortly.')
+  const reserved=await (await api('projects/'+key+'/media/missing','POST',json({media:items}))).json()
+  token=reserved.token
+  for(const [i,sha256] of reserved.missing.entries()){
+   toast('Uploading images · '+(i+1)+' of '+reserved.missing.length)
+   const rec=await request(db.transaction('media').objectStore('media').get(sha256))
+   if(!rec)throw Error('An image is not on this device yet. Open the project again and wait for its images.')
+   await api('projects/'+key+'/media/'+sha256+'?token='+token,'PUT',rec.blob)
+  }
+ }
+ const auth=token?'token='+token:''
+ const response=link?await api('projects/'+link.id+'?revision='+link.revision+(auth&&'&'+auth),'PUT',blob)
+                    :await api('projects?staging='+key+(auth&&'&'+auth),'POST',blob)
  const saved=await response.json()
  linkDisk(saved)
  draw()
  toast('Saved to disk · revision '+saved.revision)
+}
+// Download images a disk revision references and this device lacks. The project is already open.
+async function diskMedia(id,key){
+ const project=books.find(b=>b.key===key)||p
+ const need=[...new Set(images(project).filter(x=>x.sha256&&!x.src&&RASTER.has(x.type)).map(x=>x.sha256))]
+ const store=()=>db.transaction('media').objectStore('media')
+ const absent=[]
+ for(const sha256 of need)if(!await request(store().get(sha256)))absent.push(sha256)
+ let failed=0
+ for(const sha256 of absent){
+  try{
+   const blob=await (await api('projects/'+id+'/media/'+sha256)).blob()
+   if(!RASTER.has(blob.type)||await digest(blob)!==sha256)throw Error()
+   const tx=db.transaction('media','readwrite')
+   tx.objectStore('media').put({sha256,blob})
+   await new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error)})
+   urls.set(sha256,URL.createObjectURL(blob))
+   if(p?.key===key&&!dirty&&!$('dialog[open]'))redraw()
+  }catch{failed++}
+ }
+ if(failed)toast(failed+' image'+(failed===1?'':'s')+' could not be downloaded. Check Disk storage.')
+}
+// Unused media is listed on the first tap and deleted only on a second, against the revision that was listed.
+async function diskStorage(step){
+ const link=diskLink(),box=$('#diskStorage')
+ if(step==='delete'){
+  const result=await (await api('projects/'+link.id+'/media/collect?revision='+box.dataset.revision,'POST')).json()
+  toast('Removed '+result.removed.length+' unused file'+(result.removed.length===1?'':'s'))
+ }
+ const s=await (await api('projects/'+link.id+'/storage')).json()
+ if(!box?.isConnected)return
+ const mb=n=>(n/1048576).toFixed(1)+' MB',n=s.unused.length,files=n+' unused file'+(n===1?'':'s')
+ box.dataset.revision=s.revision
+ box.innerHTML=`<p>${s.revisions} revision${s.revisions===1?'':'s'} · ${s.media} image file${s.media===1?'':'s'} · ${mb(s.bytes)} on disk</p>
+  ${s.conflicts.length?`<p>Changed outside Studio and left as found:</p><ul>${s.conflicts.map(c=>`<li>${esc(c.path)} · ${esc(c.change)}</li>`).join('')}</ul>`:''}
+  ${!n?'<p>No unused media.</p>':step==='list'?`<p>${files} (${mb(s.unused_bytes)}) belong to no revision:</p><ul>${s.unused.map(d=>'<li>'+esc(d.slice(0,16))+'…</li>').join('')}</ul>${btn('diskCollect','Delete '+files,'','primary')}`:btn('diskUnused','Remove unused media')}`
 }
 async function diskList(){
  const items=await (await api('projects')).json()
@@ -68,6 +120,7 @@ async function diskList(){
 }
 // Images live in the media store keyed by SHA-256. Projects hold small references only.
 const DATA=/^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$/
+const RASTER=new Set(['image/png','image/jpeg','image/webp'])
 const urls=new Map()
 const hex=buf=>Array.from(new Uint8Array(buf),v=>v.toString(16).padStart(2,'0')).join('')
 const digest=async blob=>hex(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))
@@ -579,8 +632,8 @@ function draw(){
  <div id=sourceOrder></div><label>Manuscript<textarea id=story placeholder="Paste or edit your story"></textarea></label>
  <label>Start a scene at each<select id=split><option value=paragraph>Paragraph</option><option value=heading>Markdown heading</option><option value=line>Nonempty line</option></select></label>
  <p id=count aria-live=polite></p><div class=row>${btn('create','Plan scenes','','primary')}${btn('cancel','Cancel')}</div></section>
- <div class=backup>${file('import','Restore project (.json)','.json,application/json')}
- <span>Open a Studio backup or frame list as a new copy. Export from Settings before clearing browser data.</span></div>
+ <div class=backup>${file('import','Restore project (.json)','*/*')}
+ <span>Open a Studio backup or frame list as a new copy. Export from Settings before clearing browser data. For a disk snapshot, select its project.json together with every file in the project's media folder.</span></div>
  ${server?`<details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
  <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
  if(view==='Reader')html+=reader()
@@ -611,7 +664,8 @@ function draw(){
    <p>Edits stay in this browser until you save a disk revision. ${link?'Linked to '+esc(link.id.slice(0,8))+' · v'+link.revision:'The first save creates a separate project.'}</p>
    <div class=row>${btn('diskSave',link?'Save revision':'Save to disk','','primary')}${link?btn('diskFork','Save as new project'):''}</div>
    ${btn('providers','Provider settings')}
-   <p>Disk saves include embedded images. No provider requests are made.</p></section>`
+   <p>Disk saves upload each new image once and keep it as a separate file. No provider requests are made.</p></section>`
+  if(link)html+=`<section><h2>Disk storage</h2><p>Revisions and image files kept for this project on the server.</p>${btn('diskStorage','Check disk storage')}<div id=diskStorage></div></section>`
  }
  $('main').innerHTML=html
  if($("#passage"))excerpt()
@@ -635,10 +689,14 @@ function dataURL(blob){
  const reader=new FileReader()
  return new Promise((ok,fail)=>{reader.onload=()=>ok(reader.result);reader.onerror=()=>fail(reader.error);reader.readAsDataURL(blob)})
 }
-async function exported(){
+async function exported(disk=false){
  // Embed each stored image once. Assets always carry their bytes; repeated frame images refer by SHA-256.
- const q=structuredClone(p),nonce=uid().replaceAll('-',''),seen=new Set(),parts=[],cache=new Map()
- const mark=(x,always)=>{if(x?.sha256&&urls.get(x.sha256)&&(always||!seen.has(x.sha256))){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}}
+ // A disk revision lists raster images by digest only. Their bytes go to media files. SVG stays embedded.
+ const q=structuredClone(p),nonce=uid().replaceAll('-',''),seen=new Set(),parts=[],cache=new Map(),media=new Map()
+ const mark=(x,always)=>{
+  if(disk&&x?.sha256&&RASTER.has(x.type)){delete x.src;media.set(x.sha256,x.bytes);return}
+  if(x?.sha256&&urls.get(x.sha256)&&(always||!seen.has(x.sha256))){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}
+ }
  q.assets.forEach(x=>mark(x,true))
  // The master may be the same object as its selected take, so mark copies.
  allFrames(q).forEach(f=>{
@@ -654,13 +712,35 @@ async function exported(){
   parts.push(json.slice(last,m.index),cache.get(m[1]));last=m.index+m[0].length
  }
  parts.push(json.slice(last))
- return new Blob(parts,{type:'application/json'})
+ const blob=new Blob(parts,{type:'application/json'})
+ return disk?{blob,media}:blob
 }
-async function install(q){
+// A standalone disk snapshot lists raster images by digest. Take their bytes from the matching media files.
+// Only names that are digests count. Check size, type and hash, and report every problem before importing.
+async function companion(q,files,media){
+ const have=new Set(media.map(m=>m.sha256)),local=sha256=>request(db.transaction('media').objectStore('media').get(sha256))
+ const records=new Map()
+ for(const x of images(q))if(x.sha256&&!x.src&&!have.has(x.sha256))records.set(x.sha256,x)
+ const missing=[],corrupt=[],found=[]
+ for(const [sha256,x] of records){
+  if(await local(sha256))continue
+  const f=files.find(f=>f.name===sha256)
+  if(!f){missing.push(sha256);continue}
+  const head=new Uint8Array(await f.slice(0,12).arrayBuffer()),ascii=String.fromCharCode(...head)
+  const type=head[0]===0x89&&ascii.slice(1,4)==='PNG'?'image/png':head[0]===0xff&&head[1]===0xd8&&head[2]===0xff?'image/jpeg':ascii.slice(0,4)==='RIFF'&&ascii.slice(8,12)==='WEBP'?'image/webp':null
+  if(!type||(x.type&&x.type!==type)||(x.bytes!=null&&x.bytes!==f.size)||f.size>25000000||await digest(f)!==sha256){corrupt.push(sha256);continue}
+  found.push({sha256,blob:f.slice(0,f.size,type)})
+ }
+ if(missing.length||corrupt.length)throw Error(`Nothing imported. ${missing.length} image file${missing.length===1?' is':'s are'} missing and ${corrupt.length} ${corrupt.length===1?'is':'are'} damaged. Select project.json with every file in its media folder.`)
+ return found
+}
+async function install(q,files=[]){
  if(Array.isArray(q))q={format:'vns/1',title:'Imported manifest',manuscript:'',assets:[],frames:q,queue:[],provider:'SpicyAPI'}
  check(q)
  q.structure=await structure(q.manuscript,q.structure)
  const media=await extract(q)
+ // A disk copy downloads its images after opening. Any other restore must be complete first.
+ if(files)media.push(...await companion(q,files,media))
  q.key=uid();q.rev=0
  await save(q,media);view='Storyboard';idx=0
  Object.assign(sub,{Story:'Manuscript',Assets:null});recordFilter='all';focus=null
@@ -984,6 +1064,9 @@ async function act(action,id,blob){
  }
  if(action==='compare'){compare(p.frames[idx],photo);return}
  if(action==='diskList')return diskList()
+ if(action==='diskStorage')return diskStorage()
+ if(action==='diskUnused')return diskStorage('list')
+ if(action==='diskCollect')return diskStorage('delete')
  if(action==='diskSave'||action==='diskFork')return diskSave(action==='diskFork')
  if(action==='earlier'){
   if($('#story').value!==normalizeLines(combine(sources)))throw Error('Reorder before editing the draft.')
@@ -1071,10 +1154,16 @@ async function act(action,id,blob){
   if(action==='demo')await install(await (await fetch('./example.json')).json())
   if(action==='diskOpen'){
    const response=await api('projects/'+id)
-   await install(await response.json())
+   await install(await response.json(),null)
    linkDisk({id,revision:Number(response.headers.get('X-Studio-Revision'))})
+   // Images arrive after the text. Editing can start now.
+   diskMedia(id,p.key).catch(e=>toast(e.message))
   }
-  if(action==='import')await install(JSON.parse(await blob.text()))
+  if(action==='import'){
+   const chosen=blob.filter(f=>/\.json$/i.test(f.name)||f.type==='application/json')
+   if(chosen.length!==1)throw Error('Select one project .json file, plus its media files for a disk snapshot.')
+   await install(JSON.parse(await chosen[0].text()),blob.filter(f=>f!==chosen[0]))
+  }
   if(action==='create'){
    const story=await (await fetch('./blank.json')).json()
    story.title=$('#name').value.trim()||story.title;story.manuscript=$('#story').value
@@ -1157,7 +1246,7 @@ document.oninput=e=>{
 document.onchange=e=>{
  const t=e.target
  if(t.id==='passage')excerpt()
- if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',t.dataset.file==='text'?[...t.files]:t.files[0]);t.value=''}
+ if(t.dataset.file&&t.files[0]){run(t.dataset.file,'',['text','import'].includes(t.dataset.file)?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
  // Any control that changes the plan invalidates the preview, so Apply always matches the visible settings.
  if(['planScope','planDensity','planFrom','planTo'].includes(t.id)||t.classList.contains('planChapter'))run('planForm')

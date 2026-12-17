@@ -63,7 +63,7 @@ To revise a manual frame later, reopen **Plan illustrations**, expand the frame 
 
 **Reading and appearance.** Reader hides empty frames and editing controls. Return to Scenes for production work. Choose Auto, Light or Dark in the header. The browser remembers your choice.
 
-**Back up.** More → Export project saves one private JSON. On Android, save it through the system file picker to your private Drive or device. In the Library, **Restore project (.json)** opens a Studio backup or a frame list as a separate copy. Keep using the same browser and address. Browser data can be cleared. Export before moving devices or switching origins.
+**Back up.** More → Export project saves one private JSON. On Android, save it through the system file picker to your private Drive or device. In the Library, **Restore project (.json)** opens a Studio backup or a frame list as a separate copy. To restore a disk revision, select its project.json together with the files in its media folder. Studio imports nothing if an image is missing or damaged. **More → Settings → Disk storage** shows what the server keeps for a disk project and removes unused images after you confirm the list. Keep using the same browser and address. Browser data can be cleared. Export before moving devices or switching origins.
 
 **Connect an assistant.** Give it [AGENTS.md](AGENTS.md) and access to a separate private project folder or a Studio export. Specify review, planning, import or generation and the intended frames. It can read the full project instead of asking for individual prompts. For manual work, Scenes → Editor → Copy prompt works on localhost or HTTPS.
 

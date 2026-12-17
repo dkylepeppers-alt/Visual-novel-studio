@@ -7,10 +7,12 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import threading
 from uuid import UUID, uuid4
 
 from studio_settings import Preferences
 from studio_jobs import install_jobs
+from studio_disk import Disk, MEDIA_LIMIT
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -87,6 +89,19 @@ class Projects:
         with closing(self.connect()) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY, title TEXT, revision INTEGER, digest TEXT)""")
+        self.locks, self.guard = {}, threading.Lock()
+        self.disk = Disk(self)
+
+    def lock(self, key):
+        """One lock per project for reservation, upload, collection, projection and the final save."""
+        with self.guard:
+            return self.locks.setdefault(str(key), threading.RLock())
+
+    def sync(self, directory):
+        for path in (directory, *directory.parents):
+            sync_directory(path)
+            if path == self.home:
+                break
 
     def connect(self):
         return sqlite3.connect(self.home / "studio.sqlite3", timeout=10)
@@ -134,26 +149,58 @@ class Projects:
         finally:
             temp.unlink(missing_ok=True)
 
-    def save(self, raw, key=None, expected=None):
+    def save(self, raw, key=None, expected=None, token=None, staging=None):
+        """Publish a revision. Media first, then the revision file, then SQLite, then projections."""
         data = validate(raw)
         digest = hashlib.sha256(raw).hexdigest()
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            if key is None:
-                key, rev = uuid4(), 0
-                self.write(self.folder(key) / "manuscript/original.md", data["manuscript"].encode())
-            else:
-                rev, current = self.current(db, key)
-                self.read(key)
-                if expected != rev:
-                    raise HTTPException(409, "Disk copy changed. Reopen it or save a separate copy.")
-                if digest == current:
-                    return {"id": str(key), "revision": rev}
-            path = self.folder(key) / "revisions" / digest / "project.json"
-            self.write(path, raw)
-            db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?,?)",
-                       (str(key), data["title"], rev + 1, digest))
+        new = key is None
+        key = staging or key or uuid4()
+        with self.lock(key):
+            with closing(self.connect()) as db:
+                try:
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
+                        if new:
+                            rev = 0
+                            if db.execute("SELECT 1 FROM projects WHERE id=?", (str(key),)).fetchone():
+                                raise HTTPException(409, "Choose a new staging key.")
+                        else:
+                            rev, current = self.current(db, key)
+                            self.read(key)
+                            if expected != rev:
+                                raise HTTPException(409, "Disk copy changed. Reopen it or save a separate copy.")
+                        self.disk.verify(db, key, data, token)
+                        self.disk.remember(db, key, data)
+                        if not new and digest == current:
+                            self.disk.release(db, token)
+                            return {"id": str(key), "revision": rev}
+                        if new:
+                            self.write(self.folder(key) / "manuscript/original.md", data["manuscript"].encode())
+                        path = self.folder(key) / "revisions" / digest / "project.json"
+                        self.write(path, raw)
+                        db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?,?)",
+                                   (str(key), data["title"], rev + 1, digest))
+                        self.disk.release(db, token)
+                except HTTPException:
+                    # An aborted save gives up its reservation. A retry reserves again.
+                    with db:
+                        self.disk.release(db, token)
+                    raise
+            try:
+                self.disk.project(key)
+            except Exception:
+                # Published. Startup and the next save regenerate projections.
+                pass
         return {"id": str(key), "revision": rev + 1}
+
+
+async def image(request):
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > MEDIA_LIMIT:
+            raise HTTPException(413, "Use images up to 25 MB.")
+        raw.extend(chunk)
+    return bytes(raw)
 
 
 async def body(request, limit=LIMIT):
@@ -195,6 +242,8 @@ def create_app(home, token, port):
 
     preferences = Preferences(store.home, store.write)
     install_jobs(app, store, preferences, body)
+    # Analysis, production and job tables exist now. Check for external edits, then refresh projections.
+    store.disk.project_all()
 
     @app.get("/api/settings")
     def settings():
@@ -211,12 +260,39 @@ def create_app(home, token, port):
     app.get("/api/projects")(store.list)
 
     @app.post("/api/projects", status_code=201)
-    async def create(request: Request):
-        return await run_in_threadpool(store.save, await body(request))
+    async def create(request: Request, staging: UUID | None = None, token: str | None = None):
+        return await run_in_threadpool(store.save, await body(request), None, None, token, staging)
 
     @app.put("/api/projects/{key}")
-    async def update(key: UUID, revision: int, request: Request):
-        return await run_in_threadpool(store.save, await body(request), key, revision)
+    async def update(key: UUID, revision: int, request: Request, token: str | None = None):
+        return await run_in_threadpool(store.save, await body(request), key, revision, token)
+
+    @app.post("/api/projects/{key}/media/missing")
+    async def missing(key: UUID, request: Request):
+        try:
+            data = json.loads(await body(request, 4 * 1024 * 1024))
+            items, token = data["media"], data.get("token")
+        except (ValueError, TypeError, KeyError):
+            raise HTTPException(422, "Check the image list.") from None
+        return await run_in_threadpool(store.disk.reserve, key, items, token)
+
+    @app.put("/api/projects/{key}/media/{digest}")
+    async def upload(key: UUID, digest: str, token: str, request: Request):
+        kind = request.headers.get("content-type", "").split(";")[0]
+        return await run_in_threadpool(store.disk.upload, key, digest, token, kind, await image(request))
+
+    @app.get("/api/projects/{key}/media/{digest}")
+    def media(key: UUID, digest: str):
+        content, kind = store.disk.read(key, digest)
+        return Response(content, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/projects/{key}/storage")
+    def storage(key: UUID):
+        return store.disk.storage(key)
+
+    @app.post("/api/projects/{key}/media/collect")
+    def collect(key: UUID, revision: int):
+        return store.disk.collect(key, revision)
 
     @app.get("/api/projects/{key}")
     def read(key: UUID):
