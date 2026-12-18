@@ -1,6 +1,6 @@
 # Phase 11 · Assistant-first Studio
 
-**Plan open for review in [PR #32](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/32). Nothing in this phase is implemented yet.** Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#11-assistant-first-studio).
+**Plan approved. 11A is implemented on the branch of [PR #32](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/32) and is not merged. 11B and 11C are not started.** See the roadmap for what 11A ships and what remains. Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#11-assistant-first-studio).
 
 Deliver three implementation PRs (11A, 11B, 11C) after this plan is approved. Each PR updates the roadmap, README, START-HERE and TOOLS, bumps the offline cache and runs the README checks.
 

@@ -12,8 +12,8 @@ let sources=[]
 import {batchRequest,estimate,generateButton,monitor,receipts,submit,submitDraft,submitReference} from './generation.js'
 import * as ref from './references.js'
 import * as SC from './scenes.js'
-import {showProviders} from './providers.js'
-import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe} from './workspace.js'
+import {mountProviders,focusConnection,unsaved,discardProviders} from './providers.js'
+import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe,themeChoice} from './workspace.js'
 const $=s=>document.querySelector(s)
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
@@ -957,7 +957,11 @@ function restoreReferenceForms(forms){
   if(dep&&row.dep!=null)dep.value=row.dep
  }
 }
+let shown=null
 function draw(){
+ // Redraws inside Settings keep unsaved provider edits. Leaving Settings drops them.
+ if(shown==='Settings'&&view!=='Settings')discardProviders()
+ shown=view
  sources=[]
  const openRefs=[...document.querySelectorAll('details[data-ref][open]')].map(x=>x.dataset.ref)
  const keptForms=captureReferenceForms()
@@ -970,7 +974,7 @@ function draw(){
  nav.innerHTML=p?navigation(view):''
  const count=p?.frames.filter(x=>x.master).length
  const title=view==='Scenes'?'Scene editor':view==='Plan'?'Storyboard':view
- let html=p?`<div class=project><small>${esc(p.title)}</small><span>${count} / ${p.frames.length} rendered</span>
+ let html=!p&&view==='Settings'?'<h1>Settings</h1>'+btn('go','Back to library','Library'):p?`<div class=project><small>${esc(p.title)}</small><span>${count} / ${p.frames.length} rendered</span>
  <progress aria-label="Rendered frames" value="${count}" max="${p.frames.length||1}"></progress></div>
  <h1>${view==='Reader'?esc(p.title):title}</h1>`:'<h1>Your library</h1>'
  if(view==='Story'){
@@ -998,8 +1002,8 @@ function draw(){
   html+=`<p role=status>Preview only. The saved Reader is unchanged.</p>${btn('planBack','Back to plan','','primary')}`+
    reader(S.simulate(p,planState.plan,chosen).frames,S.markers(planState.plan,chosen))
  }else if(view==='Plan')html+=planner.panel(p,planState,rules,settings,!!server)
- if(!p&&server)html+=btn('providers','Provider settings')
- if(!p)html+=`<div class=start>
+ if(!p&&view!=='Settings')html+=btn('go','Settings','Settings')
+ if(!p&&view!=='Settings')html+=`<div class=start>
  ${file('text','Import manuscript <span>.md · .txt</span>','.md,.markdown,.txt,text/markdown,text/plain')}
  ${btn('new','New story')}${btn('demo','Try demo')}</div>
  <section id=create hidden><h2>New story</h2><label>Title<input id=name></label>
@@ -1032,14 +1036,14 @@ function draw(){
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
  if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo)
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
- if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
- if(view==='Settings'&&!server)html+='<p>For provider settings, start studio_server.py and open its private link.</p>'
- if(view==='Settings'&&server){
+ if(view==='Settings'&&server)html+='<div id=providerSettings>Loading provider settings…</div>'
+ if(view==='Settings'&&!server)html+='<p>For connections and models, start studio_server.py and open its private link.</p>'
+ if(view==='Settings'&&p)html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
+ if(view==='Settings'&&server&&p){
   const link=diskLink()
   html+=`<section><h2>Local server</h2>
    <p>Edits stay in this browser until you save a disk revision. ${link?'Linked to '+esc(link.id.slice(0,8))+' · v'+link.revision:'The first save creates a separate project.'}</p>
    <div class=row>${btn('diskSave',link?'Save revision':'Save to disk','','primary')}${link?btn('diskFork','Save as new project'):''}</div>
-   ${btn('providers','Provider settings')}
    <p>Disk saves upload each new image once and keep it as a separate file. No provider requests are made.</p></section>`
   const pending=pendingDisk(p)
   if(pending)html+=`<section><h2>Published disk copy</h2><p>${pending.external?'Browser changes kept separately.':'Verification pending in Library.'} ${esc(pending.id)}</p>${btn('diskOpen','Reopen published copy',pending.id)}</section>`
@@ -1049,9 +1053,11 @@ function draw(){
    <h2>External changes</h2>${btn('scanChanges','Check for changes')}<div id=externalReview></div></section>
    <section><h2>Disk storage</h2><p>Revisions and image files kept for this project on the server.</p>${btn('diskStorage','Check disk storage')}<div id=diskStorage></div></section>`
  }
+ if(view==='Settings')html+=`<section><h2>Appearance</h2>${themeChoice()}<p>Saved in this browser.</p></section>`
  $('main').innerHTML=html
  if(view==='Reader')reading.connect(p,photo)
- if(view==='Assistant')assistant.mount(p,diskLink(),api,btn,esc)
+ if(view==='Assistant')assistant.mount(p,diskLink(),api,btn,esc,settings,async()=>{await refreshSettings();draw()})
+ if(view==='Settings'&&server)mountProviders($('#providerSettings'),api,refreshSettings).catch(e=>toast(e.message))
  showRestoreReport()
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
  restoreReferenceForms(keptForms)
@@ -1862,6 +1868,7 @@ async function chatAction(action,id,blob){
 async function act(action,id,blob){
  if(['openRefChat','openChapterChat','openFrameChat'].includes(action)){
   if(!discard())return
+  if(server)await refreshSettings()
   view='Assistant';draw()
   const box=$('#assistant')
   if(!box)return
@@ -1879,10 +1886,9 @@ async function act(action,id,blob){
   action='choose'
   id=String(idx+id)
  }
- if(action==='providers'){
-  await showProviders(api)
-  await refreshSettings()
-  if(p&&view==='Settings')draw()
+ if(action==='providers'||action==='connect'){
+  if(action==='connect')focusConnection(id)
+  view='Settings';draw();scrollTo(0,0)
   return
  }
  if(action==='engine'&&p&&view==='Story'&&settings){
@@ -2128,7 +2134,10 @@ async function act(action,id,blob){
  }else{
   if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
-  if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id}
+  if(action==='go'&&view==='Settings'&&id!=='Settings'&&unsaved()&&!confirm('Discard unsaved provider settings?'))return
+  if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id
+   // Pick up connection and profile changes made in Settings or another tab.
+   if(id==='Assistant'&&server)await refreshSettings()}
   if(action==='open'){
   p=books.find(b=>b.key===id);if(server)watchBatches(p.key);view='Reader';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'
   const snap=q=>JSON.stringify([q.assets,(q.frames||[]).map(f=>f.inputs),(q.storyboard?.retired||[]).map(r=>r?.frame?.inputs),(q.production?.records||[]).map(r=>r?.reference)])

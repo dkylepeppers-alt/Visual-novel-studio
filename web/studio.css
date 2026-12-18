@@ -27,7 +27,7 @@ header,nav{background:var(--bar);color:white;padding:8px var(--inset);z-index:4}
 header{position:sticky;top:0}
 header strong{letter-spacing:-.5px;font-size:clamp(15px,4vw,20px);line-height:1.1}
 header button,header select{background:#2a423b;color:#f4f7ef;border:none;font-size:14px;padding:8px 11px}
-#theme{width:auto;flex:none;margin-left:auto;color-scheme:dark}
+#more{margin-left:auto}
 #more{flex:none}
 #tools{position:absolute;right:var(--inset);top:100%;width:min(92%,340px);display:grid;grid-template-columns:1fr 1fr;gap:7px;
  background:var(--bar);padding:12px;border-radius:0 0 16px 16px;box-shadow:0 14px 38px #0003;max-height:65dvh;overflow:auto}
@@ -113,22 +113,18 @@ body:has(dialog[open]){overflow:hidden}
  .row{gap:6px}
  .row button,.row .file{padding:9px 10px;font-size:14px}
 }
-#providers{background:var(--paper);color:var(--ink);max-width:730px;padding:12px 4% max(12px,env(safe-area-inset-bottom));height:min(100dvh,930px)}
-#providers::backdrop{background:#081916bb}
-#providers h2,#providers h3{margin:0}
-#providers button{font-size:14px;padding:8px}
-#providers [aria-pressed=true]{background:var(--accent);color:var(--paper)}
-#providers input[type=checkbox]{width:22px;vertical-align:middle;accent-color:var(--accent)}
-#providers p,#providers pre{font-size:14px;color:var(--muted);white-space:pre-wrap}
-#providers pre{max-height:32dvh;overflow:auto}
-.prefBar,.prefTabs,.prefFooter{display:flex;justify-content:space-between;align-items:center;gap:4px}
-.prefTabs button{flex:auto}
-.prefScroll{flex:1;overflow:auto;overscroll-behavior:contain;padding:4px}
+#providerSettings h3,#providerSettings h4{margin:8px 0 4px}
+#providerSettings input[type=checkbox]{width:22px;vertical-align:middle;accent-color:var(--accent)}
+#providerSettings p,#providerSettings pre{font-size:14px;color:var(--muted);white-space:pre-wrap}
+#providerSettings pre{max-height:32dvh;overflow:auto}
+details.connection{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:8px 0}
+details.connection summary small{color:var(--muted);margin-left:6px}
+details.connection [data-profile]+[data-profile]{border-top:1px solid var(--line);margin-top:8px}
 .prefPair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.prefFooter{border-top:1px solid var(--line);padding-top:10px;font-size:14px}
+.prefFooter{position:sticky;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--paper);border-top:1px solid var(--line);padding:10px 0;font-size:14px;z-index:2}
 .prefFooter button{flex:none}
-body:has(#providers[open]){overflow:hidden}
-@media(max-width:365px){#providers .prefTabs button{font-size:12px;padding:6px}}
+@media(max-width:950px){body:has(nav:not([hidden])) .prefFooter{bottom:calc(66px + env(safe-area-inset-bottom))}}
+#chatProfile{display:grid;gap:6px}
 .refrow summary{display:flex;gap:10px;align-items:center}
 .refrow .thumb{flex:none;width:64px}
 .refrow .thumb .shot,.refrow .thumb .empty{width:64px;height:64px;aspect-ratio:1}

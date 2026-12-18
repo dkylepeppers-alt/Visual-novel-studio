@@ -19,18 +19,20 @@ export function tools(view,button){
 }
 
 const dialog=document.querySelector('#preview')
-const theme=document.querySelector('#theme')
 const more=document.querySelector('#more')
 const menu=document.querySelector('#tools')
-function setTheme(value){
- document.documentElement.dataset.theme=value
- theme.value=value
+const themes={system:'Auto',light:'Light',dark:'Dark'}
+const theme=()=>localStorage.getItem('studio.theme')||'system'
+document.documentElement.dataset.theme=theme()
+// Settings → Appearance. Browser-local, never part of a project.
+export function themeChoice(){
+ return `<label>Color theme<select id=theme>${Object.entries(themes).map(([v,t])=>`<option value="${v}" ${v===theme()?'selected':''}>${t}</option>`).join('')}</select></label>`
 }
-setTheme(localStorage.getItem('studio.theme')||'system')
-theme.onchange=()=>{
- setTheme(theme.value)
- localStorage.setItem('studio.theme',theme.value)
-}
+document.addEventListener('change',e=>{
+ if(e.target.id!=='theme')return
+ document.documentElement.dataset.theme=e.target.value
+ localStorage.setItem('studio.theme',e.target.value)
+})
 export function closeTools(){
  more.setAttribute('aria-expanded','false')
  menu.hidden=true

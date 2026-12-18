@@ -1,5 +1,6 @@
 // Phase 4 planner screen. Markup only. studio.js runs the actions and storyboard.js does the planning.
 import * as S from './storyboard.js'
+import {providerLabel} from './providers.js'
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
 const plural=(n,word)=>n+' '+word+(n===1?'':'s')
@@ -61,7 +62,7 @@ function manual(p,state){
 
 function suggest(settings,connected,instruction){
  return `<details id=planSuggest><summary>Suggest beats</summary>
- <p>Opening, previewing and applying a plan make no provider calls. This action sends the passages in this scope and your instruction to ${esc(settings?settings.defaults.analysis.provider+' · '+(settings.defaults.analysis.model||'default'):'the analysis profile')}.
+ <p>Opening, previewing and applying a plan make no provider calls. This action sends the passages in this scope and your instruction to ${esc(settings?providerLabel(settings.defaults.assistant.provider)+' · '+(settings.defaults.assistant.model||'default'):'the Assistant model')}.
  Results arrive in Story → Analysis as a production draft. Preview and commit it, then preview this plan again.</p>
  <label>Instruction · optional<textarea id=planInstruction maxlength=1200 placeholder="For example: fewer frames during the dinner conversation">${esc(instruction)}</textarea></label>
  ${connected&&settings?btn('planSuggest','Suggest beats'):'<p>Open the local server link to suggest beats.</p>'}</details>`

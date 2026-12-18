@@ -9,7 +9,7 @@ from typing import Literal
 
 import studio_inference as inference
 import studio_skill
-from studio_settings import Strict
+from studio_settings import Strict, VISION
 
 
 class Target(Strict):
@@ -35,9 +35,7 @@ def catalog():
 
 
 def vision(profile):
-    return profile.provider not in inference.COMMANDS and bool(re.search(
-        r"(?:^|/)(?:gpt-4o|gpt-4\.1|gpt-5|o[34]|claude-(?:3|sonnet|opus|haiku)|gemini-[23]|grok-(?:[24]|vision)|qwen[^/]*-vl)(?:[.:-]|$)",
-        profile.model.strip(), re.I))
+    return profile.provider not in inference.COMMANDS and bool(re.search(VISION, profile.model.strip(), re.I))
 
 
 def raster(store, key, digest):
@@ -54,7 +52,7 @@ def raster(store, key, digest):
 
 def pictures(store, key, selected, refs, turn, profile):
     if turn.images and not vision(profile):
-        raise HTTPException(422, "Choose a vision-capable analysis model or clear image access.")
+        raise HTTPException(422, "Choose a vision-capable Assistant model or clear image access.")
     result = []
     for item in turn.images:
         owner = (refs if item.task == "references" else selected).get(item.id)

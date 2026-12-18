@@ -23,6 +23,7 @@ with sync_playwright() as pw:
     click('Try demo')
     expect(t.locator('article')).to_have_count(3)
     expect(t.locator('.strip img')).to_have_count(3)
+    click('Settings')
     t.select_option('#theme','dark')
     assert t.evaluate("getComputedStyle(document.documentElement).colorScheme") == 'dark'
     click('Reader')
@@ -131,7 +132,7 @@ with sync_playwright() as pw:
     t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
     c.set_offline(True)
     t.reload()
-    expect(t.locator('#theme')).to_have_value('dark')
+    assert t.evaluate("document.documentElement.dataset.theme") == 'dark'
     click('Open story')
     click('Library')
     click('New story')

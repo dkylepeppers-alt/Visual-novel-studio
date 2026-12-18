@@ -1,17 +1,18 @@
 import {assertCurrent} from './references.js'
 import * as R from './references.js'
 import * as SC from './scenes.js'
+import {taskProfile,providerLabel} from './providers.js'
 const $=s=>document.querySelector(s)
 const active=new Set()
 const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const label={analysis:'Analyze manuscript',prompts:'Draft prompt',references:'Generate reference',scenes:'Generate scene'}
 
 export function generateButton(task,settings,frame){
- const profile=task==='scenes'&&frame?SC.renderProfile(settings,frame):settings?.defaults[task]
+ const profile=task==='scenes'&&frame?SC.renderProfile(settings,frame):taskProfile(settings,task)
  if(!profile)return ''
  const endpoint=settings.profiles[profile.provider]?.base
  return `<div class=generate><button class=primary data-act=generate data-id="${task}">${label[task]}</button>
- <span>${esc(profile.provider)} · ${esc(profile.model||'default')} ${profile.provider.startsWith('custom')?esc(endpoint):''}</span></div>`
+ <span>${esc(['analysis','prompts'].includes(task)?providerLabel(profile.provider):profile.provider)} · ${esc(profile.model||'default')} ${profile.provider.startsWith('custom')?esc(endpoint):''}</span></div>`
 }
 
 // Phase 6. Draft prompt and Rewrite send the brief, bindings and passage to the text profile.
