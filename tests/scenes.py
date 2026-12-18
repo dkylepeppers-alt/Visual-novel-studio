@@ -190,6 +190,66 @@ def scene(text, slot_color="red", **extra):
     return data
 
 
+def recovery():
+    """Simulate a stopped process at receipt, dispatch, poll and publication boundaries."""
+    import sqlite3
+    with tempfile.TemporaryDirectory() as home, adapter() as (endpoint, calls, state), patch.object(studio_inference, "POLL", 0):
+        with backend.running(home) as base:
+            generation.configure(base, endpoint)
+            saved = job(base, target="saved", text="Room")
+            assert saved["submitted"] <= saved["finished"]
+            lost = job(base, target="lost", text="ERROR")
+            assert lost["state"] == "unknown"
+            with patch.object(studio_inference, "image_data", side_effect=ValueError()):
+                invalid = job(base, target="validation", text="Room")
+            assert invalid["state"] == "recoverable" and invalid["local_result"]
+            original = studio_server.Projects.write
+            def fail_publish(store, path, content):
+                if path.suffix == ".json" and path.parent.name == "results":
+                    raise OSError("synthetic storage failure")
+                original(store, path, content)
+            with patch.object(studio_server.Projects, "write", fail_publish):
+                storage = job(base, target="storage", text="Room")
+            assert storage["state"] == "recoverable" and storage["local_result"]
+            pending = job(base, target="poll", text="POLL")
+        with sqlite3.connect(Path(home) / "studio.sqlite3") as db:
+            db.execute("UPDATE jobs SET state='running',finished=NULL")
+            db.execute("UPDATE jobs SET cost=NULL WHERE target='poll'")
+            (Path(home) / "results" / (pending["id"] + ".json")).unlink()
+            db.execute("""INSERT INTO jobs(id,project,target,task,state,created)
+                          VALUES('unsent','fixture','unsent','references','running',1)""")
+            db.executemany("""INSERT INTO jobs(id,project,target,task,state,created,cost,provider,model)
+                VALUES(?, 'fixture','other','references','complete',9999999999,'0.000002','fake','test')""",
+                [(str(uuid4()),) for _ in range(101)])
+        sent = len(calls)
+        with backend.running(home) as base:
+            url = base + "/api/jobs/"
+            read = lambda key: json.loads(backend.call(url + key))
+            assert read("unsent")["state"] == "failed"
+            assert read(saved["id"])["image"] == saved["image"]
+            assert read(lost["id"])["state"] == "unknown"
+            assert read(pending["id"])["state"] == "interrupted"
+            assert len(json.loads(backend.call(base + "/api/jobs?project=fixture"))) == 104
+            totals = read("costs?project=fixture")
+            assert totals["reported"] == "0.120202" and read("costs?project=other")["reported"] is None
+            for item in (lost, invalid, pending):
+                job(base, 409, target=item["target"], text="Duplicate")
+            backend.call(url + lost["id"] + "/check/charged", method="POST")
+            backend.call(url + lost["id"] + "/check/ended-uncharged", status=409, method="POST")
+            assert read(lost["id"])["checked"]["disposition"] == "charged"
+            job(base, 409, target="lost", text="Duplicate")
+            backend.call(url + invalid["id"] + "/resume", status=202, method="POST")
+            assert wait(base, invalid["id"])["state"] == "complete"
+            backend.call(url + invalid["id"] + "/resume", status=422, method="POST")
+            backend.call(url + storage["id"] + "/resume", status=202, method="POST")
+            assert wait(base, storage["id"])["state"] == "complete"
+            assert len(calls) == sent
+            backend.call(url + pending["id"] + "/resume", status=202, method="POST")
+            assert wait(base, pending["id"])["state"] == "complete"
+            assert [c[0] for c in calls[sent:]] == ["GET"]
+    print("PASS crash recovery, duplicate protection, manual checks, local bytes and full-history costs")
+
+
 def server():
     fast = SimpleNamespace(sleep=lambda s: None, time=time.time)
     with tempfile.TemporaryDirectory() as home, adapter() as (endpoint, calls, state):
@@ -222,7 +282,7 @@ def server():
             assert polled["state"] == "complete" and polled["remote"] == "t-poll" and polled["cost"] == "0.03"
             # Polling fails after the task exists. Resume polls the same task and never submits again.
             down = job(base, target="F003", **scene("@image1 DOWN"))
-            assert down["state"] == "failed" and down["remote"] == "t-down" and down["cost"] == "0.02"
+            assert down["state"] == "recoverable" and down["remote"] == "t-down" and down["cost"] == "0.02"
             sent = len(posts())
             # An ID alone cannot authorize polling another adapter.
             with sqlite3.connect(Path(home) / "studio.sqlite3") as db:
@@ -239,11 +299,13 @@ def server():
             backend.call(base + "/api/jobs/" + down["id"] + "/resume", status=202, method="POST")
             resumed = wait(base, down["id"])
             assert resumed["state"] == "complete" and len(posts()) == sent
-            # A task the provider reports failed is final: it does not block a merge and cannot be resumed.
+            # A terminal failure cannot resume. Missing billing information still needs a check.
             final = job(base, target="F003", **scene("@image1 FAIL"))
-            assert final["state"] == "failed" and final["remote"] == "t-fail" and final["terminal"] == "failed"
+            assert final["state"] == "unknown" and final["remote"] == "t-fail" and final["terminal"] == "failed"
             body = json.loads(backend.call(base + "/api/jobs/" + final["id"] + "/resume", status=422, method="POST"))
             assert "already ended" in body["detail"]
+            assert "Unresolved" in job(base, 409, target="F003", **scene("@image1 duplicate"))["detail"]
+            backend.call(base + "/api/jobs/" + final["id"] + "/check/ended-uncharged", method="POST")
             # OpenAI sends a fixed size. The job records it instead of a resolution that was not sent.
             image = {"data": [{"b64_json": base64.b64encode(RESULT).decode()}]}
             with patch.object(studio_inference, "call", return_value=image) as api:
@@ -252,7 +314,7 @@ def server():
             assert sized["detail"]["settings"]["size"] == "1536x1024" and "resolution" not in sized["detail"]["settings"]
             # An HTTP error fails the job with no task receipt.
             error = job(base, target="F004", **scene("@image1 ERROR"))
-            assert error["state"] == "failed" and error["remote"] is None and "HTTP 500" in error["error"]
+            assert error["state"] == "unknown" and error["remote"] is None and "HTTP 500" in error["error"]
             # Provider limits are refused before any request, never truncated or approximated.
             sent = len(calls)
             body = job(base, 422, **scene("@image1 wide", render=dict(provider="openai", model="image-test", aspect="16:9")))
@@ -542,5 +604,6 @@ def browser():
 
 if __name__ == "__main__":
     contract()
+    recovery()
     server()
     browser()

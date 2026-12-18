@@ -1414,6 +1414,12 @@ async function act(action,id,blob){
   await save(copy)
   return
  }
+ if(action==='charged'||action==='ended-uncharged'){
+  await api('jobs/'+id+'/check/'+action,'POST')
+  await receipts(api,p,btn)
+  toast(action==='charged'?'Charge recorded. New generation stays blocked.':'Check recorded. You can generate again.')
+  return
+ }
  if(action==='resume'){
   await api('jobs/'+id+'/resume','POST')
   toast('Resuming the existing task.')

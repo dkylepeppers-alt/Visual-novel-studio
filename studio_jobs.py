@@ -1,4 +1,5 @@
 """Durable receipts for one-tap requests. Only status checks may be retried."""
+from decimal import Decimal, localcontext
 from contextlib import closing, contextmanager
 import base64
 import hashlib
@@ -14,7 +15,7 @@ from pydantic import Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from studio_settings import ASPECTS, Strict
-from studio_inference import (GAZE, OPENAI_SIZE, TerminalTask, check_limits, custom_result, effective, estimate, image_result,
+from studio_inference import (GAZE, OPENAI_SIZE, TerminalTask, check_limits, custom_result, effective, estimate, image_data, image_result,
                               options_of, require, spicy_result, text_result)
 
 
@@ -132,7 +133,86 @@ class Jobs:
                                (outcome, "Provider task "+outcome+"."))
             db.execute("""CREATE TABLE IF NOT EXISTS holds(
                 token TEXT PRIMARY KEY, project TEXT, targets TEXT, created INTEGER)""")
-            db.execute("UPDATE jobs SET state='interrupted' WHERE state='running'")
+            columns={r[1] for r in db.execute("PRAGMA table_info(jobs)")}
+            for name,kind in (("submitted","INTEGER"),("finished","INTEGER"),("checked","TEXT")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+            db.execute("CREATE INDEX IF NOT EXISTS jobs_target ON jobs(project,task,target,state)")
+            # Legacy failures have no durable send marker. Treat them conservatively once.
+            states=("running","failed","interrupted") if "submitted" not in columns else ("running",)
+            for row in db.execute("SELECT * FROM jobs WHERE state IN ("+",".join("?"*len(states))+")",states).fetchall():
+                if row["task"] not in ("references","scenes"):
+                    if row["state"]=="running":
+                        db.execute("UPDATE jobs SET state='interrupted' WHERE id=?",(row["id"],))
+                    continue
+                if self.restore(db,row):
+                    continue
+                sent="submitted" not in columns or row["submitted"] is not None or row["remote"]
+                state=self.outcome(row,row["terminal"]) if sent else "failed"
+                db.execute("UPDATE jobs SET state=?,error=COALESCE(error,?) WHERE id=?",
+                           (state,"Check provider records." if sent else "Stopped before submission.",row["id"]))
+
+    def pending(self,key):
+        return self.output(key).with_suffix(".pending")
+
+    def outcome(self,row,terminal):
+        if self.pending(row["id"]).is_file():
+            return "recoverable"
+        if row["checked"] and json.loads(row["checked"])["disposition"]=="charged":
+            return "recoverable"
+        if row["cost"] and Decimal(row["cost"])>0:
+            return "recoverable"
+        if not terminal and row["remote"] and row["provider"] in ("spicy","custom_image"):
+            return "interrupted"
+        return "unknown"
+
+    def restore(self,db,row):
+        # A crash can occur between atomic replacement of the result and SQLite commit.
+        try:
+            result=json.loads(self.output(row["id"]).read_bytes())
+            if not isinstance(result,dict) or not isinstance(result.get("image"),str):
+                return False
+            image=result["image"]
+            if image_data(base64.b64decode(image.split(",",1)[1],validate=True))!=image:
+                return False
+        except Exception:
+            return False
+        db.execute("""UPDATE jobs SET state='complete',error=NULL,cost=COALESCE(?,cost),
+                      finished=? WHERE id=?""",(result.get("cost"),int(time.time()),row["id"]))
+        return True
+
+    def reconcile(self,key,decision):
+        with self.db() as db:
+            row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
+            if not row or row["task"] not in ("references","scenes") or row["state"] not in ("unknown","interrupted"):
+                raise HTTPException(409,"Refresh Queue to check the current outcome.")
+            now=int(time.time())
+            charged=decision=="charged"
+            evidence=dict(source="user",time=now,terminal=not charged,disposition=decision)
+            state="recoverable" if charged else "failed"
+            db.execute("""UPDATE jobs SET state=?,checked=?,finished=?,error=?,terminal=COALESCE(terminal,?) WHERE id=?""",
+                       (state,json.dumps(evidence),None if charged else now,
+                        "Charge confirmed." if charged else "Confirmed ended without charge.",None if charged else "ended-uncharged",key))
+            return {"state":state}
+
+    def costs(self,project):
+        # Include receipts outside the recent history window. Avoid binary floating-point rounding.
+        with self.db() as db, localcontext() as ctx:
+            ctx.prec=96
+            groups={}
+            for row in db.execute("SELECT provider,model,cost FROM jobs WHERE project=?",(project,)):
+                key=row["provider"],row["model"]
+                group=groups.setdefault(key,dict(provider=key[0],model=key[1],reported=Decimal(0),missing=0,count=0))
+                group["count"]+=1
+                if row["cost"] is None:
+                    group["missing"]+=1
+                else:
+                    group["reported"]+=Decimal(row["cost"])
+            total=sum((g["reported"] for g in groups.values()),Decimal(0))
+            for g in groups.values():
+                g["reported"]=format(g["reported"].normalize(),"f") if g["count"]>g["missing"] else None
+            return dict(models=list(groups.values()),reported=format(total.normalize(),"f") if any(
+                g["reported"] is not None for g in groups.values()) else None)
 
     @contextmanager
     def db(self):
@@ -144,17 +224,22 @@ class Jobs:
     def output(self,key):
         return self.store.home/"results"/(key+".json")
 
-    @staticmethod
-    def row(row):
+    def row(self,row):
         data=dict(row)
+        if data["state"]=="recoverable":
+            data["local_result"]=self.pending(row["id"]).is_file()
         data["detail"]=json.loads(data["detail"]) if data.get("detail") else None
+        data["checked"]=json.loads(data["checked"]) if data.get("checked") else None
         return data
 
     def list(self,project,task=None):
         with self.db() as db:
             return [self.row(row) for row in db.execute(
-                """SELECT * FROM jobs WHERE project=? AND (? IS NULL OR task=?)
-                   ORDER BY created DESC,rowid DESC LIMIT 100""",(project,task,task))]
+                """WITH recent AS (SELECT id FROM jobs WHERE project=? AND (? IS NULL OR task=?)
+                       ORDER BY created DESC,rowid DESC LIMIT 100)
+                   SELECT * FROM jobs WHERE project=? AND (? IS NULL OR task=?)
+                   AND (id IN recent OR state IN ('unknown','recoverable','interrupted','running'))
+                   ORDER BY created DESC,rowid DESC""",(project,task,task,project,task,task))]
 
     @staticmethod
     def held(db,project,target):
@@ -214,6 +299,11 @@ class Jobs:
             profile=effective(settings,job) if job.task in ("references","scenes") else getattr(settings.defaults,job.task)
             if db.execute("SELECT 1 FROM jobs WHERE id=?",(job.id,)).fetchone():
                 raise HTTPException(409,"This request already has a receipt. Check Generation history.")
+            if job.task in ("references","scenes") and db.execute(
+                    """SELECT 1 FROM jobs WHERE project=? AND task=? AND target=?
+                       AND state IN ('queued','paused','unknown','interrupted','recoverable')""",
+                    (job.project,job.task,job.target)).fetchone():
+                raise HTTPException(409,"Unresolved image request. Check Queue before generating again.")
             if db.execute("SELECT 1 FROM jobs WHERE project=? AND task=? AND target=? AND state='running'",
                           (job.project,job.task,job.target)).fetchone():
                 raise HTTPException(409,"Already generating this item. Check Generation history.")
@@ -248,17 +338,22 @@ class Jobs:
         settings=self.prefs.read()
         with self.db() as db:
             row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
-            require(row and row["state"] in ("interrupted","failed") and row["remote"] and row["provider"] in ("spicy","custom_image"),
+            require(row and row["state"] in ("interrupted","recoverable","unknown") and
+                    row["task"] in ("scenes","references"),"No resumable provider receipt.")
+            local=self.pending(key).is_file()
+            poll=row["remote"] and row["provider"] in ("spicy","custom_image") and not row["terminal"]
+            require(local or row["remote"] and row["provider"] in ("spicy","custom_image"),
                     "No resumable provider receipt.")
-            require(not row["terminal"], "Provider task already ended.")
-            if row["provider"]=="custom_image":
+            require(local or not row["terminal"], "Provider task already ended.")
+            if poll and row["provider"]=="custom_image":
                 endpoint=hashlib.sha256(settings.endpoints["custom_image"].encode()).hexdigest()
-                require(json.loads(row["detail"] or "{}").get("endpoint_hash")==endpoint,
+                poll=json.loads(row["detail"] or "{}").get("endpoint_hash")==endpoint
+                require(local or poll,
                         "Cannot verify the original custom image endpoint. Check the receipt and settings.")
             self.held(db,row["project"],row["target"])
             self.capacity(db,settings)
             db.execute("UPDATE jobs SET state='running',session=?,error=NULL WHERE id=?",(self.session,key))
-        background.add_task(self.perform,settings,key,None,row["remote"],row["provider"])
+        background.add_task(self.perform,settings,key,None,row["remote"] if poll else None,row["provider"])
         return {"id":key}
 
     def perform(self,settings,key,job,remote=None,provider="spicy"):
@@ -266,17 +361,30 @@ class Jobs:
         def note(field,value):
             # Persist task receipts and reported costs as soon as the provider returns them,
             # so a later download, validation or storage failure keeps them in Queue.
-            if field not in ("remote","cost") or noted.get(field)==value:
+            if field=="download":
+                self.store.write(self.pending(key),value)
                 return
+            if field not in ("remote","cost","submitted") or noted.get(field)==value:
+                return
+            if field=="submitted":
+                value=int(time.time())
             noted[field]=value
             with self.db() as db:
                 db.execute(f"UPDATE jobs SET {field}=? WHERE id=?",(value,key))
         try:
-            if remote:
+            result=None
+            if job is None and self.pending(key).is_file():
+                try:
+                    result=dict(image=image_data(self.pending(key).read_bytes()))
+                except Exception:
+                    if not remote:
+                        raise
+            if result is None and job is None:
+                require(remote,"No saved result is available.")
                 result=(custom_result if provider=="custom_image" else spicy_result)(settings,remote,note)
-            elif job.task in ("analysis","prompts"):
+            elif job and job.task in ("analysis","prompts"):
                 result=text_result(settings,job,note)
-            else:
+            elif job:
                 result=image_result(settings,job,note)
             if result.get("cost") is None:
                 # A cost reported by task creation or an earlier poll stays with the saved result.
@@ -287,17 +395,28 @@ class Jobs:
                     if db.execute("SELECT state FROM jobs WHERE id=?",(key,)).fetchone()[0]!="running":
                         return
                     self.store.write(self.output(key),json.dumps(result).encode())
-                    db.execute("UPDATE jobs SET state='complete',cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
+                    db.execute("UPDATE jobs SET state='complete',finished=strftime('%s','now'),cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
                 return
             self.store.write(self.output(key),json.dumps(result).encode())
             with self.db() as db:
-                db.execute("UPDATE jobs SET state='complete',cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
+                db.execute("UPDATE jobs SET state='complete',finished=strftime('%s','now'),cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
+            if job is None or job.task in ("references","scenes"):
+                self.pending(key).unlink(missing_ok=True)
         except Exception as exc:
             # Never expose upstream bodies, subprocess logs, credentials or prompts.
             error=exc.detail if isinstance(exc,HTTPException) else "Generation interrupted. Check provider records before resubmitting."
             with self.db() as db:
-                db.execute("UPDATE jobs SET state='failed',error=?,terminal=? WHERE id=? AND state='running'",
-                           (error,exc.outcome if isinstance(exc,TerminalTask) else None,key))
+                row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
+                terminal=exc.outcome if isinstance(exc,TerminalTask) else None
+                state="failed"
+                if row["task"] in ("scenes","references"):
+                    if self.restore(db,row):
+                        return
+                    if row["submitted"] is not None or row["remote"] or self.pending(key).is_file():
+                        state=self.outcome(row,terminal)
+                db.execute("""UPDATE jobs SET state=?,error=?,terminal=?,finished=?
+                              WHERE id=? AND state='running'""",
+                           (state,error,terminal,int(time.time()) if terminal or state=="failed" else None,key))
 
     def get(self,key):
         with self.db() as db:
@@ -351,6 +470,14 @@ def install_jobs(app,store,preferences,body):
     @app.delete("/api/jobs/hold/{token}")
     def release(token: str):
         return jobs.release(token)
+
+    @app.get("/api/jobs/costs")
+    def costs(project: str):
+        return jobs.costs(project)
+
+    @app.post("/api/jobs/{key}/check/{decision}")
+    def reconcile(key: str,decision: Literal["charged","ended-uncharged"]):
+        return jobs.reconcile(key,decision)
 
     @app.get("/api/jobs/{key}")
     def get_job(key: str):

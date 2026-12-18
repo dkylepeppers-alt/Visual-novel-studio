@@ -16,7 +16,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 1B | Delivered in [PR #19](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/19) | [Content-addressed media files](PHASE-1B.md), save reservations, collection, readable projections with external-edit detection and snapshot restore with media. Verified on main; Debian PRoot testing remains. |
 | 5 | Merged in [PR #21](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/21). Implemented in [PHASE-5.md](PHASE-5.md) | Reference takes, approved dependencies, locks and the phone workspace. The README checks pass on main at `037cdb2`. Debian PRoot testing remains before Phase 5 is marked delivered. |
 | 6 | Merged in [PR #22](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/22). Implemented in [PHASE-6.md](PHASE-6.md) | Scene editor panels, brief-driven prompts with provenance, rewrites, reference resolution with the previous frame, render settings and limits, structural edits and the custom image adapter. The README checks pass on main at `7c8e6aa`. Debian PRoot testing remains before Phase 6 is marked delivered. |
-| 7 | Started, planned in [PHASE-7.md](PHASE-7.md) | Persistent receipts, concurrency, cost reporting kept on failure and SpicyAPI resume. Batch scheduling, pausing, cancellation and reconciliation remain. |
+| 7 | Started, planned in [PHASE-7.md](PHASE-7.md) | Branch work adds recovery, image reconciliation and job cost totals. Durable batches and scheduling remain. |
 | 8 | Started, planned in [PHASE-8.md](PHASE-8.md) | Reader hides draft controls and frames without masters. Alternate takes in Reader, round-trip export checks and a reading copy remain. |
 | 9 | Planned in [PHASE-9.md](PHASE-9.md) | Library migration to disk, production directories and external edit reconciliation |
 | 10 | Planned in [PHASE-10.md](PHASE-10.md) | Scoped project assistant with previewed change sets |
@@ -152,7 +152,9 @@ Show passage, anchor, cast, location, wardrobe, expressions, framing, ordered re
 
 ## 7. Persistent queue and costs
 
-**Planned in [PHASE-7.md](PHASE-7.md).** One implementation PR. The section below keeps the original goals.
+**In progress on the [Phase 7](PHASE-7.md) branch.** One-tap image requests now keep dispatch and reconciliation records. Queue can recover private bytes or poll an existing task, blocks duplicate requests while billing is unresolved and sums reported costs by project and model. Polling after restart requires a user action. A charge without a saved result or a supported task ID retains its receipt only.
+
+Still open are batch selection, immutable input snapshots, stale-input checks, scheduling with shared capacity, pause and cancellation, automatic poll resumption, batch and estimate totals, and full acceptance testing.
 
 Validate references, submit on explicit user action, monitor, download, register a new take and await review. Support selected jobs, missing references or frames, pausing, resuming, cancellation of pending work, retries, ordering, concurrency and restart recovery. Reconcile uncertain submissions before retrying to prevent duplicate charges.
 

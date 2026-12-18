@@ -1,6 +1,6 @@
 # Phase 7 · Persistent queue and costs
 
-**Status — planned.** One implementation PR after [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#7-persistent-queue-and-costs) tracks delivery. This document defines proposed behavior.
+**Status — in progress on a draft branch.** One implementation PR after [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#7-persistent-queue-and-costs) tracks delivery. This document defines the full target. The draft covers one-tap image recovery, manual checks, duplicate prevention and reported job totals. Batch controls, durable scheduling, automatic polling after restart and estimate aggregation remain open.
 
 A writer should be able to select many frames or references, submit them together with one deliberate tap, leave the app, and come back to completed takes, clear failures and an honest record of what was charged. Studio must never pay twice for the same image because of a crash or a lost connection.
 

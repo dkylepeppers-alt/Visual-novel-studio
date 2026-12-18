@@ -71,7 +71,7 @@ def transfer(url, method="GET", payload=None, headers=None, external=False):
         connection.close()
 
 
-def call(settings, name, path, payload=None, idem=None, multipart=None):
+def call(settings, name, path, payload=None, idem=None, multipart=None, *, submission=None):
     base,key,_ = settings.credentials(name)
     require(base and (key or name.startswith("custom_")), "Configure this provider before generating.")
     headers = {"Accept":"application/json"}
@@ -91,6 +91,8 @@ def call(settings, name, path, payload=None, idem=None, multipart=None):
     # A leading slash addresses the provider origin, e.g. SpicyAPI's OpenAI-compatible /v1 next to /api/v1.
     parts = urlsplit(base)
     url = f"{parts.scheme}://{parts.netloc}{path}" if path.startswith("/") else base+"/"+path
+    if submission:
+        submission("submitted",True)
     result = json.loads(transfer(url,"POST" if data is not None else "GET",data,headers))
     return result.get("data",result) if name=="spicy" and not path.startswith("/") else result
 
@@ -290,7 +292,7 @@ def spicy_result(settings,task_id,note=None):
         check_outcome(record["state"])
         assets=(record.get("output") or {}).get("assets") or []
         if record["state"]=="succeeded" and assets and not assets[0].get("pending"):
-            return dict(image=image_data(transfer(assets[0]["url"],external=True)),cost=reported)
+            return dict(image=downloaded(transfer(assets[0]["url"],external=True),note),cost=reported)
         time.sleep(POLL)
     raise HTTPException(504,"Still waiting for the image. Resume this task without submitting again.")
 
@@ -349,10 +351,17 @@ def check_limits(settings,job):
     require(tags==set(range(1,len(job.references)+1)),"Match @image tags to the bound reference slots.")
 
 
-def image_from(result):
+def downloaded(raw,note):
+    # Keep bytes in private storage before validation and final result publication.
+    if note:
+        note("download",raw)
+    return image_data(raw)
+
+
+def image_from(result,note=None):
     item=result["data"][0]
     raw=base64.b64decode(item["b64_json"],validate=True) if item.get("b64_json") else transfer(item["url"],external=True)
-    return image_data(raw)
+    return downloaded(raw,note)
 
 
 def custom_result(settings,task_id,note=None):
@@ -371,7 +380,7 @@ def custom_result(settings,task_id,note=None):
         state=record.get("status")
         check_outcome(state)
         if state=="succeeded" and record.get("data"):
-            return dict(image=image_from(record),cost=reported)
+            return dict(image=image_from(record,note),cost=reported)
         time.sleep(POLL)
     raise HTTPException(504,"Still waiting for the image. Resume this task without submitting again.")
 
@@ -383,7 +392,7 @@ def custom_image(settings,profile,prompt,refs,options,note=None):
         body["input_references"]=[url for _,url in refs]
     if options:
         body["options"]=options
-    result=call(settings,"custom_image","images/generations",body)
+    result=call(settings,"custom_image","images/generations",body,submission=note)
     reported=cost(result,note)
     task=result.get("task_id") if isinstance(result,dict) else None
     if task is not None:
@@ -391,7 +400,7 @@ def custom_image(settings,profile,prompt,refs,options,note=None):
         if note:
             note("remote",task)
         return custom_result(settings,task,note)
-    return dict(image=image_from(result),cost=reported)
+    return dict(image=image_from(result,note),cost=reported)
 
 
 def spicy_fields(settings,profile,prompt,refs,options):
@@ -434,7 +443,7 @@ def image_result(settings,job,note=None):
         return custom_image(settings,profile,prompt,refs,options,note)
     if name=="spicy":
         fields=spicy_fields(settings,profile,prompt,refs,options)
-        task=call(settings,name,"jobs/createTask",dict(model=model,input=fields),"studio-"+job.id)
+        task=call(settings,name,"jobs/createTask",dict(model=model,input=fields),"studio-"+job.id,submission=note)
         cost(task,note)
         task_id=task["taskId"]
         require(isinstance(task_id,str) and task_id,"No task receipt from provider.")
@@ -463,6 +472,6 @@ def image_result(settings,job,note=None):
         body.update(aspect_ratio=profile.aspect,resolution=profile.resolution)
         if refs:
             body["input_references"]=[url for _,url in refs]
-    result=call(settings,name,path,body,multipart=files)
+    result=call(settings,name,path,body,multipart=files,submission=note)
     reported=cost(result,note)
-    return dict(image=image_from(result),cost=reported)
+    return dict(image=image_from(result,note),cost=reported)

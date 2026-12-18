@@ -99,10 +99,30 @@ export async function monitor(api,id,ready,toast){
 
 export async function receipts(api,project,button){
  const box=$('#jobList')
- const jobs=await (await api('jobs?project='+encodeURIComponent(project.key))).json()
+ const query='?project='+encodeURIComponent(project.key)
+ const [jobs,costs]=await Promise.all(['jobs','jobs/costs'].map(async path=>(await api(path+query)).json()))
  if(!box.isConnected)return
- box.innerHTML=jobs.map(j=>`<article><small>${esc(j.state)} · ${esc(j.provider)} · ${esc(new Date(j.created*1000).toLocaleString())}</small>
- <b>${label[j.task]} · ${esc(j.target||'Story')}</b><p>${esc(j.model||'default')} · ${j.cost==null?'Cost not reported':'Reported cost $'+esc(j.cost)}</p>
- ${j.remote?'<p>Task '+esc(j.remote)+'</p>':''}${esc(j.error)}
- <div class=row>${j.task==='analysis'&&j.state==='running'?button('cancelAnalysis','Cancel analysis',j.id):j.state==='complete'?button('retrieve','Open result',j.id):j.remote&&!j.terminal&&j.state!=='running'?button('resume','Resume download',j.id):''}</div></article>`).join('')||'No requests in this project.'
+ const money=value=>value==null?'Cost not reported':'$'+esc(value)
+ const date=t=>esc(new Date(t*1000).toLocaleString())
+ const summary=costs.models.length?`<details><summary>Project jobs · ${costs.reported==null?'Cost not reported':money(costs.reported)+' reported'}</summary>
+ ${costs.models.map(m=>`<p>${esc(m.provider)} · ${esc(m.model||'default')} · ${money(m.reported)}
+ ${m.missing?' · Cost not reported for '+m.missing+' of '+m.count:''}</p>`).join('')}</details>`:''
+ function actions(j){
+  if(j.task==='analysis'&&j.state==='running')return button('cancelAnalysis','Cancel analysis',j.id)
+  if(j.state==='complete')return button('retrieve','Open result',j.id)
+  if(!['scenes','references'].includes(j.task)||!['unknown','interrupted','recoverable'].includes(j.state))return ''
+  const poll=j.remote&&!j.terminal&&['custom_image','spicy'].includes(j.provider)
+  return (poll||j.local_result?button('resume',j.state==='recoverable'?'Recover result':'Check provider',j.id):'')+
+   (j.state==='recoverable'?'':`<details><summary>Record provider check</summary>
+    <p>Check your provider account first. An active task can still incur a charge.</p>
+    ${button('charged','I checked: charged',j.id)}
+    ${button('ended-uncharged','I checked: ended without charge',j.id)}</details>`)
+ }
+ box.innerHTML=summary+(jobs.map(j=>`<article><small>${esc(j.state)} · ${esc(j.provider)} · ${date(j.created)}</small>
+ <b>${label[j.task]} · ${esc(j.target||'Story')}</b><p>${esc(j.model||'default')} · ${money(j.cost)}</p>
+ ${j.remote?'<p>Task '+esc(j.remote)+'</p>':''}
+ ${j.submitted?'<small>Submitted '+date(j.submitted)+'</small>':''}
+ ${j.finished?'<small> Finished '+date(j.finished)+'</small>':''}
+ ${j.checked?'<p>Checked '+date(j.checked.time)+' · '+esc(j.checked.disposition)+'</p>':''}
+ ${esc(j.error)}<div class=row>${actions(j)}</div></article>`).join('')||'No requests in this project.')
 }

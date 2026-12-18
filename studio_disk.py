@@ -341,7 +341,7 @@ def build(store, key, raw, data, db):
         if not SAFE.match(job["id"]):
             continue
         receipt = {k: v for k, v in job.items() if k not in ("session",)}
-        for field in ("profile", "inputs", "detail"):
+        for field in ("profile", "inputs", "detail", "checked"):
             receipt[field] = json.loads(receipt[field]) if receipt.get(field) else None
         result = store.home / "results" / (job["id"] + ".json")
         if result.is_file():
