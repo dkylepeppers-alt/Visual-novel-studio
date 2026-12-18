@@ -4,6 +4,16 @@ A mobile-first workspace for turning a manuscript into an illustrated story. Rea
 
 **[Start here on Android](START-HERE.md)** · [Assistant entry point](AGENTS.md) · [Storage and rendering](TOOLS.md) · [Portable workflow](.agents/skills/visual-novel-illustrator/SKILL.md) · [Manuscript pre-processor](.agents/skills/manuscript-preprocessor/SKILL.md)
 
+## Generating a batch
+
+With the local server connected, open **Storyboard** or **Assets → Reference images**. Save your prompts, then choose **Select** or **Select missing**. Check the providers, models and blocked items. **Get estimates** is optional and can upload reference images to SpicyAPI. **Submit batch** starts the ready items in order. The server keeps working after the tab closes. Reopen the same browser project to collect takes. Collection retries after a connection failure and keeps an open batch selection and its estimates intact.
+
+**More → Queue** shows progress, estimates and reported charges by batch and model. Pause or cancel pending items here. Sent requests continue. A batch can contain up to 128 MiB of JSON including encoded images.
+
+## Recovering an image request
+
+On the local server, **More → Queue** keeps unresolved image requests visible even after 100 newer jobs. Reopen the original project. Check the existing task or recover the saved result there. Studio blocks another generation for that frame or reference until the result is complete or you establish that the request ended without a charge. Expand **Project jobs** to see reported costs across the full job history.
+
 ## Local server with disk projects
 
 See the [integration roadmap](docs/INTEGRATION-PLAN.md). Phase specifications for the remaining work: [1B disk layout](docs/PHASE-1B.md), [5 references](docs/PHASE-5.md), [6 scene production](docs/PHASE-6.md), [7 queue and costs](docs/PHASE-7.md), [8 reader and export](docs/PHASE-8.md), [9 migration](docs/PHASE-9.md) and [10 assistant](docs/PHASE-10.md). The local server adds optional disk snapshots. The browser still saves edits in IndexedDB. A generation button sends the indicated material to the selected provider immediately. Saving and importing do not submit jobs.
@@ -49,7 +59,7 @@ Story → Analysis shows the latest manuscript request, elapsed time and errors 
 | Scenes → Editor → Prompt | Rewrite | Draft beside the prompt that follows your typed instruction. **Use draft** replaces the prompt. |
 | Scenes → Editor → Render | Get estimate | SpicyAPI quote for the saved scene. Creates no task. Other providers show no estimate. |
 | Scenes → Editor → Render | Generate scene | New take recording the prompt version, inputs, settings and reported cost. The current master is preserved |
-| More → Queue | Refresh jobs | Provider receipts, reported costs, saved results and resumable SpicyAPI and custom adapter downloads |
+| More → Queue | Refresh jobs | Reported job costs by model, saved results, recovery and provider checks for unresolved images |
 
 Planning illustrations runs locally and sends nothing. Get estimate uploads the scene's references to SpicyAPI to price the request. Structured analysis sends one segment at a time and can make several calls including [bounded repairs](TOOLS.md#structured-analysis). The other generation actions each start one job. There is no spending check, quote requirement or second confirmation. The provider can charge for use. Studio never automatically resubmits an uncertain generation request. See [the Android guide](START-HERE.md) and [provider compatibility](TOOLS.md#running-jobs).
 
@@ -127,6 +137,7 @@ python tests/references.py
 python tests/mobile.py
 python tests/storyboard.py
 python tests/scenes.py
+python tests/batches.py
 ```
 
 Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.

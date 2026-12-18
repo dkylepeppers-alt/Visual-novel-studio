@@ -1,6 +1,6 @@
 # Phase 7 · Persistent queue and costs
 
-**Status — planned.** One implementation PR after [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#7-persistent-queue-and-costs) tracks delivery. This document defines proposed behavior.
+**Status — in progress on a draft branch.** One implementation PR after [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#7-persistent-queue-and-costs) tracks delivery. This document defines the full target. [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25) implements the workflow. The server schedules without a browser. Reopen the same browser project for take registration. Disk revision changes invalidate pending items even if the edit is unrelated. The batch JSON limit is 128 MiB. Verification on main remains open.
 
 A writer should be able to select many frames or references, submit them together with one deliberate tap, leave the app, and come back to completed takes, clear failures and an honest record of what was charged. Studio must never pay twice for the same image because of a crash or a lost connection.
 
@@ -10,8 +10,8 @@ A writer should be able to select many frames or references, submit them togethe
 2. **Submit batch** sends the ready items with one tap. Items that are not ready stay out of the batch. There is no spending check, quote gate or second confirmation.
 3. **More → Queue** groups jobs by batch. Each job shows state, target, provider, model, reported cost, task ID and timestamps. Batches show progress and totals.
 4. **Pause batch** stops sending new items. **Resume** continues in order. **Cancel pending** removes items not yet sent. Items already sent keep running and are reported.
-5. A job in **Unknown** state was sent but its outcome is uncertain. **Check provider** queries status where the provider supports it. Otherwise **I checked: not charged** or **I checked: charged** records the user's finding. A charge report alone cannot authorize a retry. **Recover result** retrieves the original output without generating another image.
-6. **Costs** shows reported charges and estimates separately, totaled by project, batch, task and model. A missing report reads "Cost not reported", never zero.
+5. A job in **Unknown** state was sent but its outcome is uncertain. **Check provider** queries status where the provider supports it. Otherwise **I checked: ended without charge** or **I checked: charged** records the user's finding. A charge report alone cannot authorize a retry. **Recover result** retrieves the original output without generating another image.
+6. **Project jobs** shows reported charges and estimates separately, totaled by project, batch, task and model. A missing report reads "Cost not reported", never zero.
 
 ## Job states
 
@@ -33,7 +33,7 @@ After download, validation or storage failure preserve the receipt, task ID and 
 
 ## Receipt contract
 
-Extend the `jobs` table in `studio_jobs.py`. Add columns with migration. Never drop existing receipts.
+The `jobs` migration preserves existing receipts. The effective settings and ordered inputs live under `detail.settings`, `detail.inputs` and `detail.basis`. The normalized cost and quote fields use USD. The separate private pending table holds the request until it finishes or is cancelled.
 
 | Field | Content |
 | --- | --- |
@@ -59,13 +59,14 @@ Before acknowledging a batch, persist its order and a private immutable request 
 
 ## Acceptance checklist
 
-- [ ] Submit a synthetic batch of eight with concurrency two using a fake provider. Verify order, slot use, completion and takes registered in the right frames and references.
-- [ ] Pause, resume and cancel at each point. Verify that cancelled items made no request.
-- [ ] Kill the server during submission, after a task ID and during download. Verify `unknown` and `interrupted` states, provider checks and that no item is resubmitted without a recorded check.
-- [ ] Restart with the tab closed and pending work. Check unchanged payloads dispatch once and synced edits invalidate stale work. Resume a custom polling fixture by task ID with no new submission.
-- [ ] Attempt duplicate submissions through all three paths after an uncertain response, a confirmed charge and a still-active uncharged task. Verify zero additional submissions. Allow retry after a terminal uncharged failure.
-- [ ] Fail download, validation and storage separately. Recover twice from a fake provider or local result. Assert one submission, one receipt and one registered take.
-- [ ] Verify cost totals keep estimates and reported charges apart, and that receipts survive download, validation and storage failures.
-- [ ] Remove a master or frame after selection. Verify the item fails before sending.
-- [ ] Test at 320, 360, 390 and 412 CSS pixels and desktop.
+- [x] Submit a synthetic batch of eight with concurrency two using a fake provider. Verify order, slot use, completion and takes registered in the right frames and references.
+- [x] Pause, resume and cancel at each point. Verify that cancelled items made no request.
+- [x] Kill the server during submission, after a task ID and during download. Verify `unknown` and `interrupted` states, provider checks and that no item is resubmitted without a recorded check.
+- [x] Validate staged downloads before recovery, finish interrupted direct saves locally and preserve charge evidence for invalid images. Retry failed activity reads, retain open selections and mark submitted scenes before dispatch for offline merge checks.
+- [x] Restart with the tab closed and pending work. Check unchanged payloads dispatch once and synced edits invalidate stale work. Resume a custom polling fixture by task ID with no new submission.
+- [x] Attempt duplicate submissions through all three paths after an uncertain response, a confirmed charge and a still-active uncharged task. Verify zero additional submissions. Allow retry after a terminal uncharged failure.
+- [x] Fail download, validation and storage separately. Recover twice from a fake provider or local result. Assert one submission, one receipt and one registered take.
+- [x] Verify cost totals keep estimates and reported charges apart, and that receipts survive download, validation and storage failures.
+- [x] Remove a master or frame after selection. Verify the item fails before sending.
+- [x] Test at 320, 360, 390 and 412 CSS pixels and desktop.
 - [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 7 delivered.

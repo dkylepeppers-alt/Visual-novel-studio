@@ -179,3 +179,11 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0}
 fieldset{border:1px solid var(--line);border-radius:10px;margin:8px 0;min-width:0}
 legend{font-weight:600;padding:0 4px}
 .struct select{max-width:100%}
+
+/* Image batch selection and receipts */
+.batchPick{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.batchPick input{width:22px;height:22px;flex:none;accent-color:var(--accent)}
+.batchPick small{display:block}
+#batchSummary{margin-top:16px}
+#jobList .batch{padding:12px;overflow-wrap:anywhere}
+#jobList .batch article{padding:12px;margin:8px 0}

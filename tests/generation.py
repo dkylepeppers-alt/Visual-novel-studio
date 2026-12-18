@@ -229,18 +229,18 @@ def check():
             assert "another window" in json.loads(backend.call(base+"/api/jobs",json.dumps(stale).encode(),409))["detail"]
             with patch.object(studio_inference,"image_data",side_effect=studio_inference.HTTPException(422,"Bad image.")):
                 broken=run(base,"scenes",target="broken",text="A scene")
-            assert broken["state"]=="failed" and broken["cost"]=="0.035"
+            assert broken["state"]=="recoverable" and broken["cost"]=="0.035"
             settings=json.loads(backend.call(base+"/api/settings"))
             settings["defaults"]["references"].update(provider="spicy",model="demo/text-to-image")
             backend.call(base+"/api/settings",json.dumps(dict(revision=1,defaults=settings["defaults"],
                          endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
             with patch.object(studio_inference,"call",side_effect=[{"taskId":"demo-task"},OSError()]) as api:
                 failed=run(base,"references",revision=2)
-                assert failed["remote"]=="demo-task" and failed["state"]=="failed"
+                assert failed["remote"]=="demo-task" and failed["state"]=="interrupted"
                 assert api.call_count==2
             with patch.object(studio_inference,"call",side_effect=[{"taskId":"created-task","cost":"0.04"},OSError()]):
                 created=run(base,"references",target="created",revision=2)
-                assert created["state"]=="failed" and created["cost"]=="0.04" and created["remote"]=="created-task"
+                assert created["state"]=="recoverable" and created["cost"]=="0.04" and created["remote"]=="created-task"
             from types import SimpleNamespace
             polls=[{"taskId":"poll-task"},{"state":"running","cost":"0.03"},
                    {"state":"succeeded","output":{"assets":[{"url":"https://example.org/test.png"}]}}]
@@ -252,7 +252,7 @@ def check():
                 charged=run(base,"references",target="charged",revision=2)
                 assert charged["terminal"]=="failed"
                 backend.call(base+"/api/jobs/"+charged["id"]+"/resume",status=422,method="POST")
-                assert charged["state"]=="failed" and charged["cost"]=="0.000002" and charged["remote"]=="cost-task"
+                assert charged["state"]=="recoverable" and charged["cost"]=="0.000002" and charged["remote"]=="cost-task"
             with patch.object(studio_inference,"call",return_value={"state":"succeeded","output":{"assets":[{"url":"https://example.org/test.png"}]}}) as api, patch.object(studio_inference,"transfer",return_value=png()):
                 url=base+"/api/jobs/"+failed["id"]
                 backend.call(url+"/resume",status=202,method="POST")
@@ -349,6 +349,13 @@ def browser_check():
         click("More ▾")
         click("Queue")
         expect(page.locator("#jobList article")).to_have_count(4)
+        expect(page.locator("#jobList summary").first).to_contain_text("$0.07 reported")
+        page.locator("#jobList summary").first.click()
+        expect(page.locator("#jobList")).to_contain_text("Cost not reported")
+        for width in (320,360,390,412,1024):
+            page.set_viewport_size({"width":width,"height":800})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width":360,"height":800})
         assert len(calls)==4 and not errors,errors
         click("Story")
         page.locator("#engine > summary").click()

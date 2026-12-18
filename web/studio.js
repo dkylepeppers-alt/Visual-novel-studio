@@ -5,7 +5,7 @@ import * as review from './review.js'
 import * as S from './storyboard.js'
 import * as planner from './planner.js'
 let sources=[]
-import {estimate,generateButton,monitor,receipts,submit,submitDraft,submitReference} from './generation.js'
+import {batchRequest,estimate,generateButton,monitor,receipts,submit,submitDraft,submitReference} from './generation.js'
 import * as ref from './references.js'
 import * as SC from './scenes.js'
 import {showProviders} from './providers.js'
@@ -275,6 +275,9 @@ async function save(q,media=[],preserveDraft=false,background=false){
  for(const x of media)if(!urls.get(x.sha256))urls.set(x.sha256,URL.createObjectURL(x.blob))
  toast('Saved on this device')
  if(patches.length)await syncMirrors(patches)
+ if(server&&settings&&p?.key===q.key&&watched.has(q.key)){
+  try{await syncBatch(q)}catch{toast('Saved locally. Queue sync failed. Pending requests still use the last synced revision.')}
+ }
 }
 // Face and single-need links are mirrored onto the production record. Build and look links are not.
 let mirroring=false
@@ -847,7 +850,7 @@ function draw(){
  if(view==='Storyboard'||view==='Scenes'||view==='Plan'){
   html+=`<div class=segments>${btn('go','Storyboard','Storyboard',view!=='Scenes'?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}</div>`
  }
- if(view==='Storyboard')html+=`<div class=row>${btn('planOpen','Plan illustrations','','primary')}</div>`
+ if(view==='Storyboard')html+=batchTools('scenes')+`<div class=row>${btn('planOpen','Plan illustrations','','primary')}</div>`
  if(view==='Plan'&&planState?.reader&&planState.plan){
   const chosen=planState.plan.changes.filter(c=>S.actionable(c)&&!planState.deselected.has(c.id)).map(c=>c.id)
   html+=`<p role=status>Preview only. The saved Reader is unchanged.</p>${btn('planBack','Back to plan','','primary')}`+
@@ -881,7 +884,7 @@ function draw(){
   html+=review.tabs(review.assetTabs,assetTab,'Assets')
   if(assetTab!=='Reference images')html+=review.records(p,assetTab,recordFilter,settings,!!server)
  }
- if(view==='Assets'&&assetTab==='Reference images')html+=ref.render(p,{btn,photo})
+ if(view==='Assets'&&assetTab==='Reference images')html+=batchTools('references')+ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
@@ -1079,7 +1082,7 @@ async function registerImage(result){
   if(result.created&&SC.splitSince(frame,result.created))SC.addFlag(frame,SC.FLAGS.split)
  }
  await save(q,media,true)
- if(view==='History'||view==='Assets')draw()
+ if(!dirty&&!$('#batchPicker #batchSummary')&&(view==='History'||view==='Assets'||result.batch&&view==='Storyboard'))draw()
  toast(result.task!=='references'?'New take in History. Master unchanged.':legacy?'Saved as a new manual reference. Master unchanged.':'Take added. Master unchanged.')
 }
 // Refresh only provider labels. Keep draft inputs intact and never replay the request.
@@ -1350,7 +1353,152 @@ async function referenceAction(action,id,blob){
   return
  }
 }
+// Selection uses saved prompts only. A quote is optional and never starts generation.
+const watched=new Set()
+let picking=null,batchTimer
+function batchTools(task){
+ if(!server||!settings)return ''
+ return `<div class=row>${btn('batchSelect','Select',task)}${btn('batchMissing','Select missing',task)}</div><div id=batchPicker></div>`
+}
+const batchTargets=(q,task)=>task==='scenes'?q.frames:q.assets
+const activity=async key=>(await api('batches/activity?project='+encodeURIComponent(key))).json()
+async function showSelection(task,missing,retry=null){
+ if(dirty)throw Error('Save edits before selecting a batch.')
+ const box=$('#batchPicker'),project=p
+ const busy=await (await api('jobs?project='+encodeURIComponent(project.key))).json()
+ const rows=[]
+ const targets=task==='references'?ref.listing(project):null
+ const items=targets?[...targets.rows.map(r=>r.asset||{id:r.key,label:r.need.name,unprepared:true}),...targets.manual]:project.frames
+ for(const item of items){
+  if(item.archived||item.status==='archived')continue
+  const profile=task==='scenes'?SC.renderProfile(settings,item):settings.defaults.references
+  const row={id:item.id,title:item.title||item.label||'',profile,missing:task==='scenes'?!item.master:!ref.masterDigest(item)}
+  try{
+   if(busy.some(j=>j.task===task&&j.target===item.id&&['running','queued','paused','unknown','interrupted','recoverable'].includes(j.state)))throw Error('Check the existing job in Queue.')
+   if(item.unprepared)throw Error('Save a reference prompt first.')
+   const source=settings.profiles[profile.provider]
+   if(!source?.base||profile.provider!=='custom_image'&&source.source==='unset')throw Error('Configure this image provider in Settings.')
+   const data=await batchRequest(project,item,task,settings,async digest=>{
+    const rec=await request(db.transaction('media').objectStore('media').get(digest))
+    if(!rec||!RASTER.has(rec.blob.type))throw Error('A local reference image is missing.')
+    if(rec.blob.size>settings.limits[profile.provider].bytes)throw Error('Reference exceeds provider limit.')
+    return {digest,data:''}
+   })
+   row.input=JSON.stringify({...data,id:null})
+  }catch(e){row.reason=e.message}
+  rows.push(row)
+ }
+ if(!box?.isConnected)return
+ picking={task,rows,key:project.key,revision:settings.revision}
+ box.innerHTML=`<section><h2>Batch selection</h2>${rows.map((r,i)=>`<label class=batchPick>
+ <input type=checkbox data-batch-pick value="${i}" ${(missing&&r.missing)||retry===r.id?'checked':''}>
+ <span><b>${esc(r.id)} · ${esc(r.title)}</b><small>${esc(r.profile.provider)} · ${esc(r.profile.model)}</small>
+ <small id="quote${i}">${esc(r.reason||'Ready')}</small></span></label>`).join('')||'No items yet.'}
+ <div id=batchSummary aria-live=polite></div><div class=row>${btn('batchEstimate','Get estimates')}${btn('batchSubmit','Submit batch','','primary')}${btn('batchClose','Close selection')}</div></section>`
+ batchSummary()
+}
+function selectedRows(){
+ return [...document.querySelectorAll('[data-batch-pick]:checked')].map(t=>picking.rows[+t.value])
+}
+function batchSummary(){
+ const rows=selectedRows(),ready=rows.filter(r=>!r.reason),quoted=ready.filter(r=>r.quote!=null)
+ $('#batchSummary').textContent=rows.length+' selected · '+ready.length+' ready · '+(rows.length-ready.length)+' blocked'+
+  (quoted.length?' · Estimated $'+Number(quoted.reduce((sum,r)=>sum+Number(r.quote),0).toPrecision(12))+' for '+quoted.length+' items':'')
+ for(const b of document.querySelectorAll('#batchPicker [data-act=batchSubmit],#batchPicker [data-act=batchEstimate]'))b.disabled=!ready.length
+}
+async function batchAction(action,id){
+ if(action==='batchRetry'){
+  const job=await (await api('jobs/'+id)).json()
+  if(job.project!==p.key||job.state!=='failed')throw Error('Refresh Queue before retrying.')
+  if(!batchTargets(p,job.task).some(x=>x.id===job.target&&!x.archived&&x.status!=='archived'))throw Error('The target is no longer available.')
+  view=job.task==='references'?'Assets':'Storyboard'
+  if(view==='Assets')sub.Assets='Reference images'
+  draw()
+  await showSelection(job.task,false,job.target)
+  $('#batchPicker')?.scrollIntoView()
+  return
+ }
+ if(action==='batchSelect'||action==='batchMissing')return showSelection(id,action==='batchMissing')
+ if(action==='batchClose'){$('#batchPicker').replaceChildren();picking=null;return}
+ if(action==='batchWatch')return collectBatch(id)
+ const command={batchPause:'pause',batchResume:'resume',batchCancel:'cancel'}[action]
+ if(command){
+  await api('batches/'+id+'/'+command,'POST')
+  watchBatches(p.key)
+  return receipts(api,p,btn)
+ }
+ if(dirty||picking?.key!==p.key||picking.revision!==settings.revision)throw Error('Save changes and select the batch again.')
+ const {task,rows}=picking,items=[]
+ for(const row of selectedRows().filter(r=>!r.reason)){
+  const item=batchTargets(p,task).find(x=>x.id===row.id)
+  const data=await batchRequest(p,item,task,settings,mediaBytes)
+  const light={...data,id:null,references:data.references.map(r=>({digest:r.digest,data:''}))}
+  if(JSON.stringify(light)!==row.input)throw Error(row.id+' changed. Select the batch again.')
+  if(action==='batchEstimate'){
+   const label=$('#quote'+rows.indexOf(row))
+   try{
+    row.quote=(await (await api('jobs/estimate','POST',json(data))).json()).estimate
+    label.textContent=row.quote==null?'No estimate':'Estimated $'+row.quote
+   }catch{row.quote=null;label.textContent='Estimate unavailable'}
+  }else items.push(data)
+ }
+ if(action==='batchEstimate'){batchSummary();return}
+ if(!items.length)throw Error('Select at least one ready item.')
+ const latest=await request(db.transaction('projects').objectStore('projects').get(p.key))
+ if(!latest||latest.rev!==p.rev)throw Error('Project changed in another tab. Reopen it before submitting.')
+ const payload=json({revision:p.rev,items,disk:diskLink()})
+ if(payload.size>server.limit)throw Error('Batch exceeds 128 MiB. Select fewer items.')
+ // A lost response can still mean the server accepted the batch.
+ if(task==='scenes')for(const item of items)localStorage.setItem(workKey(item.target),'pending')
+ await withCurrentProvider(()=>api('batches','POST',payload))
+ picking=null
+ view='Queue';draw();scrollTo(0,0)
+ watchBatches(p.key)
+ toast(items.length+' queued')
+}
+async function syncBatch(q,rows){
+ const items={}
+ for(const j of rows||await activity(q.key)){
+  if(!['queued','paused'].includes(j.state)||q.rev<=j.synced)continue
+  const item=batchTargets(q,j.task).find(i=>i.id===j.target)
+  try{
+   items[j.id]=await batchRequest(q,item,j.task,settings,async digest=>{
+    const rec=await request(db.transaction('media').objectStore('media').get(digest))
+    if(!rec)throw Error('Missing media')
+    return {digest,data:''}
+   })
+  }catch{items[j.id]=null}
+ }
+ if(Object.keys(items).length)await api('batches/sync','POST',json({project:q.key,revision:q.rev,items}))
+}
+function watchBatches(key,delay=300){
+ watched.add(key)
+ clearTimeout(batchTimer)
+ batchTimer=setTimeout(()=>run('batchWatch',key),delay)
+}
+async function collectBatch(key){
+ if(p?.key!==key||!server)return
+ let pending=true // Only a successful activity read can establish that the queue is idle.
+ try{
+  const rows=await activity(key)
+  pending=rows.some(j=>['queued','running'].includes(j.state))
+  if(settings)await syncBatch(p,rows)
+  const saved=new Set([...p.frames,...p.assets].flatMap(x=>(x.takes||[]).map(t=>t.job)))
+  for(const j of rows){
+   if(j.state!=='complete'||saved.has(j.id))continue
+   if(!batchTargets(p,j.task).some(x=>x.id===j.target))continue
+   try{await registerImage(await (await api('jobs/'+j.id)).json())}
+   catch{toast('Could not save '+j.target+'. Open its result in Queue.')}
+  }
+  if(view==='Queue'&&!$('#jobList details[open]'))await receipts(api,p,btn)
+  if(!pending&&!rows.some(j=>j.state==='paused'))watched.delete(key)
+ }finally{
+  if(pending&&p?.key===key)watchBatches(key,2000)
+ }
+}
+
 async function act(action,id,blob){
+ if(action.startsWith('batch'))return batchAction(action,id)
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
   action='choose'
@@ -1374,7 +1522,7 @@ async function act(action,id,blob){
   finally{if(view==='Queue')await receipts(api,p,btn);else await analysisStatus()}
   return
  }
- if(action==='jobs')return receipts(api,p,btn)
+ if(action==='jobs'){watchBatches(p.key);return receipts(api,p,btn)}
  if(action==='generate'||action==='rewrite'){
   if(!settings)return
   const task=action==='rewrite'?'prompts':id,instruction=$('#rewrite')?.value||''
@@ -1412,6 +1560,12 @@ async function act(action,id,blob){
   const copy=structuredClone(p)
   copy.analysis=$('#analysis').value
   await save(copy)
+  return
+ }
+ if(action==='charged'||action==='ended-uncharged'){
+  await api('jobs/'+id+'/check/'+action,'POST')
+  await receipts(api,p,btn)
+  toast(action==='charged'?'Charge recorded. New generation stays blocked.':'Check recorded. You can generate again.')
   return
  }
  if(action==='resume'){
@@ -1574,7 +1728,7 @@ async function act(action,id,blob){
   dirty=false
   if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id}
   if(action==='open'){
-  p=books.find(b=>b.key===id);view='Reader';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'
+  p=books.find(b=>b.key===id);if(server)watchBatches(p.key);view='Reader';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'
   const snap=q=>JSON.stringify([q.assets,(q.frames||[]).map(f=>f.inputs),(q.storyboard?.retired||[]).map(r=>r?.frame?.inputs),(q.production?.records||[]).map(r=>r?.reference)])
   const before=snap(p)
   const patches=ref.normalize(p).patches
@@ -1736,7 +1890,7 @@ onSceneSwipe(delta=>{
 document.onclick=e=>{
  if(e.target.matches('main img.shot')){previewImage(e.target);return}
  const b=e.target.closest('[data-act]')
- if(['generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
+ if(['batchSubmit','batchEstimate','generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
   b.disabled=true
   const context=b.dataset.act==='generate'&&b.dataset.id==='scenes'?{profile:JSON.stringify(SC.renderProfile(settings,p.frames[idx]))}:null
   run(b.dataset.act,b.dataset.id,context).finally(()=>{b.disabled=false})
@@ -1762,6 +1916,7 @@ document.oninput=e=>{
  if(['analysis','title','prompt','notes','image','revisionText','rmodel','roptions','rprovider','raspect','rresolution'].includes(e.target.id)||e.target.dataset?.bf!=null||e.target.dataset?.bc!=null||e.target.dataset?.brief||e.target.dataset?.refprompt!=null||e.target.dataset?.light!=null||e.target.dataset?.angle!=null||editing(e.target))dirty=true}
 document.onchange=e=>{
  const t=e.target
+ if(t.hasAttribute('data-batch-pick')){batchSummary();return}
  if(t.id==='structOption'&&struct){
   struct.choice=+t.value;struct.preview=null;draw()
  }
