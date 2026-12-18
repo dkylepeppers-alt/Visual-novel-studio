@@ -109,7 +109,7 @@ class Analysis:
             require(row,"Unknown analysis.")
             state=row["state"]
             if action=="cancel" and state not in ("complete","cancelled"):
-                new="cancelling" if state in ("running","pausing","cancelling") else "cancelled"
+                new="cancelled"
             elif action=="pause" and state=="running":
                 new="pausing"
             elif (action=="resume" and state=="paused") or (action=="retry" and state in ("interrupted","failed")):
@@ -126,6 +126,8 @@ class Analysis:
     def stop(self,key,error=None):
         with self.jobs.db() as db:
             state=db.execute("SELECT state FROM analysis_runs WHERE id=?",(key,)).fetchone()[0]
+            if state=="cancelled":
+                return True
             if state=="running" and not error:
                 return False
             new="cancelled" if state=="cancelling" else "failed" if error else "paused"

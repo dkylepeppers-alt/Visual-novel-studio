@@ -99,6 +99,34 @@ class EngineTests(unittest.TestCase):
             dict(fact(name="Alex",field="alias",value="A"),start=2),dict(fact(name="A"),start=4)])
         self.assertEqual(ambiguous["conflicts"][0]["reason"],"Ambiguous alias")
 
+    def test_truncated_usage_survives_retry(self):
+        with tempfile.TemporaryDirectory() as home,generation.local_provider() as (endpoint,_),backend.running(home) as base:
+            generation.configure(base,endpoint)
+            data=request("The pond.")
+            url=base+"/api/analysis"
+            partial=dict(choices=[dict(finish_reason="length",message=dict(content='{"facts":'))],
+                         usage=dict(total_tokens=37))
+            with patch("studio_inference.call",return_value=partial):
+                backend.call(url,json.dumps(data).encode(),202)
+                failed=wait(url,"failed")
+                self.assertIn("token limit",failed["error"])
+                self.assertEqual(failed["tokens"],37)
+            backend.call(url+"/"+data["id"]+"/retry",b"")
+            self.assertEqual(wait(url,"complete")["tokens"],138)
+
+    def test_manuscript_receipt_after_newer_jobs(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as home,backend.running(home) as base:
+            with closing(sqlite3.connect(home+"/studio.sqlite3")) as db,db:
+                db.executemany("INSERT INTO jobs(id,project,task,created) VALUES(?,?,?,?)",
+                    [("story","test","analysis",1),("other","elsewhere","analysis",2)]+
+                    [(str(i),"test","prompts",i+2) for i in range(100)])
+            url=base+"/api/jobs?project=test"
+            self.assertEqual(len(json.loads(backend.call(url))),100)
+            rows=json.loads(backend.call(url+"&task=analysis"))
+            self.assertEqual([row["id"] for row in rows],["story"])
+
     def test_https_and_interrupted(self):
         with tempfile.TemporaryDirectory() as home,generation.local_provider() as (endpoint,calls):
             data=request("🌊 pond","The pond.")
@@ -123,6 +151,29 @@ class EngineTests(unittest.TestCase):
                 backend.call(url+"/"+data["id"]+"/retry",b"")
                 wait(url,"complete")
                 self.assertEqual(len(calls),3)
+
+    def test_cancel_discards_late_manuscript_response(self):
+        started,release=Event(),Event()
+        def delayed(*args):
+            started.set()
+            release.wait(5)
+            return dict(text="late answer")
+
+        with tempfile.TemporaryDirectory() as home,generation.local_provider() as (endpoint,_):
+            with backend.running(home) as base,patch("studio_jobs.text_result",delayed):
+                generation.configure(base,endpoint)
+                key=str(uuid4())
+                url=base+"/api/jobs"
+                data=dict(id=key,project="fixture",target="",task="analysis",revision=1,text="Synthetic scene")
+                backend.call(url,json.dumps(data).encode(),202)
+                assert started.wait(3)
+                try:
+                    backend.call(url+"/"+key+"/cancel",b"")
+                finally:
+                    release.set()
+            with backend.running(home) as base:
+                result=json.loads(backend.call(base+"/api/jobs/"+key))
+                assert result["state"]=="cancelled" and "text" not in result
 
     def test_pause_restart_and_retry(self):
         entered,release=Event(),Event()

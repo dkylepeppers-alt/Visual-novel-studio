@@ -84,6 +84,9 @@ export async function refresh(project,settings,api,digest,review=()=>{}){
    if(!job){status.replaceChildren();return}
    const {id,state,done,total,error,cost}=job
    const active=['running','pausing','cancelling'].includes(state)
+   if(!status.dataset.loaded&&(active||state==='failed'||state==='paused'||state==='interrupted'))$('engine').open=true
+   status.dataset.loaded='true'
+   $('engine').querySelector('summary').textContent='Structured analysis · '+state
    const retry=['interrupted','failed'].includes(state)
    status.innerHTML=`<p>${esc(state)} · ${esc(scopeLabel(job.options))} · ${done} / ${total} segments · ${cost==null?'Cost not reported':'Reported $'+esc(cost)}</p>
     ${job.tokens==null?'':`<small>${job.tokens.toLocaleString()} reported tokens</small>`}
@@ -95,8 +98,8 @@ export async function refresh(project,settings,api,digest,review=()=>{}){
     ${(active&&state!=='cancelling')||state==='paused'||retry?button('cancel','Cancel analysis',id):''}
     ${state==='complete'&&project.productionDraft?.run!==id?button('save','Save production draft',id):''}</div>`
    if(active)setTimeout(poll,1500)
-  }catch{
-   if(status.isConnected)status.innerHTML=button('refresh','Refresh analysis')
+  }catch(e){
+   if(status.isConnected){$('engine').open=true;status.innerHTML=esc(e.message)+button('refresh','Refresh analysis')}
   }
  }
  await poll()

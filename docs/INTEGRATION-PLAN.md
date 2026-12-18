@@ -76,6 +76,8 @@ projects/<id>/
 
 **On the Claude model catalog branch**, Claude Code suggestions come from Claude Code's local model catalog cache instead of the fixed Sonnet, Opus and Haiku placeholders. The aliases remain the fallback when no cache exists. The cache reflects what Claude Code last fetched for the signed-in account and does not verify entitlements.
 
+**On the task model catalogs branch**, **Load models** asks for the task's model type, so text tasks list only text models and image tasks only image models. NanoGPT image tasks use its `/image-models` catalog, which the text catalog omitted, and xAI uses its language and image generation catalogs. SpicyAPI becomes a text provider too: its chat models run through the OpenAI-compatible `/v1/chat/completions`, and its catalog is filtered by modality so video, audio, embedding and rerank models stay out. Other providers are filtered by declared output modality, and OpenAI by model ID. The review fix excludes embedding, audio, video, speech, transcription, rerank and moderation types, in any letter case, from both lists when no output modality is declared. Custom models with unknown or missing type information remain available in both. Catalogs are cached in the dialog per provider and type.
+
 **In this checkout** projects have five primary destinations on a bottom bar up to 950 CSS pixels wide and a top bar on larger screens. Story shows the original text and a scene index. Assets holds reusable references. Scenes groups Storyboard and Editor. Reader shows the illustrated text. More groups Queue, History, Diagnostics, Settings and Export project. Import stays in Library. Color preferences persist on the device. The editor and History support horizontal swipes and Previous/Next. Images open in a full-screen viewer. History compares two takes. Progress counts selected masters.
 
 **Provider settings** are available from Library and More → Settings with the local server. API profiles cover NanoGPT, SpicyAPI, OpenAI, Anthropic, xAI and separate custom text/image endpoints. Subscription profiles check local ChatGPT (Codex), Claude Code and Grok CLI sessions. Model suggestions come from provider catalogs, a local cache or CLI aliases as documented in [TOOLS.md](../TOOLS.md#provider-settings). Server defaults cover four tasks, text sampling, image framing and resolution, references, concurrency, status retries and reference defaults. Settings are encrypted on disk. Legacy plaintext settings migrate on startup.
@@ -93,6 +95,8 @@ Use a bottom bar for Library, Story, Assets, Scenes and Reader. Put queue, histo
 Configure providers, keys, endpoints and models by task. Add connection checks and model discovery where supported. Include temperature, output limits, aspect ratio, resolution, concurrency, retries and reference defaults. Expose controls alongside their working backend operations.
 
 ## 3. LLM integration and import
+
+On the PR #23 branch, Story filters manuscript receipts before the 100-job limit and opens scoped analysis progress. Structured runs retain reported token usage from truncated responses across retries. Both analysis paths allow local cancellation. Remote cancellation and live billing verification remain outside this patch.
 
 See the [Phase 3 delivery plan](PHASE-3.md) for milestones 3A–3C and their acceptance tests.
 

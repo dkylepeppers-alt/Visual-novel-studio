@@ -590,12 +590,41 @@ async function recordOp(op,ids){
  }
  redraw()
 }
+async function analysisStatus(){
+ const box=$('#analysisJob')
+ if(!box)return
+ const version=box.dataset.version=uid()
+ try{
+  const jobs=await (await api('jobs?project='+encodeURIComponent(p.key)+'&task=analysis')).json()
+  if(!box.isConnected||version!==box.dataset.version)return
+  const job=jobs.find(j=>j.task==='analysis')
+  if(!job){box.replaceChildren();return}
+  const running=job.state==='running'
+  const control=running?btn('cancelAnalysis','Cancel analysis',job.id):job.state==='complete'?btn('retrieve','Open result',job.id):''
+  box.innerHTML='<p>'+esc(job.model)+' · '+esc(job.state)+(running?' · '+Math.max(0,Math.floor(Date.now()/1000-job.created))+'s since submission':'')+'</p>'+esc(job.error||'')+control
+  if(running)setTimeout(()=>{if(box.isConnected&&version===box.dataset.version)analysisStatus()},2000)
+ }catch(e){
+  if(box.isConnected&&version===box.dataset.version)box.innerHTML=esc(e.message)+btn('checkAnalysis','Refresh status')
+ }
+}
+
 // Start a selected run, then show its progress in Story → Analysis.
 async function startScoped(overrides,message){
  if(!settings)throw Error('Open the local server link to analyze.')
- await withCurrentProvider(()=>engine.start(p,settings,api,overrides))
+ const notice=$('#scopeStatus')||document.createElement('p')
+ notice.id='scopeStatus'
+ notice.setAttribute('role','status')
+ notice.textContent='Submitting selected passages…'
+ $('main').prepend(notice)
+ try{await withCurrentProvider(()=>engine.start(p,settings,api,overrides))}
+ catch(e){
+  notice.textContent=e.message+' Check Story → Analysis for the latest run before retrying.'
+  notice.scrollIntoView({block:'center'})
+  return
+ }
  view='Story';sub.Story='Analysis';focus=null
  draw();scrollTo(0,0)
+ $('#engine').open=true
  toast(message)
 }
 let pendingRevision=null,syncing=false
@@ -812,7 +841,7 @@ function draw(){
   if(t==='Timeline')html+=review.timeline(p,!!server)
   if(t==='Issues')html+=review.issues(p,!!server)
   if(t==='Analysis')html+=`${engine.panel(p,settings)}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
-    ${generateButton('analysis',settings)}`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
+    ${generateButton('analysis',settings)}<div id=analysisJob role=status></div>`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
     ${btn('saveAnalysis','Save analysis')}</section>`
  }
  if(view==='Storyboard'||view==='Scenes'||view==='Plan'){
@@ -871,6 +900,7 @@ function draw(){
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
  restoreReferenceForms(keptForms)
  if($("#passage"))excerpt()
+ if($('#analysisJob'))analysisStatus()
  if(view==='Story'&&sub.Story==='Analysis')engine.refresh(p,settings,api,digest,showDraft).catch(e=>toast(e.message))
  if(view==='Story'&&sub.Story==='Timeline'&&server)review.showState(p,api)
  // Load records committed in another tab or seed the server from a restored copy, then redraw once.
@@ -1333,7 +1363,16 @@ async function act(action,id,blob){
   return
  }
  if(action==='engine'&&p&&view==='Story'&&settings){
-  return withCurrentProvider(()=>engine.action(id,p,settings,api,save,digest,showDraft))
+  const status=$('#runStatus')
+  if(id.startsWith('start/'))status.textContent='Submitting structured analysis…'
+  try{return await withCurrentProvider(()=>engine.action(id,p,settings,api,save,digest,showDraft))}
+  catch(e){if(status?.isConnected)status.innerHTML=esc(e.message)+btn('engine','Refresh analysis','refresh/');throw e}
+ }
+ if(action==='checkAnalysis')return analysisStatus()
+ if(action==='cancelAnalysis'){
+  try{await api('jobs/'+id+'/cancel','POST')}
+  finally{if(view==='Queue')await receipts(api,p,btn);else await analysisStatus()}
+  return
  }
  if(action==='jobs')return receipts(api,p,btn)
  if(action==='generate'||action==='rewrite'){
@@ -1348,7 +1387,15 @@ async function act(action,id,blob){
   // Persist uncertainty before submission, including a lost HTTP response or a reload.
   if(task==='scenes'||task==='prompts')localStorage.setItem(workKey(frame.id),'pending')
   const original=field?$(field).value:null
-  const job=await withCurrentProvider(()=>submit(api,p,frame,task,settings,mediaBytes,{mode:action==='rewrite'?'rewrite':'draft',instruction}))
+  const status=field&&$('#analysisJob')
+  if(status){status.dataset.version=uid();status.textContent='Submitting manuscript to Studio…'}
+  let job
+  try{job=await withCurrentProvider(()=>submit(api,p,frame,task,settings,mediaBytes,{mode:action==='rewrite'?'rewrite':'draft',instruction}))}
+  catch(e){
+   if(status)status.innerHTML=esc(e.message)+btn('checkAnalysis','Check status')
+   throw e
+  }
+  if(status)analysisStatus()
   toast('Started. Results are available in Queue.')
   monitor(api,job,result=>run('received','',{result,key,field,original}),toast)
   return

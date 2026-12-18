@@ -88,8 +88,11 @@ def call(settings, name, path, payload=None, idem=None, multipart=None):
         headers["Content-Type"] = "application/json"
     else:
         data = None
-    result = json.loads(transfer(base+"/"+path,"POST" if data is not None else "GET",data,headers))
-    return result.get("data",result) if name=="spicy" else result
+    # A leading slash addresses the provider origin, e.g. SpicyAPI's OpenAI-compatible /v1 next to /api/v1.
+    parts = urlsplit(base)
+    url = f"{parts.scheme}://{parts.netloc}{path}" if path.startswith("/") else base+"/"+path
+    result = json.loads(transfer(url,"POST" if data is not None else "GET",data,headers))
+    return result.get("data",result) if name=="spicy" and not path.startswith("/") else result
 
 
 def cli_text(provider, model, message):
@@ -158,6 +161,7 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
         require(model,"Set a text model ID in Provider settings.")
         messages=[{"role":"user","content":job.text}]
         body=dict(model=model,temperature=profile.temperature,max_tokens=profile.tokens,messages=messages)
+        truncated=False
         if name=="anthropic":
             result=call(settings,name,"messages",dict(body,system=instruction))
             reported=cost(result,note)
@@ -170,9 +174,20 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
                 body["max_completion_tokens"]=body.pop("max_tokens")
                 if model.startswith(("gpt-5","o1","o3","o4")):
                     body.pop("temperature")
-            result=call(settings,name,"chat/completions",body)
+            try:
+                result=call(settings,name,"/v1/chat/completions" if name=="spicy" else "chat/completions",body)
+            except TimeoutError:
+                raise HTTPException(504,"Provider timed out. Check usage before retrying.") from None
+            except (OSError,ValueError):
+                raise HTTPException(502,"Connection failed or invalid provider response. Check usage before retrying.") from None
+            require(isinstance(result,dict),"Unexpected provider response. Check usage before retrying.")
             reported=cost(result,note)
-            answer=result["choices"][0]["message"]["content"]
+            choices=result.get("choices")
+            require(isinstance(choices,list) and choices and isinstance(choices[0],dict),
+                    "Provider returned no completion. Check the model and provider records.")
+            message=choices[0].get("message")
+            answer=message.get("content") if isinstance(message,dict) else None
+            truncated=choices[0].get("finish_reason")=="length"
         if system and note and isinstance(result.get("usage"),dict):
             usage=result["usage"]
             total=usage.get("total_tokens")
@@ -181,6 +196,8 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
                 total=sum(counts)
             if type(total) is int and 0<=total<=10**9:
                 note("tokens",total)
+        if truncated and (system or not str(answer or "").strip()):
+            raise HTTPException(422,"Output token limit reached. Increase analysis output tokens or shorten the input.")
     require(isinstance(answer,str) and answer.strip(),"The provider returned no text.")
     return dict(text=answer.strip(),cost=reported)
 

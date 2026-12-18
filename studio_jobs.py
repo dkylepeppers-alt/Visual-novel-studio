@@ -150,10 +150,11 @@ class Jobs:
         data["detail"]=json.loads(data["detail"]) if data.get("detail") else None
         return data
 
-    def list(self,project):
+    def list(self,project,task=None):
         with self.db() as db:
             return [self.row(row) for row in db.execute(
-                "SELECT * FROM jobs WHERE project=? ORDER BY created DESC,rowid DESC LIMIT 100",(project,))]
+                """SELECT * FROM jobs WHERE project=? AND (? IS NULL OR task=?)
+                   ORDER BY created DESC,rowid DESC LIMIT 100""",(project,task,task))]
 
     @staticmethod
     def held(db,project,target):
@@ -281,6 +282,13 @@ class Jobs:
                 # A cost reported by task creation or an earlier poll stays with the saved result.
                 with self.db() as db:
                     result["cost"]=noted.get("cost") or db.execute("SELECT cost FROM jobs WHERE id=?",(key,)).fetchone()[0]
+            if job and job.task=="analysis":
+                with self.db() as db:
+                    if db.execute("SELECT state FROM jobs WHERE id=?",(key,)).fetchone()[0]!="running":
+                        return
+                    self.store.write(self.output(key),json.dumps(result).encode())
+                    db.execute("UPDATE jobs SET state='complete',cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
+                return
             self.store.write(self.output(key),json.dumps(result).encode())
             with self.db() as db:
                 db.execute("UPDATE jobs SET state='complete',cost=COALESCE(?,cost) WHERE id=?",(result.get("cost"),key))
@@ -288,7 +296,7 @@ class Jobs:
             # Never expose upstream bodies, subprocess logs, credentials or prompts.
             error=exc.detail if isinstance(exc,HTTPException) else "Generation interrupted. Check provider records before resubmitting."
             with self.db() as db:
-                db.execute("UPDATE jobs SET state='failed',error=?,terminal=? WHERE id=?",
+                db.execute("UPDATE jobs SET state='failed',error=?,terminal=? WHERE id=? AND state='running'",
                            (error,exc.outcome if isinstance(exc,TerminalTask) else None,key))
 
     def get(self,key):
@@ -320,8 +328,8 @@ def install_jobs(app,store,preferences,body):
         return await run_in_threadpool(jobs.reserve,job,background)
 
     @app.get("/api/jobs")
-    def list_jobs(project: str):
-        return jobs.list(project)
+    def list_jobs(project: str,task: Optional[str]=None):
+        return jobs.list(project,task)
 
     @app.post("/api/jobs/estimate")
     async def estimate_job(request: Request):
@@ -347,6 +355,15 @@ def install_jobs(app,store,preferences,body):
     @app.get("/api/jobs/{key}")
     def get_job(key: str):
         return jobs.get(key)
+
+    @app.post("/api/jobs/{key}/cancel")
+    def cancel_analysis(key: str):
+        with jobs.db() as db:
+            changed=db.execute("""UPDATE jobs SET state='cancelled',error='Cancelled locally. The provider may still charge.'
+                                WHERE id=? AND task='analysis' AND state='running'""",(key,))
+            if not changed.rowcount:
+                raise HTTPException(409,"Analysis is no longer running. Refresh its status.")
+        return {"state":"cancelled"}
 
     @app.post("/api/jobs/{key}/resume",status_code=202)
     def resume(key: str,background: BackgroundTasks):

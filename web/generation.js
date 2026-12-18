@@ -104,5 +104,5 @@ export async function receipts(api,project,button){
  box.innerHTML=jobs.map(j=>`<article><small>${esc(j.state)} · ${esc(j.provider)} · ${esc(new Date(j.created*1000).toLocaleString())}</small>
  <b>${label[j.task]} · ${esc(j.target||'Story')}</b><p>${esc(j.model||'default')} · ${j.cost==null?'Cost not reported':'Reported cost $'+esc(j.cost)}</p>
  ${j.remote?'<p>Task '+esc(j.remote)+'</p>':''}${esc(j.error)}
- <div class=row>${j.state==='complete'?button('retrieve','Open result',j.id):j.remote&&!j.terminal&&j.state!=='running'?button('resume','Resume download',j.id):''}</div></article>`).join('')||'No requests in this project.'
+ <div class=row>${j.task==='analysis'&&j.state==='running'?button('cancelAnalysis','Cancel analysis',j.id):j.state==='complete'?button('retrieve','Open result',j.id):j.remote&&!j.terminal&&j.state!=='running'?button('resume','Resume download',j.id):''}</div></article>`).join('')||'No requests in this project.'
 }
