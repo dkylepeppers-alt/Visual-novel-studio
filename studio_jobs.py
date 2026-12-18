@@ -142,17 +142,21 @@ class Jobs:
             db.execute("CREATE INDEX IF NOT EXISTS jobs_target ON jobs(project,task,target,state)")
             self.restart=[]
             # Legacy failures have no durable send marker. Treat them conservatively once.
-            states=("running","failed","interrupted") if "submitted" not in columns else ("running",)
+            states=("running","failed","interrupted") if "submitted" not in columns else ("running","recoverable")
             for row in db.execute("SELECT * FROM jobs WHERE state IN ("+",".join("?"*len(states))+")",states).fetchall():
                 if row["task"] not in ("references","scenes"):
                     if row["state"]=="running":
                         db.execute("UPDATE jobs SET state='interrupted' WHERE id=?",(row["id"],))
                     continue
+                staged=self.pending(row["id"]).is_file()
+                if row["state"]=="recoverable" and not staged:
+                    continue
                 if self.restore(db,row):
                     continue
                 sent="submitted" not in columns or row["submitted"] is not None or row["remote"]
-                state=self.outcome(row,row["terminal"]) if sent else "failed"
-                if row["state"]=="running" and (state=="interrupted" or
+                local=staged and self.valid_pending(row["id"])
+                state=self.outcome(row,row["terminal"],local) if sent or staged else "failed"
+                if row["state"]=="running" and (local or state=="interrupted" or
                         state=="recoverable" and row["remote"] and not row["terminal"]):
                     self.restart.append(row["id"])
                 db.execute("UPDATE jobs SET state=?,error=COALESCE(error,?) WHERE id=?",
@@ -161,8 +165,15 @@ class Jobs:
     def pending(self,key):
         return self.output(key).with_suffix(".pending")
 
-    def outcome(self,row,terminal):
-        if self.pending(row["id"]).is_file():
+    def valid_pending(self,key):
+        try:
+            image_data(self.pending(key).read_bytes())
+            return True
+        except Exception:
+            return False
+
+    def outcome(self,row,terminal,local):
+        if local:
             return "recoverable"
         if row["checked"] and json.loads(row["checked"])["disposition"]=="charged":
             return "recoverable"
@@ -251,7 +262,7 @@ class Jobs:
     def row(self,row):
         data=dict(row)
         if data["state"]=="recoverable":
-            data["local_result"]=self.pending(row["id"]).is_file()
+            data["local_result"]=self.valid_pending(row["id"])
         data["detail"]=json.loads(data["detail"]) if data.get("detail") else None
         data["checked"]=json.loads(data["checked"]) if data.get("checked") else None
         return data
@@ -378,7 +389,7 @@ class Jobs:
             row=db.execute("SELECT * FROM jobs WHERE id=?",(key,)).fetchone()
             require(row and row["state"] in ("interrupted","recoverable","unknown") and
                     row["task"] in ("scenes","references"),"No resumable provider receipt.")
-            local=self.pending(key).is_file()
+            local=self.valid_pending(key)
             poll=row["remote"] and row["provider"] in ("spicy","custom_image") and not row["terminal"]
             require(local or row["remote"] and row["provider"] in ("spicy","custom_image"),
                     "No resumable provider receipt.")
@@ -451,7 +462,7 @@ class Jobs:
                     if self.restore(db,row):
                         return
                     if row["submitted"] is not None or row["remote"] or self.pending(key).is_file():
-                        state=self.outcome(row,terminal)
+                        state=self.outcome(row,terminal,self.valid_pending(key))
                 db.execute("""UPDATE jobs SET state=?,error=?,terminal=?,finished=?
                               WHERE id=? AND state='running'""",
                            (state,error,terminal,int(time.time()) if terminal or state=="failed" else None,key))

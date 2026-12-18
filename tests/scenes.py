@@ -79,6 +79,8 @@ def adapter():
                 answer = tags + (" rewritten tighter" if system.startswith("Rewrite") else " drafted from the brief")
                 return self.reply(200, {"choices": [{"message": {"content": answer}}]})
             prompt = data["prompt"]
+            if prompt == "MALFORMED":
+                return self.reply(200, {"data": [{"b64_json": base64.b64encode(b"bad image").decode()}]})
             if "ERROR" in prompt:
                 return self.reply(500, {"error": "synthetic"})
             if "FAIL" in prompt:
@@ -229,21 +231,23 @@ def recovery():
             assert read(saved["id"])["image"] == saved["image"]
             assert read(lost["id"])["state"] == "unknown"
             # Startup polls the original ID without a browser or a new submission.
-            assert wait(base, pending["id"])["state"] == "complete"
-            assert len(json.loads(backend.call(base + "/api/jobs?project=fixture"))) == 103
+            # Staged direct responses have no provider ID. Startup must finish them locally.
+            for item in (pending, invalid, storage):
+                for _ in range(300):
+                    if read(item["id"])["state"] == "complete":
+                        break
+                    time.sleep(.03)
+                assert read(item["id"])["image"] == saved["image"]
+            assert len(json.loads(backend.call(base + "/api/jobs?project=fixture"))) == 101
             totals = read("costs?project=fixture")
             assert totals["reported"] == "0.120202" and read("costs?project=other")["reported"] is None
-            for item in (lost, invalid):
-                job(base, 409, target=item["target"], text="Duplicate")
+            job(base, 409, target=lost["target"], text="Duplicate")
             backend.call(url + lost["id"] + "/check/charged", method="POST")
             backend.call(url + lost["id"] + "/check/ended-uncharged", status=409, method="POST")
             assert read(lost["id"])["checked"]["disposition"] == "charged"
             job(base, 409, target="lost", text="Duplicate")
-            backend.call(url + invalid["id"] + "/resume", status=202, method="POST")
-            assert wait(base, invalid["id"])["state"] == "complete"
-            backend.call(url + invalid["id"] + "/resume", status=422, method="POST")
-            backend.call(url + storage["id"] + "/resume", status=202, method="POST")
-            assert wait(base, storage["id"])["state"] == "complete"
+            for item in (invalid, storage):
+                backend.call(url + item["id"] + "/resume", status=422, method="POST")
             backend.call(url + pending["id"] + "/resume", status=422, method="POST")
             assert wait(base, pending["id"])["state"] == "complete"
             assert [c[0] for c in calls[sent:]] == ["GET"]
@@ -263,6 +267,11 @@ def server():
             old = json.loads(backend.call(base + "/api/jobs?project=fixture"))
             assert [(j["id"], j["detail"], j["cost"]) for j in old] == [("old-job", None, "0.01")]
             generation.configure(base, endpoint)
+            malformed = job(base, target="bad", text="MALFORMED")
+            assert malformed["state"] == "unknown"
+            job(base, 409, target="bad", text="Duplicate")
+            backend.call(base + "/api/jobs/" + malformed["id"] + "/check/ended-uncharged", method="POST")
+            assert wait(base, malformed["id"])["state"] == "failed"
             posts = lambda: [c for c in calls if c[0] == "POST" and c[1].endswith("/images/generations")]
             # Direct result. The body follows the adapter contract in TOOLS.md.
             done = job(base, **scene("@image1 Ada at the door.", render=dict(aspect="3:2", options=dict(seed=7))))

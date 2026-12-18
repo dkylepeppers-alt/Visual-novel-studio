@@ -62,6 +62,7 @@ Before acknowledging a batch, persist its order and a private immutable request 
 - [x] Submit a synthetic batch of eight with concurrency two using a fake provider. Verify order, slot use, completion and takes registered in the right frames and references.
 - [x] Pause, resume and cancel at each point. Verify that cancelled items made no request.
 - [x] Kill the server during submission, after a task ID and during download. Verify `unknown` and `interrupted` states, provider checks and that no item is resubmitted without a recorded check.
+- [x] Validate staged downloads before recovery, finish interrupted direct saves locally and preserve charge evidence for invalid images. Retry failed activity reads, retain open selections and mark submitted scenes before dispatch for offline merge checks.
 - [x] Restart with the tab closed and pending work. Check unchanged payloads dispatch once and synced edits invalidate stale work. Resume a custom polling fixture by task ID with no new submission.
 - [x] Attempt duplicate submissions through all three paths after an uncertain response, a confirmed charge and a still-active uncharged task. Verify zero additional submissions. Allow retry after a terminal uncharged failure.
 - [x] Fail download, validation and storage separately. Recover twice from a fake provider or local result. Assert one submission, one receipt and one registered take.

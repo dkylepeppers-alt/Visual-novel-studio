@@ -140,6 +140,8 @@ SQLite migration adds `submitted`, `finished` and `checked`. Older failed image 
 
 ### Persistent image batches
 
+On restart, Studio validates staged images and finishes interrupted local saves even without a provider task ID. Invalid bytes alone do not count as a recoverable result. Studio still checks charge evidence and remote task IDs before allowing reconciliation.
+
 `POST /api/batches` accepts a browser `revision`, a list of image job payloads in `items` and an optional linked `disk` with ID and revision. The entire JSON request shares the 128 MiB limit. An immediate SQLite transaction reserves all targets and writes ordered receipts with batch ID, position and snapshot number. Private `pending_images` rows store the immutable prompts, ordered bindings and encoded bytes separately from receipts. Jobs load provider credentials at dispatch. Only the local server processes this queue. Run one server per private home.
 
 `GET /api/batches/activity?project=…` returns targets, state and sync revision. The browser posts updated descriptors without image bytes, or null for an unavailable target, to `POST /api/batches/sync`. The server compares ordered digests, bindings, prompt, versions and render options. Older syncs cannot overwrite newer ones. A mismatch invalidates waiting work. Linked disk jobs conservatively fail if the published revision changes, even on unrelated edits. Offline changes have no effect until synced. The worker checks settings revision and validates pinned media before dispatch. It shares the configured concurrency limit with structured analysis and single jobs.

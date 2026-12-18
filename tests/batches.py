@@ -218,14 +218,34 @@ def browser():
         widths()
         click("Get estimates")
         expect(page.locator("#quote0")).to_have_text("No estimate")
-        click("Submit batch")
-        expect(page.locator("#jobList .batch")).to_contain_text("8 / 8 complete",timeout=20000)
-        widths()
-        assert len(calls)==8 and not errors,errors
+        # Fail activity until a second picker is open, then let the automatic retry collect.
+        activity="**/api/batches/activity?*"
+        page.route(activity,lambda route:route.fulfill(status=503,json={"detail":"Temporary outage"}))
+        with page.expect_response(lambda r:"/api/batches/activity?" in r.url and r.status==503):
+            click("Submit batch")
+        markers=page.evaluate("""()=>Object.keys(localStorage).filter(k=>k.startsWith('vns-work-'))
+            .map(k=>JSON.parse(k.slice('vns-work-'.length))[1]).sort()""")
+        assert markers==[f"F{i:03}" for i in range(1,9)]
+        click("Assets")
+        click("Select missing")
+        click("Get estimates")
+        expect(page.locator("#quote0")).to_have_text("No estimate")
+        choice=page.locator("[data-batch-pick]").first
+        choice.uncheck()
+        page.unroute(activity)
         def saved():
             return page.evaluate("""async()=>{const db=await new Promise(ok=>{const r=indexedDB.open('vn-studio-v1');r.onsuccess=()=>ok(r.result)})
               return new Promise(ok=>{const r=db.transaction('projects').objectStore('projects').getAll();r.onsuccess=()=>ok(r.result[0])})}""")
         until(lambda: [len(f["takes"]) for f in saved()["frames"]]==[1]*8+[0])
+        expect(choice).not_to_be_checked()
+        expect(page.locator("#quote0")).to_have_text("No estimate")
+        click("Close selection")
+        if page.locator("#more").is_visible():
+            page.locator("#more").click()
+        click("Queue")
+        expect(page.locator("#jobList .batch")).to_contain_text("8 / 8 complete",timeout=20000)
+        widths()
+        assert len(calls)==8 and not errors,errors
         click("Open result")
         expect(page.locator("output")).to_contain_text("already saved")
         assert len(saved()["frames"][7]["takes"])==1

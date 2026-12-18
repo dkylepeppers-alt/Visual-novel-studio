@@ -1082,7 +1082,7 @@ async function registerImage(result){
   if(result.created&&SC.splitSince(frame,result.created))SC.addFlag(frame,SC.FLAGS.split)
  }
  await save(q,media,true)
- if(!dirty&&(view==='History'||view==='Assets'||result.batch&&view==='Storyboard'))draw()
+ if(!dirty&&!$('#batchPicker #batchSummary')&&(view==='History'||view==='Assets'||result.batch&&view==='Storyboard'))draw()
  toast(result.task!=='references'?'New take in History. Master unchanged.':legacy?'Saved as a new manual reference. Master unchanged.':'Take added. Master unchanged.')
 }
 // Refresh only provider labels. Keep draft inputs intact and never replay the request.
@@ -1448,6 +1448,8 @@ async function batchAction(action,id){
  if(!latest||latest.rev!==p.rev)throw Error('Project changed in another tab. Reopen it before submitting.')
  const payload=json({revision:p.rev,items,disk:diskLink()})
  if(payload.size>server.limit)throw Error('Batch exceeds 128 MiB. Select fewer items.')
+ // A lost response can still mean the server accepted the batch.
+ if(task==='scenes')for(const item of items)localStorage.setItem(workKey(item.target),'pending')
  await withCurrentProvider(()=>api('batches','POST',payload))
  picking=null
  view='Queue';draw();scrollTo(0,0)
@@ -1476,7 +1478,7 @@ function watchBatches(key,delay=300){
 }
 async function collectBatch(key){
  if(p?.key!==key||!server)return
- let pending=false
+ let pending=true // Only a successful activity read can establish that the queue is idle.
  try{
   const rows=await activity(key)
   pending=rows.some(j=>['queued','running'].includes(j.state))

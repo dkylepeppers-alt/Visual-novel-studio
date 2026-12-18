@@ -6,7 +6,7 @@ A mobile-first workspace for turning a manuscript into an illustrated story. Rea
 
 ## Generating a batch
 
-With the local server connected, open **Storyboard** or **Assets → Reference images**. Save your prompts, then choose **Select** or **Select missing**. Check the providers, models and blocked items. **Get estimates** is optional and can upload reference images to SpicyAPI. **Submit batch** starts the ready items in order. The server keeps working after the tab closes. Reopen the same browser project to collect takes.
+With the local server connected, open **Storyboard** or **Assets → Reference images**. Save your prompts, then choose **Select** or **Select missing**. Check the providers, models and blocked items. **Get estimates** is optional and can upload reference images to SpicyAPI. **Submit batch** starts the ready items in order. The server keeps working after the tab closes. Reopen the same browser project to collect takes. Collection retries after a connection failure and keeps an open batch selection and its estimates intact.
 
 **More → Queue** shows progress, estimates and reported charges by batch and model. Pause or cancel pending items here. Sent requests continue. A batch can contain up to 128 MiB of JSON including encoded images.
 
