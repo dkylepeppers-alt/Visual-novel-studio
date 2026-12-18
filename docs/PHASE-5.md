@@ -1,6 +1,6 @@
 # Phase 5 · Reference workspace
 
-**Status — implemented on branch, not merged.** One implementation PR after [Phase 1B](PHASE-1B.md) and before [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#5-reference-workspace) tracks delivery. This document defines the behavior. It is not a delivered release until the branch is merged and verified on main.
+**Status — merged in [PR #21](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/21).** One implementation PR after [Phase 1B](PHASE-1B.md) and before [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#5-reference-workspace) tracks delivery. This document defines the behavior. The README checks pass on main at `037cdb2`. Debian PRoot testing remains before Phase 5 is marked delivered.
 
 A writer should be able to turn the 3C reference plan into approved masters for every recurring character, wardrobe, location and object, generate or upload alternatives, compare them on a phone and lock the one that scenes should use. A dependent reference must build on an approved master, never on a guess.
 
