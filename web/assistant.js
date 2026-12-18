@@ -24,11 +24,11 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <p>Analysis · ${esc(profile.provider)} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</p>
  <label>Conversation<select id=chatThread></select></label>
  <div class=row>${btn('chatNew','New conversation')}${btn('chatDelete','Delete conversation')}</div>
- <div id=chatLog></div>
+ <div id=chatRecovery></div><div id=chatLog></div>
  <label>Mode<select id=chatMode><option>Ask</option><option>Review</option><option>Agent</option></select></label>
  <fieldset id=chatFields hidden><legend>Allow Agent to edit</legend>
  ${['prompt','notes','instant','framing','camera','lighting','referencePrompt','repair','insert','move','split','merge','remove'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</fieldset>
- <p>Ask reads. Review previews edits. Agent saves eligible prompt, note and shot brief and reference changes immediately.</p>
+ <p>Ask reads. Review previews edits. Agent saves eligible changes immediately and submits checked renders.</p>
  <details><summary>Frame scope · <span id=chatCount></span></summary>
  <div class=row>${btn('chatAll','All frames')}${btn('chatNone','Clear')}</div>
  ${p.structure?.chapters?.length?`<details><summary>Select by chapter</summary>
@@ -45,7 +45,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <div id=chatGuides></div>
  <p id=chatCapability>Checking model capabilities…</p>
  <details><summary>Inspect images this turn</summary>
- <p>Checked images go to ${esc(profile.provider)} · ${esc(settings.profiles[profile.provider]?.base)} with the first call only.</p>
+ <p>Checked images go to ${esc(profile.provider)} · ${esc(settings.profiles[profile.provider]?.base)} with the first call for their segment only.</p>
  ${[['scenes',p.frames],['references',p.assets]].flatMap(([task,items])=>items.map((item,i)=>{
   const shots=[['master',item.master||item],...(item.takes||[]).map(t=>[t.version,t.image])]
   return `<div hidden data-owner="${task}" data-index="${i}">${shots.map(([version,image])=>image?.sha256?
@@ -59,9 +59,9 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
   const inputs=task==='scenes'?item.inputs.map(x=>x.asset||x.previous?.frame):item.depends||[]
   return `<div hidden data-owner="${task}" data-index="${i}"><label><input type=checkbox data-render value="${esc(JSON.stringify({task,id:item.id}))}"> Generate ${esc(item.id)} · ${esc(profile.provider)} · ${esc(profile.model)} · inputs ${esc(inputs.join(', ')||'none')}</label></div>`
  })).join('')}</details>
- <p id=chatAccess></p>
+ <p role=status id=chatAccess></p>
  <label>Request<textarea id=chatText rows=4 maxlength=6000 placeholder="Check continuity across these frames"></textarea></label>
- <p>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the analysis profile. Up to four model calls.</p>
+ <p>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the analysis profile. Up to four model calls per segment of 12 frames or 25 references.</p>
  <div class=row>${btn('chatSend','Send','','primary')}${btn('chatRefresh','Refresh')}</div>
  <p role=status id=chatStatus></p>
  ${btn('chatCheck','Check production locally')}<div id=chatChecks role=status></div>
@@ -77,6 +77,19 @@ export function scope(p){
 
 export function references(p){
  return [...document.querySelectorAll('[data-reference]:checked')].map(x=>p.assets[+x.value])
+}
+
+function comparison(edit,esc){
+ const line=(label,text)=>`<p><strong>${label}</strong> · ${esc(text)}</p>`
+ if(!edit.comparison)return line('Before',edit.before)+line('After',edit.after)
+ const summarize=f=>!f?'Retired':[
+  'lines '+f.lines.join('–'),f.anchor?'anchor '+f.anchor.join(', '):'end of excerpt',
+  ...f.inputs.map(i=>'@image'+i.slot+' '+(i.asset||i.previous?.frame)+' '+(i.digest||'').slice(0,10))
+ ].join(' · ')
+ const result=JSON.parse(edit.comparison)
+ return line('Before',summarize(JSON.parse(edit.before)))+line('After',summarize(result.frame))+
+  (result.added.length?line('Added',result.added.join(', ')):'')+
+  (result.retired.length?line('Retired',result.retired.join(', ')):'')
 }
 
 export function mount(p,link,api,btn,esc){
@@ -123,20 +136,27 @@ export function mount(p,link,api,btn,esc){
    const submit=r.mode==='Review'&&!r.batch&&!r.cancelled&&['applied','ready'].includes(r.state)&&
     (r.published||r.revision)===link.revision&&r.renders?.length
    const active=r.jobs?.some(j=>['queued','paused','running'].includes(j.state))
-   const cost=costs.length&&costs.every(x=>x!=null)?'$'+costs.reduce((s,x)=>s+Number(x),0):'cost unknown'
+   const reported=costs.filter(x=>x!=null)
+   const cost=reported.length?'$'+Number(reported.reduce((s,x)=>s+Number(x),0).toPrecision(12))+
+    (reported.length<costs.length?' reported · remaining cost unknown':''):'cost unknown'
    const tokens=r.usage.every(x=>x.tokens!=null)&&r.usage.length?r.usage.reduce((s,x)=>s+x.tokens,0)+' tokens':'tokens unknown'
    return `<article data-turn="${esc(r.run)}"><small>${esc(r.mode)}${r.skillVersion?' · Illustrator v'+esc(r.skillVersion):''} · v${r.revision} · ${esc(r.state)} · ${r.usage.length} calls · ${tokens} · ${cost}</small>
     <p><b>${esc(r.message)}</b></p><p style="white-space:pre-wrap">${esc(r.answer||r.progress||'Working…')}</p>
+    ${r.state==='failed'&&r.answer?`<p>${esc(r.progress)}</p>`:''}
+    ${!r.answer&&r.checkpoints?.length?`<details><summary>Completed segments</summary>${esc(r.checkpoints.join('\n'))}</details>`:''}
     <p>${esc(r.provider)} · ${esc(r.model)} · ${esc(Object.entries(r.guideVersions||{}).map(([k,v])=>k+' '+v).join(', '))}</p>
     <details><summary>Scope · ${r.ids.length} frames · ${r.refs?.length||0} references${(r.published||r.revision)!==link.revision?' · stale evidence':''}</summary>
-    ${r.ids.map(id=>btn('chatFrame',id,id)).join('')}${(r.refs||[]).map(id=>btn('chatReference',id,id)).join('')}
+    ${(r.evidence||r.ids.map(id=>({id}))).map(f=>btn('chatFrame',f.id+(f.lines?' · lines '+f.lines.join('–'):''),f.id)+
+     (f.takes?.length?btn('history','Takes · '+f.takes.join(', '),f.id):'')).join('')}${(r.refs||[]).map(id=>btn('chatReference',id,id)).join('')}
     ${esc((r.images||[]).map(x=>x.id+' '+x.version).join(', ')||'Text only')}</details>
-    ${(r.applied||r.edits||[]).map((x,i)=>`<section><label>${pending&&!x.blocked?`<input type=checkbox value="${i}" data-accept>`:''}
-     ${esc(x.id)} · ${esc(x.field)} ${esc(x.blocked)}</label><p>${esc(x.reason)}</p>
-     <p>Before · ${esc(x.before)}</p><p>After · ${esc(x.after)} ${esc(x.comparison||'')}</p></section>`).join('')}
+    ${(r.edits||[]).map((x,i)=>`<section><label>${pending&&!x.blocked?`<input type=checkbox value="${i}" data-accept>`:''}
+     ${esc(x.id)} · ${esc(x.field)} ${esc(x.blocked||(r.appliedIndices?.includes(i)?'Saved':r.appliedIndices?'Skipped':''))}</label><p>${esc(x.reason)}</p>
+     ${comparison(x,esc)}</section>`).join('')}
     ${pending?btn('chatEligible','Select eligible',r.run)+btn('chatDeselect','Select none',r.run)+btn('chatApply','Apply selected',r.run):''}
     ${r.state==='applied'?btn('chatUndo','Undo edits',r.run):''}
-    <p>${esc((r.steps||[]).join(' → '))}</p>
+    <details><summary>Run · ${esc(r.run)}</summary><p>${esc((r.steps||[]).join(' → '))}</p>
+    <p>${esc((r.fields||[]).join(', '))}</p>
+    ${(r.evidenceJobs||[]).map(j=>`<p>${esc(j.target)} · ${esc(j.id)} · ${esc(j.state)}</p>`).join('')}</details>
     ${(r.renders||[]).map((t,i)=>{
      const required=t.dependencies?.filter(n=>!r.appliedIndices?.includes(n)).map(n=>r.edits[n].field)||[]
      return `<label>${submit&&!t.blocked&&!required.length?`<input type=checkbox data-submit value="${i}">`:''}
@@ -145,7 +165,7 @@ export function mount(p,link,api,btn,esc){
     ${submit?btn('chatSubmit','Submit batch',r.run):''}
     ${(r.skipped||[]).map(x=>`<p>Skipped ${esc(x.id)} · ${esc(x.reason)}</p>`).join('')}
     ${r.queueError?`<p>Queue · ${esc(r.queueError)}</p>`:''}
-    ${(r.jobs||[]).map(j=>`<p>${esc(j.target)} · ${esc(j.state)} · ${esc(j.id)} ${esc(j.remote||'')} ${esc(j.error||'')}</p>`).join('')}
+    ${(r.jobs||[]).map(j=>`<p>${esc(j.target)} · ${esc(j.state)} · ${esc(j.id)} ${esc(j.remote||'')} ${esc(j.error||'')}${j.state==='complete'?(j.task==='scenes'?btn('history','Compare takes',j.target):btn('chatReference','View reference',j.target)):''}</p>`).join('')}
     ${r.jobs?.length||r.evidenceJobs?.length?btn('go','Open Queue','Queue'):''}
     ${r.state==='running'||active?btn('chatStop','Stop',r.run):''}</article>`
   }).join('')||'<p>New conversation</p>'
@@ -157,6 +177,9 @@ export function mount(p,link,api,btn,esc){
   const result=await (await api(path)).json()
   if(!box.isConnected||seq!==version)return
   rows=result
+  const latest=rows.find(r=>Math.max(r.published||0,r.undone||0)>link.revision)
+  $('#chatRecovery').innerHTML=latest?`<p>Disk has newer changes. Open them separately to preserve this browser copy.</p>${btn('diskOpen','Reopen published copy',link.id)}`:''
+  const checked=[...box.querySelectorAll('article[data-turn] input:checked')].map(x=>[x.closest('article').dataset.turn,x.hasAttribute('data-submit')?'data-submit':'data-accept',x.value])
   if(rows.some(r=>r.state==='running'||r.jobs?.some(j=>['running','queued'].includes(j.state))))
    timer=setTimeout(()=>{if(box.isConnected)refresh().catch(e=>$('#chatStatus').textContent=e.message)},1800)
   const id=current.get(link.id)||rows[0]?.thread||crypto.randomUUID()
@@ -165,13 +188,18 @@ export function mount(p,link,api,btn,esc){
   thread.replaceChildren(...[...choices].map(([k,v])=>new Option(v,k)))
   choose(id)
   render()
+  for(const [run,kind,value] of checked){
+   const input=$(`[data-turn="${CSS.escape(run)}"] [${kind}][value="${value}"]`)
+   if(input)input.checked=true
+  }
  }
  box.refresh=refresh
  box.newChat=()=>{box.querySelectorAll('[data-render],[data-picture]').forEach(x=>x.checked=false);count();current.set(link.id,crypto.randomUUID());return refresh()}
  box.querySelector('[data-act=chatSend]').disabled=true
  async function capabilities(){
   const caps=await (await api(path+'/capabilities')).json()
-  $('#chatCapability').textContent=caps.tools+' tools · '+(caps.vision?'Vision available':'Text only · vision unavailable or unverified')
+  const profile=caps.warning?caps.warning+' · ':''
+  $('#chatCapability').textContent=profile+caps.tools+' tools · '+(caps.vision?'Vision available':'Text only · vision unavailable or unverified')
   if(caps.vision)box.querySelectorAll('[data-picture]').forEach(x=>x.disabled=false)
   $('#chatGuides').innerHTML=Object.entries(caps.guides).map(([k,v])=>`<label><input type=checkbox data-guide="${esc(k)}" value="${esc(v.digest)}"> ${esc(v.name)} · ${esc(v.version)}</label>`).join('')
  }

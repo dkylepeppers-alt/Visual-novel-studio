@@ -4,9 +4,11 @@
 
 The local server persists conversations by disk project in SQLite. The panel retrieves the latest 50 turns. Up to four prior successful exchanges with matching scope, revision and settings supply context. Deleting a conversation leaves saved project revisions and undo records intact. Keep the database private.
 
-The server rebuilds enabled Illustrator guidance from the bundled skill and checks its digest against the browser selection. Project files cannot supply rules. The catalog also offers hashed manuscript heading and beat guidance. History requires matching guidance, frame and reference selections. Visual turns never enter follow-up context. Vision detection uses a conservative model-name check. The first API call can include up to eight selected local raster images (32 MB encoded total), verified by owner, version and digest. CLI profiles accept text only.
+The server rebuilds enabled Illustrator guidance from the bundled skill and checks its digest against the browser selection. Project files cannot supply rules. The catalog also offers hashed manuscript heading and beat guidance. History requires matching guidance, frame and reference selections. Visual turns never enter follow-up context. Vision detection uses a conservative model-name check. Choose up to eight local raster images per turn (32 MB encoded total). Studio checks the owner, version and digest and sends each image on its segment’s first analysis call. CLI profiles accept text only.
 
 Frame evidence respects split offsets in UTF-16 units and handles LF, CRLF and CR. Invalid offsets block transmission. The server checks the analysis settings revision before each model call and rejects Agent replies that edit unselected fields. Stop retains usage reported by an in-flight call. Local production checks read the project job list without submitting or retrying jobs.
+
+Studio sends bounded segments in manifest order, with up to 12 frames and 25 references per segment. A short excerpt of the preceding findings provides continuity. Studio records each completed segment and validates all proposals before saving any change. Failed or stopped analysis requires a new request. The server retains used run IDs after conversation deletion to prevent replays.
 
 The Node worker uses Pi to request selected frame details. Studio handles analysis credentials, provider calls, validation and revision writes. Usage reflects provider reports. Missing costs are unknown. Check your provider before retrying interrupted requests.
 

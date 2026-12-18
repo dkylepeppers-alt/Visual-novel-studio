@@ -1,5 +1,6 @@
 """Resolve writer-selected context from trusted rules and a single disk revision."""
 import hashlib
+import json
 import re
 
 from fastapi import HTTPException
@@ -60,7 +61,7 @@ def pictures(store, key, selected, refs, turn, profile):
         if owner is None:
             raise HTTPException(422, "Image outside selection.")
         image = (owner.get("master") or (owner if item.task == "references" else {})) if item.version == "master" else next(
-            (t["image"] for t in owner.get("takes", []) if t["version"] == item.version), {})
+            (t["image"] for t in owner.get("takes", []) if t.get("version") == item.version), {})
         if image.get("sha256") != item.digest:
             raise HTTPException(409, "Image changed. Select it again.")
         result.append(raster(store, key, item.digest))
@@ -72,8 +73,35 @@ def pictures(store, key, selected, refs, turn, profile):
 def reference_evidence(asset, project):
     records = (project.get("production") or {}).get("records", [])
     facts = [dict(name=r.get("name"), field=f.get("field"), value=f.get("value"), timeline=f.get("timeline"))
-             for r in records if r.get("id") == asset.get("record") or
+             for r in records if r.get("id") in asset.get("records", []) or r.get("id") == asset.get("record") or
              (r.get("reference") or {}).get("asset") == asset["id"] for f in r.get("facts", [])]
     return dict(id=asset["id"], label=asset.get("label"), prompt=(asset.get("prompt") or {}).get("text", ""),
                 depends=asset.get("depends", []), facts=facts, master=asset.get("sha256"),
-                takes=[t["version"] for t in asset.get("takes", [])])
+                takes=[t.get("version","legacy") for t in asset.get("takes", [])])
+
+
+def segments(details, references):
+    """Keep identical evidence together and preserve manifest order across bounded calls."""
+    groups, group, size = [], [], 0
+    for frame in details.values():
+        weight = len(json.dumps(frame, ensure_ascii=False).encode())
+        if group and (size + weight > 46_000 or len(group) >= 12):
+            groups.append(group)
+            group, size = [], 0
+        group.append(frame)
+        size += weight
+    if group:
+        groups.append(group)
+    refs = []
+    group, size = [], 0
+    for ref in references:
+        weight = len(json.dumps(ref, ensure_ascii=False).encode())
+        if group and (size + weight > 18_000 or len(group) >= 25):
+            refs.append(group)
+            group, size = [], 0
+        group.append(ref)
+        size += weight
+    if group:
+        refs.append(group)
+    return [(groups[i] if i < len(groups) else [], refs[i] if i < len(refs) else [])
+            for i in range(max(len(groups), len(refs)))]

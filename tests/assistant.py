@@ -217,11 +217,72 @@ def storyboard():
         print("PASS storyboard placements, merge scope, retire, binding repair and atomic undo")
 
 
+def recovery():
+    from batches import until
+    import studio_assistant
+    import studio_inference
+    import sqlite3
+
+    def lost(settings, job, note):
+        note("submitted", True)
+        raise TimeoutError()
+
+    with tempfile.TemporaryDirectory() as home, patch("studio_inference.text_result") as model, \
+            patch("studio_jobs.image_result", side_effect=lost) as render:
+        model.return_value = mock(reply())
+        with backend.running(home) as base:
+            api = base+"/api/projects"
+            fixture = disk.project()
+            fixture["frames"][1]["prompt"] = "Open door"
+            saved, _ = disk.save(api, fixture, disk.blobs())
+            path = "/api/projects/"+saved["id"]+"/assistant"
+            data = dict(run=str(uuid4()), thread=str(uuid4()), mode="Agent", settings=0, browser=fixture["key"],
+                        ids=["F002"], renders=[dict(task="scenes",id="F002")], revision=1, message="Generate door")
+            call(base+path, json.dumps(data).encode())
+            until(lambda:json.loads(call(base+path))[0]["jobs"][0]["state"]=="unknown")
+            assert render.call_count == 1
+        with backend.running(home) as base:
+            url = base+path
+            assert json.loads(call(url))[0]["jobs"][0]["state"]=="unknown"
+            call(url,json.dumps(data).encode(),409)
+            call(url,json.dumps(dict(data,run=str(uuid4()))).encode())
+            assert "Reconcile" in json.loads(call(url))[0]["skipped"][0]["reason"]
+            assert render.call_count == 1
+            call(url+"/threads/"+data["thread"],method="DELETE")
+            call(url,json.dumps(data).encode(),409)
+            assert not json.loads(call(url))
+            with patch.object(studio_assistant, "ROOT", Path(home)):
+                call(url,json.dumps(dict(data,run=str(uuid4()),mode="Ask",renders=[])).encode(),503)
+            assert render.call_count == 1
+            fixture["frames"] = [dict(fixture["frames"][1],id="X"+str(i)) for i in range(13)]
+            fixture["key"] = "different-browser"
+            fixture["queue"] = []
+            other, _ = disk.save(base+"/api/projects", fixture, disk.blobs())
+            other_url = base+"/api/projects/"+other["id"]+"/assistant"
+            assert json.loads(call(other_url)) == []
+            request = dict(data,mode="Ask",ids=[f["id"] for f in fixture["frames"]],renders=[],run=str(uuid4()))
+            model.reset_mock()
+            model.side_effect = [mock(dict(answer="First checkpoint")),mock(dict(answer="Second checkpoint"))]
+            call(other_url,json.dumps(request).encode())
+            record = json.loads(call(other_url))[0]
+            assert record["segments"] == model.call_count == len(record["usage"]) == 2
+            assert "First checkpoint" in model.call_args.args[1].text and "F002" not in model.call_args.args[1].text
+            assert "0.01" == record["usage"][1]["cost"]
+            bad = dict(request,run=str(uuid4()),ids=["X1"])
+            model.side_effect = [mock(dict(inspect=["X1"],shell="ignored"))]
+            call(other_url,json.dumps(bad).encode(),422)
+            call(other_url,json.dumps(dict(bad,run=str(uuid4()),guides={"untrusted":"project"})).encode(),409)
+            assert model.call_count==3
+            with sqlite3.connect(Path(home)/"studio.sqlite3") as db:
+                assert db.execute("SELECT count(*) FROM jobs").fetchone()[0]==1
+        print("PASS lost submission, restart, chat deletion, missing Pi, scoped segments and malformed tools")
+
+
 def browser():
     from playwright.sync_api import sync_playwright, expect
     with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model, sync_playwright() as pw:
         chrome = pw.chromium.launch()
-        page = chrome.new_page(viewport={"width": 360, "height": 800})
+        page = chrome.new_context(viewport={"width": 360, "height": 800}).new_page()
         errors = []
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.set_default_timeout(6000)
@@ -282,6 +343,75 @@ def browser():
             expect(card).to_contain_text("<b>note</b>")
             expect(card).to_contain_text("Undo edits")
             assert "binding_order" not in model.call_args.args[1].text
+            # A second tab holds the same review. A later save in the first tab invalidates it.
+            second = page.context.new_page()
+            second.goto(base + "/#studio=" + backend.TOKEN)
+            second.get_by_role("button", name="Open story", exact=True).first.click()
+            second.locator("#more").click()
+            second.get_by_role("button", name="Assistant", exact=True).click()
+            expect(second.locator("#chatLog")).to_contain_text("<b>note</b>")
+            page.locator("#chatMode").select_option("Review")
+            page.locator("#chatText").fill("Update notes again")
+            model.return_value = mock(reply([edit("notes", "Second edit", "F01")]))
+            click("Send")
+            expect(card).to_contain_text("Second edit")
+            second.get_by_role("button", name="Refresh", exact=True).click()
+            other = second.locator("#chatLog article").last
+            other.locator("[data-accept]").check()
+            card.locator("[data-accept]").check()
+            click("Apply selected")
+            expect(card).to_contain_text("Undo edits")
+            other.get_by_role("button", name="Apply selected").click()
+            expect(second.locator("output")).to_contain_text("another tab")
+            second.close()
+            # Interrupt the local copy after disk commit and recover without replay.
+            page.locator("#chatMode").select_option("Agent")
+            page.locator('[data-field][value=notes]').check()
+            page.locator("#chatText").fill("Interrupted save")
+            model.return_value = mock(reply([edit("notes","Interrupted edit","F01")]))
+            page.evaluate("""() => {
+              const original=IDBObjectStore.prototype.put
+              IDBObjectStore.prototype.put=function(...args){
+                if(this.name==='projects'){IDBObjectStore.prototype.put=original;throw Error('Synthetic failure')}
+                return original.apply(this,args)
+              }
+            }""")
+            click("Send")
+            expect(page.locator("#chatRecovery")).to_contain_text("Reopen published copy")
+            calls = model.call_count
+            click("Reopen published copy")
+            expect(page.locator("#assistant")).to_have_count(0)
+            more("Assistant")
+            expect(page.locator("#chatLog")).to_contain_text("Interrupted edit")
+            assert model.call_count == calls
+            # The recovered copy must own a saved disk revision before starting jobs.
+            more("Settings")
+            click("Save revision")
+            expect(page.locator("output")).to_contain_text("Saved to disk")
+            more("Assistant")
+            page.locator("#chatMode").select_option("Review")
+            page.get_by_text("References", exact=True).first.click()
+            page.locator("[data-reference]").first.check()
+            page.locator("#chatRenders summary").click()
+            page.locator("[data-render]").first.check()
+            page.locator("#chatText").fill("Prepare a new headland reference and alternate")
+            model.return_value = mock(reply([edit("referencePrompt","Headland at night","Coast")]))
+            with patch("studio_jobs.image_result") as render:
+                from studio_inference import image_data
+                render.return_value = dict(image=image_data(disk.A),cost="0.04")
+                click("Send")
+                expect(card).to_contain_text("Headland at night")
+                assert not render.called
+                click("Select eligible")
+                click("Apply selected")
+                card.locator("[data-submit]").check()
+                click("Submit batch")
+                expect(card).to_contain_text("complete", timeout=10000)
+                assert render.call_count == 1 and render.call_args.args[1].text == "Headland at night"
+                expect(card).to_contain_text("$0.05")
+                for width in (320,360,390,412,1080):
+                    page.set_viewport_size({"width":width,"height":800})
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
             assert not errors, errors
         except Exception:
             print(page.locator("main").inner_text()[-800:], page.locator("output").inner_text(), errors)
@@ -295,4 +425,5 @@ if __name__ == "__main__":
     visual()
     generation()
     storyboard()
+    recovery()
     browser()

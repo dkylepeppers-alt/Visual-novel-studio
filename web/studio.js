@@ -1737,21 +1737,37 @@ async function chatAction(action,id){
  }
  const frames=assistant.scope(p)
  if(action==='chatCheck'){
-  if(!frames.length)throw Error('Select frames to check.')
+  const assets=assistant.references(project)
+  if(!frames.length&&!assets.length)throw Error('Select frames or references to check.')
   const jobs=await (await api('jobs?project='+encodeURIComponent(project.key))).json()
   const now=assistant.scope(project)
   if(!box.isConnected||project!==p||frames.length!==now.length||frames.some((f,i)=>f!==now[i]))return
-  const report=assistant.diagnostics(frames,jobs,problems)
+  const chosen=assistant.references(project)
+  if(assets.length!==chosen.length||assets.some((a,i)=>a!==chosen[i]))return
+  const report=assistant.diagnostics(frames,jobs,f=>{
+   const issues=problems(f)
+   try{SC.sendable(project,f)}catch(e){issues.push(e.message)}
+   if(f.master?.sha256&&!urls.has(f.master.sha256))issues.push('Missing local master bytes')
+   return issues
+  })
+  for(const asset of assets){
+   const issues=[!asset.prompt?.text?.trim()?'Missing reference prompt':'',
+    !ref.masterDigest(asset)?'Missing master':!urls.has(ref.masterDigest(asset))?'Missing local master bytes':'',
+    ref.dependencyBlock(asset.depends||[],project.assets)].filter(Boolean)
+   report.push({id:asset.id,issues,jobs:jobs.filter(j=>j.task==='references'&&j.target===asset.id&&j.state!=='complete')
+    .map(j=>[j.state,j.id,j.error].filter(Boolean).join(' · '))})
+  }
   $('#chatChecks').innerHTML=report.map(r=>`<article><strong>${esc(r.id)}</strong>
-   <p>${esc(r.issues.join(' · ')||'No frame issues detected')}</p>
+   <p>${esc(r.issues.join(' · ')||'No issues detected')}</p>
    ${r.jobs.map(j=>`<p>${esc(j)}</p>`).join('')}</article>`).join('')+
-   (report.some(r=>r.jobs.length)?'<p>Check existing jobs in Queue before retrying. No jobs submitted.</p>':'')
+   (report.some(r=>r.jobs.length)?'<p>Check existing jobs in Queue before retrying. No jobs submitted.</p>'+btn('go','Open Queue','Queue'):'')
   return
  }
  if(action==='chatFind'){
   const asset=p.assets[$('#chatAsset').value]
   if(!asset)throw Error('Choose a reference.')
-  $('#chatMatches').textContent='Master '+(asset.sha256||'missing')+' · '+(frames.flatMap(f=>f.inputs.filter(i=>i.asset===asset.id)
+  const dependents=assistant.references(p).filter(a=>a.depends?.some(i=>ref.resolve(p.assets,i)?.id===asset.id))
+  $('#chatMatches').textContent=(dependents.length?'Dependent references · '+dependents.map(a=>a.id).join(', ')+' / ':'')+'Master '+(asset.sha256||'missing')+' · '+(frames.flatMap(f=>f.inputs.filter(i=>i.asset===asset.id)
    .map(i=>f.id+' · @image'+i.slot+' · '+i.role+' · '+(i.digest||'unversioned'))).join(' / ')||'No matches')
   return
  }
@@ -1770,8 +1786,10 @@ async function chatAction(action,id){
  const before=await api('projects/'+link.id)
  if(Number(before.headers.get('X-Studio-Revision'))!==link.revision||
     compareMap(await manifest(project),(await prepare(await before.json(),null)).parsed).length)
-  throw Error('Save your edits to disk or reopen the latest disk copy first.')
+  throw Error('Project changed locally or in another tab. Save to disk or reopen the latest copy.')
  if(!box.isConnected||p!==project||p.rev!==localRevision||dirty)throw Error('Project changed. Try again.')
+ const latest=await request(db.transaction('projects').objectStore('projects').get(project.key))
+ if(latest?.rev!==localRevision||p!==project||dirty)throw Error('Changed in another tab. Reopen this project.')
  const run=uid(),status=$('#chatStatus')
  let timer
  try{
