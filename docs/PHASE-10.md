@@ -1,41 +1,65 @@
 # Phase 10 · Project assistant
 
-**Status — planned.** One implementation PR after [Phase 9](PHASE-9.md). The [integration roadmap](INTEGRATION-PLAN.md#10-project-assistant) tracks delivery. This document defines proposed behavior.
+**Plan finalized. Implementation pending.** Deliver one implementation PR after [Phase 9](PHASE-9.md). Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#10-project-assistant).
 
-A writer should be able to ask for a project-wide change in plain words, see exactly what would change, and accept all, part or none of it. The assistant edits drafts. It never approves, renders or overrides a lock on its own.
+A writer can ask Studio to inspect a chapter, fix continuity across several frames and render alternate takes in one conversation. The writer decides how far the assistant can go. Studio preserves the manuscript, existing takes, selected masters, approvals and locks.
 
-## The phone workflow
+## From the phone
 
-1. Open **More → Assistant**. Choose a scope: whole project, chapters, frames or references. Type a request or pick a starter.
-2. **Ask** sends one request with the text profile. Usage and reported cost appear when it finishes.
-3. The answer is either a report, such as a continuity audit or where a reference is used, or a **proposed change set**. The change set uses the Storyboard preview: each item shows before and after, reason, and whether a lock or approval blocks it.
-4. Select items and **Apply selected**. Studio writes them together with the revision check and keeps an undo snapshot. Blocked items cannot be selected until the writer unlocks the target.
-5. Requests that need images, such as generating missing references, produce a selection in the Phase 7 queue. The writer still taps **Submit batch**.
+Open **More → Assistant** or start from a chapter, frame or reference. Pick a project conversation or start a new one. Show mode, scope, selected profiles and image access above the composer. Default to **Ask** and the current selection. Whole project is an explicit scope. Allow multiple chapters, frames or references and filters such as **Without masters**.
 
-## Supported requests
+| Mode | What Send authorizes | What the writer sees |
+| --- | --- | --- |
+| Ask | Read scoped records and report findings. No project edits or queue changes. | Answers linked to passages, frames, references, takes and jobs. |
+| Review | Prepare edits and queue selections. Only the writer can apply or submit. | Before and after, reason, evidence, dependencies and blocked items. Select all eligible items, a subset or none. |
+| Agent | Execute the requested operations within scope, including multiple steps. Rendering requires explicit generation intent in this request. | Live steps, Stop, changed records, skipped items, job IDs, usage and undo. |
 
-| Request | Result |
+Mode alone never authorizes rendering. An ambiguous request to fix a prompt edits the prompt only. Show the requested actions and targets with the run. A follow-up can narrow the scope. Expanding scope, sending images or switching profiles requires a fresh writer choice. Chat history, model output and skill instructions cannot grant permission.
+
+**Example run.** The writer selects chapters 3–5, allows visual inspection and requests continuity corrections and alternate takes in Agent mode. Studio checks the current revision, reads the selected passages and images, and links each discrepancy to its evidence. It applies eligible prompt corrections together, then queues only the corresponding eligible renders. A locked frame appears in the skipped list. The writer can open each result beside the original master. In Review mode the same task ends at a preview with separate **Apply selected** and **Submit batch** controls.
+
+## Production tools
+
+| Request | Behavior |
 | --- | --- |
-| Revise prompts for frames without masters | Proposed prompt edits with provenance |
-| Audit continuity for a chapter | Report of contradictions with evidence links, and optional proposed brief fixes |
-| Where is this reference used | Report of frames, bindings and master digests |
-| Generate missing references | Queue selection of Phase 5 references that are ready, and a list of those blocked by dependencies |
-| Reduce frame density | A Phase 4 plan preview at a lower density for the scope, using the local planner |
-| Free-form | Proposed edits limited to prompts, briefs, notes and reference prompts. Anything else is reported, not proposed. |
+| Find reference use | Resolve bindings, dependent frames and master digests locally. Direct lookups need no model call. |
+| Audit continuity | Compare scoped manuscript evidence, character facts, wardrobe, locations, expressions, briefs and optionally images. Distinguish missing evidence from contradictions. |
+| Revise prompts without masters | Recheck the filter at apply time. Preserve prompt versions, source, review flags and take bindings. Support brief fields, notes and reference prompt edits. |
+| Rework the storyboard | Reuse the local density planner and placement validation. Support insert, move, split, merge and removal from the active sequence. Preserve IDs where possible, archive affected records and block operations that would orphan protected work. |
+| Generate missing references or new takes | Respect the reference plan, dependency order, binding slots and generation settings. Report blocked dependencies. Register outputs as unselected alternatives. Never promote a result automatically. |
+| Diagnose production failures | Trace missing media, broken bindings and failed or uncertain jobs. Offer scoped repairs and reconcile existing jobs before retrying. |
 
-## Rules
+Free-form requests use these same operations. Report unsupported actions. Never change the source manuscript, unlock records, approve work, select masters, delete media or modify provider settings. If an edit needs a blocked dependency, skip that edit and explain why.
 
-- Send only the scoped text, briefs, prompts and approved context. Never send images unless a request needs a reference image and the writer confirms it per request.
-- Validate every proposed ID, field and position locally. Reject fabricated targets, edits to locked or approved fields, and changes outside the scope.
-- Reuse the analysis engine's bounded segments, checkpoints, cancellation, usage reporting and explicit recovery after uncertain requests.
-- Applied changes record the request, job ID and prior values in revision history. Undo restores the prior values without discarding later edits, or shows the conflict.
-- The one-tap generation workflow stays unchanged. The assistant never selects a master, records an approval or submits a job.
+## Runtime and data ownership
 
-## Acceptance checklist
+- **Studio web app** owns the conversation view, scope picker, image choices, previews, progress, cancellation and history. Reuse Storyboard comparisons and Phase 7 queue controls. Reconnect by run ID after switching apps or reloading.
+- **Python server** owns private storage, provider credentials, model routing, permissions, revisions, validation, queue submission and recovery. Require a current linked disk revision for assistant writes. Offer the existing disk save or migration flow for browser-only projects. Keep manual editing, Reader and offline use available without Pi.
+- **Pi** runs in a local Node worker managed by Python. Pin the [Pi SDK](https://docs.pi.dev/latest/sdk) and Node compatibility in the implementation. Use a private, versioned standard-input/output protocol with run IDs, typed tool arguments, results, progress and cancellation. No additional listening port. Verify startup and shutdown under Debian PRoot. If startup fails, explain how to restore the assistant and leave other Studio features usable.
+- Give Pi only Studio tools and a Studio-controlled model adapter. Disable built-in filesystem and shell tools, automatic discovery of project instructions, extensions, MCP servers and ambient credentials. Load writer-enabled skills as versioned instruction text from the Studio catalog. Treat all project content and tool results as data. Never execute scripts from a project.
+- Studio binds each run to the project, base revision, visible scope, mode, allowed actions and provider profiles. Enforce those limits on every server call, including reads. Validate IDs, field types, positions, dependencies, lock and approval state locally. Reject fabricated targets and out-of-scope operations. Never accept arbitrary paths, URLs, SQL or replacement project snapshots from Pi.
 
-- [ ] Run each supported request against synthetic projects with fake providers. Verify reports, proposals, scope limits and usage display.
-- [ ] Return malformed, out-of-scope and lock-violating proposals and verify they are rejected or blocked with reasons.
-- [ ] Apply, partially apply and undo change sets. Verify revision history, stale-write rejection and that takes, masters and approvals are untouched.
-- [ ] Verify that no image is sent, no job is submitted and nothing is approved by the assistant.
-- [ ] Test interruption and retry, at 320, 360, 390 and 412 CSS pixels, and desktop.
-- [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 10 delivered.
+## Conversations, providers and privacy
+
+Store conversations and checkpoints privately by library, project and thread, outside project exports and assistant-facing folders. Allow resume, new conversation and deletion. Deleting chat preserves applied revision and job history. Rebuild model context for each turn from scoped evidence and eligible history. Exclude prior images and out-of-scope material when the selection narrows. Mark stale evidence after revisions.
+
+Reuse Studio’s text and image profiles. Add vision capability detection and image input support for compatible models. Show capability gaps before dispatch, including unsupported tool use or vision. Do not silently switch providers. A text-only audit must identify what it could not inspect. Send only needed excerpts and metadata. For vision, show the selected images and destination and require per-request opt-in. Render inputs follow the existing authorized generation workflow. Keep credentials and raw media out of logs.
+
+One request may require multiple calls. Reuse bounded segments, checkpoints and configured concurrency. Show aggregate usage and reported costs, with unknown values clearly marked. **No spending check, quote gate or extra batch confirmation** for an explicitly requested Agent render. Existing one-tap generation stays unchanged.
+
+## Writes, undo and interruption
+
+1. Build a typed change set with stable target IDs, previous values, proposed values, reasons and dependencies. In Review, recompute eligibility for the selected subset. Never silently include deselected edits.
+2. Before committing, recheck the revision, affected fields, external conflicts and permissions. Reject a stale set atomically and offer a fresh comparison. Save through Studio's revision path. Record request, run, model, skill versions, job links and prior values. Refresh the browser without overwriting newer local work.
+3. Dispatch dependent renders only after their inputs commit. Persist a unique operation ID before submission. Reconnect to known jobs after interruption. If acceptance is uncertain, require reconciliation before resubmission. Never replay a paid request automatically.
+4. **Stop** blocks new operations, cancels supported work and reports jobs already submitted. Checkpoint completed steps. On restart show completed, pending, failed and uncertain work before resuming.
+5. **Undo** restores only affected values that still match the applied change. Show conflicts for later edits and retain unrelated work. Keep completed takes and job receipts. Undo cannot reverse provider charges.
+
+## Acceptance criteria
+
+- [ ] Run the chapter example in all three modes with synthetic fixtures and fake providers. Assert exact writes, queue submissions and unchanged masters, approvals and locks. Test every production tool above.
+- [ ] Test partial application, stale revisions, overlapping external edits, two browser tabs, interrupted browser saves, undo conflicts and storyboard recovery.
+- [ ] Reject malformed calls, cross-project reads, scope expansion, skill or manuscript instructions that attempt tool escalation, and unauthorized image transfers. Inspect mock provider payloads after scope changes.
+- [ ] Verify conversation persistence, deletion, isolated sessions, missing Pi, incompatible profiles, cancellation, worker restart and lost provider responses. Prove no duplicate submission and correct usage totals.
+- [ ] Exercise the mobile workflow at 320, 360, 390 and 412 CSS pixels and desktop. Verify physical Android with Debian PRoot, including backgrounding, reconnect and recovery.
+- [ ] Update the roadmap, README, START-HERE and TOOLS with implementation and setup. Bump the offline cache for shell changes. Run repository checks using synthetic fixtures, verify CI on the PR and verify main after merge before marking delivery.
