@@ -1,6 +1,6 @@
 # Phase 8 · Reader and export
 
-**Status — implemented on the Phase 8 branch. Merge and main verification remain.** One implementation PR after [Phase 7](PHASE-7.md). The [integration roadmap](INTEGRATION-PLAN.md#8-reader-and-export) tracks delivery. The synthetic browser checks run in `tests/reader.py`. A standalone copy requires local bytes for each selected master. Linked references remain supported in project backups.
+**Status — merged in PR #26. [Main CI passed](https://github.com/dkylepeppers-alt/Visual-novel-studio/actions/runs/50312153422).** One implementation PR after [Phase 7](PHASE-7.md). The [integration roadmap](INTEGRATION-PLAN.md#8-reader-and-export) tracks delivery. The synthetic browser checks run in `tests/reader.py`. A standalone copy requires local bytes for each selected master. Linked references remain supported in project backups.
 
 A reader should see the finished illustrated story with nothing from production in the way, and a writer should be able to move the whole project to another device or workspace and get back exactly what they had, including every take and every approval.
 
@@ -41,4 +41,4 @@ The reading copy uses the Reader's own placement code so positions match exactly
 - [x] Verify the reading copy matches Reader positions and contains no prompts, notes, receipts, credentials or production data.
 - [x] Restore a disk project export into browser-only mode and back to disk. Verify media digests.
 - [x] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload.
-- [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 8 delivered.
+- [x] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 8 delivered.

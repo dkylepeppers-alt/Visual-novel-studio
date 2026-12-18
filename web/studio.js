@@ -1,3 +1,4 @@
+import * as external from './external.js'
 import * as reading from './reader.js'
 import {compare as compareMap,manifest,portable,report} from './integrity.js'
 import * as engine from './analysis.js'
@@ -38,11 +39,13 @@ function offlineMerge(ids){
 }
 // The launch secret stays in this tab, outside IndexedDB and project exports.
 let server=null,settings=null
-function diskLink(){
- return JSON.parse(sessionStorage.getItem('vns.disk.'+p.key)||'null')
+function diskLink(project=p){
+ if(!server)return null
+ return JSON.parse(localStorage.getItem('vns.disk.'+server.library+'.'+project.key)||sessionStorage.getItem('vns.disk.'+project.key)||'null')
 }
-function linkDisk(link){
- sessionStorage.setItem('vns.disk.'+p.key,JSON.stringify(link))
+function linkDisk(link,project=p){
+ localStorage.setItem('vns.disk.'+server.library+'.'+project.key,JSON.stringify(link))
+ sessionStorage.removeItem('vns.disk.'+project.key)
 }
 function launchToken(){
  if(!['127.0.0.1','localhost'].includes(location.hostname))return
@@ -69,8 +72,16 @@ async function api(path,method='GET',body){
 // Phase 1B. Reserve every image the revision needs, upload only those the server lacks, then publish.
 async function diskSave(fork){
  const link=!fork&&diskLink()
+ const pack=await exported(true)
+ const saved=await publish(link,pack)
+ linkDisk(saved)
+ draw()
+ showReport('Check export',pack.verification)
+ toast('Saved to disk · revision '+saved.revision)
+ await scanChanges()
+}
+async function publish(link,{blob,media},ticket='',incoming=[]){
  const key=link?link.id:uid()
- const {blob,media,verification}=await exported(true)
  if(blob.size>server.limit)throw Error('Over the disk snapshot limit. Use Export project.')
  let token=''
  if(media.size){
@@ -80,19 +91,123 @@ async function diskSave(fork){
   token=reserved.token
   for(const [i,sha256] of reserved.missing.entries()){
    toast('Uploading images · '+(i+1)+' of '+reserved.missing.length)
-   const rec=await request(db.transaction('media').objectStore('media').get(sha256))
+   const rec=incoming.find(x=>x.sha256===sha256)||await request(db.transaction('media').objectStore('media').get(sha256))
    if(!rec)throw Error('An image is not on this device yet. Open the project again and wait for its images.')
    await api('projects/'+key+'/media/'+sha256+'?token='+token,'PUT',rec.blob)
   }
  }
  const auth=token?'token='+token:''
- const response=link?await api('projects/'+link.id+'?revision='+link.revision+(auth&&'&'+auth),'PUT',blob)
+ const response=link?await api('projects/'+link.id+(ticket?'/external/'+ticket:'')+'?revision='+link.revision+(auth&&'&'+auth),'PUT',blob)
                     :await api('projects?staging='+key+(auth&&'&'+auth),'POST',blob)
- const saved=await response.json()
- linkDisk(saved)
- draw()
- showReport('Check export',verification)
- toast('Saved to disk · revision '+saved.revision)
+ return response.json()
+}
+function migrationList(){
+ const box=$('#migration')
+ box.innerHTML=books.map((q,i)=>`<article><label><input type=checkbox value="${i}"> ${esc(q.title)}</label>
+  <p>${external.summary(q,images)}</p><b>${diskLink(q)?'Save revision':'New disk project'}</b>
+  <p data-result></p></article>`).join('')+btn('previewMove','Preview')+'<span id=moveReady></span>'
+ box.onchange=()=>{$('#moveReady').replaceChildren()}
+}
+async function migrateSelection(move){
+ const box=$('#migration')
+ const selected=[...box.querySelectorAll('input:checked')]
+ if(!selected.length)throw Error('Select at least one project.')
+ if(move&&!$('#moveReady button'))throw Error('Preview your selection first.')
+ $('#moveReady').replaceChildren()
+ box.querySelectorAll('input').forEach(input=>input.disabled=true)
+ try{
+  for(const input of selected){
+   const q=books[+input.value],result=input.closest('article').querySelector('[data-result]')
+   try{
+    const link=diskLink(q)
+    if(move&&input.dataset.link!==JSON.stringify(link))throw Error('Link changed. Preview again.')
+    result.textContent=move?'Verifying disk copy…':'Checking images…'
+    await hydrate(images(q))
+    const pack=await exported(true,q)
+    if(!pack.verification.ok)throw Error(pack.verification.source+' · '+pack.verification.integrity)
+    if(!move){
+     input.dataset.link=JSON.stringify(link)
+     result.textContent='Ready · '+pack.media.size+' local images · '+pack.blob.size+' snapshot bytes'
+     continue
+    }
+    const saved=await publish(link,pack)
+    for(const sha of pack.media.keys()){
+     const bytes=await (await api('projects/'+saved.id+'/media/'+sha)).blob()
+     if(await digest(bytes)!==sha)throw Error('Disk image mismatch · '+saved.id)
+    }
+    const response=await api('projects/'+saved.id)
+    const disk=await response.json(),restored=await prepare(disk,[])
+    const expected=await manifest(q)
+    const verified=report(expected,restored.parsed,await manifest(restored.q))
+    if(Number(response.headers.get('X-Studio-Revision'))!==saved.revision||!verified.ok||
+       compareMap(disk.verification,expected).length||String(external.counts(q,images))!==String(external.counts(disk,images)))
+     throw Error('Disk verification mismatch · '+saved.id+' · '+verified.source)
+    linkDisk(saved,q)
+    input.checked=false
+    input.closest('article').querySelector('b').textContent='Save revision'
+    result.textContent='Verified · revision '+saved.revision+' · '+saved.id.slice(0,8)
+   }catch(e){result.textContent='Skipped · '+e.message}
+  }
+  if(!move)$('#moveReady').innerHTML=btn('moveSelected','Move selected','','primary')
+ }finally{box.querySelectorAll('input').forEach(input=>input.disabled=false)}
+}
+
+let reviewed=null
+async function scanChanges(show=false){
+ const project=p,link=project&&diskLink(project)
+ if(!link||!server)return
+ const list=await (await api('projects/'+link.id+'/external')).json()
+ if(project!==p)return
+ $('#changesNotice')?.remove()
+ if(list.changes.length&&view!=='Settings'){
+  $('main').insertAdjacentHTML('afterbegin','<aside id=changesNotice>'+btn('reviewExternal','External changes · '+list.changes.length)+'</aside>')
+ }
+ const box=$('#externalReview')
+ if(!box)return
+ box.innerHTML=list.changes.length?btn('reviewExternal','Review')+' '+list.changes.length+' external changes':'No external changes.'
+ if(!show)return
+ reviewed={...list,key:p.key,rev:p.rev,id:link.id}
+ box.innerHTML=list.changes.map(item=>external.reviewCard(item,btn,esc)).join('')||'No external changes.'
+ box.onchange=e=>{
+  if(e.target.tagName==='SELECT')for(const label of e.target.closest('article').querySelectorAll('label'))label.hidden=e.target.value!=='edit'
+ }
+}
+async function applyExternal(ticket){
+ const link=diskLink(),item=reviewed?.changes.find(x=>x.ticket===ticket)
+ const card=$('#externalReview [data-id="'+ticket+'"]')?.closest('article')
+ if(!item||!card||reviewed.rev!==p.rev||reviewed.key!==p.key||link.id!==reviewed.id||link.revision!==reviewed.revision)
+  throw Error('Project changed. Reopen and review again.')
+ const choice=card.querySelector('select').value
+ if(!choice)throw Error('Choose a resolution.')
+ const path='projects/'+link.id+'/external/'+ticket
+ const q=structuredClone(p),media=[]
+ let saved
+ try{
+  if(choice==='keep'){
+   saved=await (await api(path+'?revision='+link.revision,'POST')).json()
+  }else{
+   const current=await (await api('projects/'+link.id)).json()
+   if(compareMap(await manifest(p),await manifest(current)).length)throw Error('Save your local revision before applying external changes.')
+   let image,values=item.file
+   if(item.kind==='take'){
+    const blob=await (await api(path)).blob()
+    if(await digest(blob)!==item.digest)throw Error('Image changed. Review again.')
+    media.push({sha256:item.digest,blob})
+    image={sha256:item.digest,bytes:blob.size,type:blob.type}
+   }else if(choice==='edit'){
+    values=Object.fromEntries(Object.keys(item.file).map((key,i)=>[key,card.querySelector('[data-edit="'+i+'"]').value]))
+   }
+   external.apply(q,item,values,image)
+   check(q)
+   const pack=await exported(true,q,true,media)
+   if(!pack.verification.ok)throw Error(pack.verification.integrity)
+   saved=await publish(link,pack,ticket,media)
+   await save(q,media)
+  }
+  linkDisk({id:saved.id,revision:saved.revision})
+  draw()
+  toast(saved.resolved?'Resolution saved':'Disk saved. File changed again. Review it.')
+ }finally{await scanChanges(true)}
 }
 // Download images a disk revision references and this device lacks. The project is already open.
 async function diskMedia(id,key){
@@ -864,7 +979,8 @@ function draw(){
  <p id=count aria-live=polite></p><div class=row>${btn('create','Plan scenes','','primary')}${btn('cancel','Cancel')}</div></section>
  <div class=backup>${file('import','Restore project (.json)','*/*')}
  <span>Open a Studio backup or frame list as a new copy. Export from Settings before clearing browser data. For a disk snapshot, select its project.json together with every file in the project's media folder.</span></div>
- ${server?`<details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
+ ${server?`<section>${btn('migration','Move library to disk')}<div id=migration></div></section>
+ <details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
  <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
  if(view==='Reader')html=`<h1 class=readingTitle>${esc(p.title)}</h1>`+reading.options(p)+reader()
  if(view==='Storyboard')html+=structPanel()+'<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div>
@@ -895,7 +1011,11 @@ function draw(){
    <div class=row>${btn('diskSave',link?'Save revision':'Save to disk','','primary')}${link?btn('diskFork','Save as new project'):''}</div>
    ${btn('providers','Provider settings')}
    <p>Disk saves upload each new image once and keep it as a separate file. No provider requests are made.</p></section>`
-  if(link)html+=`<section><h2>Disk storage</h2><p>Revisions and image files kept for this project on the server.</p>${btn('diskStorage','Check disk storage')}<div id=diskStorage></div></section>`
+  if(link)html+=`<section><h2>Production directory</h2>
+   <p>Install assistant instructions and the bundled skill in this disk project. Update skill replaces the bundled files.</p>
+   <div class=row>${btn('bundle','Production directory')}${btn('bundle','Update skill')}</div><p id=bundleResult></p>
+   <h2>External changes</h2>${btn('scanChanges','Check for changes')}<div id=externalReview></div></section>
+   <section><h2>Disk storage</h2><p>Revisions and image files kept for this project on the server.</p>${btn('diskStorage','Check disk storage')}<div id=diskStorage></div></section>`
  }
  $('main').innerHTML=html
  if(view==='Reader')reading.connect(p,photo)
@@ -924,11 +1044,12 @@ function dataURL(blob){
  const reader=new FileReader()
  return new Promise((ok,fail)=>{reader.onload=()=>ok(reader.result);reader.onerror=()=>fail(reader.error);reader.readAsDataURL(blob)})
 }
-async function exported(disk=false){
+async function exported(disk=false,project=p,edited=false,incoming=[]){
  // Embed each stored digest once, including retired frames and structural undo history.
  // A disk revision lists raster images by digest only. Their bytes go to media files. SVG stays embedded.
- const saved=await request(db.transaction('projects').objectStore('projects').get(p.key))
- if(!saved||saved.rev!==p.rev)throw Error('Changed in another tab. Reopen this project before exporting.')
+ const stored=await request(db.transaction('projects').objectStore('projects').get(project.key))
+ const saved=edited?project:stored
+ if(!stored||stored.rev!==project.rev)throw Error('Changed in another tab. Reopen this project before exporting.')
  const q=portable(saved,disk),nonce=uid().replaceAll('-',''),seen=new Set(),parts=[],cache=new Map(),media=new Map()
  const expected=await manifest(saved)
  q.verification=expected
@@ -964,7 +1085,7 @@ async function exported(disk=false){
  let verification
  try{
   const serialized=JSON.parse(await blob.text())
-  const restored=await prepare(serialized,[],!disk)
+  const restored=await prepare(serialized,[],!disk,incoming)
   verification=report(expected,restored.parsed,await manifest(restored.q))
   if(!serialized.verification||compareMap(serialized.verification,expected).length){
    verification.ok=false
@@ -1012,14 +1133,14 @@ function showReport(title,result){
  $('main').prepend(box)
  if(title==='Check export')box.scrollIntoView({block:'start'})
 }
-async function prepare(input,files,isolated=false){
+async function prepare(input,files,isolated=false,incoming=[]){
  const q=portable(input)
  if(!Array.isArray(q.frames)||!Array.isArray(q.assets))throw Error('Expected a Studio project')
  const media=await extract(q)
  const parsed=await manifest(q)
  check(q)
  q.structure=await structure(q.manuscript,q.structure)
- if(files)media.push(...await companion(q,files,media,isolated))
+ if(files)media.push(...await companion(q,files,[...media,...incoming],isolated))
  return {q,media,parsed}
 }
 async function install(input,files=[],verify=false){
@@ -1653,6 +1774,24 @@ async function act(action,id,blob){
   return
  }
  if(action==='compare'){compare(p.frames[idx],photo);return}
+ if(action==='migration')return migrationList()
+ if(action==='previewMove'||action==='moveSelected')return migrateSelection(action==='moveSelected')
+ if(action==='scanChanges')return scanChanges()
+ if(action==='reviewExternal'){
+  if(view!=='Settings'){
+   if(dirty&&!confirm('Discard unsaved changes?'))return
+   dirty=false;view='Settings';draw()
+  }
+  await scanChanges(true)
+  $('#externalReview').scrollIntoView()
+  return
+ }
+ if(action==='applyExternal')return applyExternal(id)
+ if(action==='bundle'){
+  const result=await (await api('projects/'+diskLink().id+'/bundle','POST')).json()
+  $('#bundleResult').textContent='Skill '+(result.previous?result.previous+' → ':'')+result.version+' · '+result.directory
+  return
+ }
  if(action==='diskList')return diskList()
  if(action==='diskStorage')return diskStorage()
  if(action==='diskUnused')return diskStorage('list')
@@ -1854,6 +1993,7 @@ async function act(action,id,blob){
  }
  if(p)await hydrate(images(p))
  draw()
+ if(p&&server&&diskLink()&&(['open','diskOpen'].includes(action)||action==='go'&&view==='Settings'))await scanChanges()
  if(action==='read')document.querySelectorAll('.reader .anchor')[idx].scrollIntoView({block:'center'})
  else if(['create','import','diskOpen','demo','go','edit','open','history','queue','choose'].includes(action))scrollTo(0,0)
 }

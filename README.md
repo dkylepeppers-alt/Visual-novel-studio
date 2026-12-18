@@ -16,7 +16,7 @@ On the local server, **More → Queue** keeps unresolved image requests visible 
 
 ## Local server with disk projects
 
-See the [integration roadmap](docs/INTEGRATION-PLAN.md). Phase specifications for the remaining work: [1B disk layout](docs/PHASE-1B.md), [5 references](docs/PHASE-5.md), [6 scene production](docs/PHASE-6.md), [7 queue and costs](docs/PHASE-7.md), [8 reader and export](docs/PHASE-8.md), [9 migration](docs/PHASE-9.md) and [10 assistant](docs/PHASE-10.md). The local server adds optional disk snapshots. The browser still saves edits in IndexedDB. A generation button sends the indicated material to the selected provider immediately. Saving and importing do not submit jobs.
+See the [integration roadmap](docs/INTEGRATION-PLAN.md). Phase specifications include [1B disk layout](docs/PHASE-1B.md), [5 references](docs/PHASE-5.md), [6 scene production](docs/PHASE-6.md), [7 queue and costs](docs/PHASE-7.md), [8 reader and export](docs/PHASE-8.md), [9 migration](docs/PHASE-9.md) and [10 assistant](docs/PHASE-10.md). The local server adds optional disk snapshots. The browser still saves edits in IndexedDB. A generation button sends the indicated material to the selected provider immediately. Saving and importing do not submit jobs.
 
 In Debian PRoot with Python 3.11+ and venv available, run these commands from the repository root. Stop the static server first to keep the same address and browser library.
 
@@ -28,8 +28,10 @@ python3 -m venv ~/.venvs/vns
 
 For subsequent launches only the last command is needed. Open the private link printed in the terminal. The random token changes on restart. Studio removes it from the address bar and keeps it in session storage. Keep the link private. If an older cached app opens, reload after the update and reopen the link. A plain visit without a session still works in browser-only mode.
 
+- **Library → Move library to disk** previews selected projects, checks images and verifies saved copies. Browser projects stay in place. Linked projects offer **Save revision**.
+- **More → Settings → Production directory** installs the assistant instructions and bundled skill after the first disk save. Use **Check for changes → Review** to reconcile [external changes](TOOLS.md#external-changes). External takes leave the master and approvals intact.
 - **More → Settings → Save to disk** creates a project. Use **Save revision** after edits. **Save as new project** creates an independent copy. Each save uploads only the PNG, JPEG and WebP images the server does not already hold, then the project JSON with image digests in their place.
-- **Library → Disk projects → List disk projects → Open copy** creates a new browser copy linked to that revision in this tab. The text opens first and images download into the browser as they arrive. After closing the tab, reopen from Disk projects to continue updating it. A stale revision cannot overwrite a newer one.
+- **Library → Disk projects → List disk projects → Open copy** creates a new browser copy linked to that revision on this browser and server library. The text opens first and images download into the browser as they arrive. Reopen the browser copy to continue editing. A stale revision cannot overwrite a newer one.
 - **More → Settings → Disk storage → Check disk storage** shows revisions, image files, size on disk and files changed outside Studio. **Remove unused media** first lists files no revision uses, then **Delete** removes them. Nothing is deleted automatically.
 - Each changed revision stores a JSON snapshot up to 128 MiB, without raster images. Images are stored once per project as files up to 25 MB. SVG images from older projects stay embedded unchanged. New SVG uploads are refused. Drive links remain links.
 
@@ -146,6 +148,7 @@ python tests/storyboard.py
 python tests/scenes.py
 python tests/batches.py
 python tests/reader.py
+python tests/external.py
 ```
 
 Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.

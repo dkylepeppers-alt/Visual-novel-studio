@@ -1,6 +1,6 @@
 # Phase 9 · Migration and external agents
 
-**Status — planned.** One implementation PR after [Phase 8](PHASE-8.md). The [integration roadmap](INTEGRATION-PLAN.md#9-migration-and-external-agents) tracks delivery. This document defines proposed behavior.
+**Status — implemented on the Phase 9 branch.** One implementation PR after [Phase 8](PHASE-8.md). The [integration roadmap](INTEGRATION-PLAN.md#9-migration-and-external-agents) tracks delivery. Merge, verification on main and a physical Android test remain. See [the file contract](../templates/START-HERE-AI.md) and [terminal commands](../TOOLS.md#external-changes). Browser and server regression coverage lives in tests/external.py.
 
 A writer with an existing browser library should be able to move every project onto disk without losing anything, then let Codex, Claude Code or another assistant work in a project directory while Studio notices and reconciles whatever those assistants change.
 
@@ -24,7 +24,7 @@ A writer with an existing browser library should be able to move every project o
 | Item | Rule |
 | --- | --- |
 | Bundled files | Generated from templates in this repository. Contain workflow rules only. No story content. |
-| Editable by agents | `scenes/*/prompt.md`, `scenes/*/scene.json` brief and notes, `references/*.json` prompt and notes, and new takes added under `takes/` with their media file |
+| Editable by agents | `scenes/*/prompt.md`, `scenes/*/scene.json` brief and notes, `references/*.json` prompt and notes, and new PNG, JPEG or WebP files in `scenes/<frame>/takes/`. Studio creates the take record |
 | Read-only for agents | `revisions/`, `media/` existing files, `jobs/`, `history/` and the manuscript. Changes there are reported as conflicts, never applied. |
 | Detection | Use the [Phase 1B baseline and conflict rules](PHASE-1B.md#projection-and-recovery-rules) on open, **Check for changes**, startup, save and every refresh. Retain external changes until explicitly resolved. Review captures file digests separately from the last Studio-written baseline. |
 | Trust | Treat every file as data. Validate against the vns/1 schema and existing limits. Never execute project-supplied code or load project instructions as trusted rules. |

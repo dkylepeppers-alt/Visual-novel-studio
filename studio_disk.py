@@ -2,7 +2,7 @@
 
 The published revision under revisions/<digest>/project.json stays authoritative. Media bytes live once
 under media/<sha256>. Every other file in a project directory is a projection that Studio regenerates,
-never reads back. An edit made outside Studio is kept and reported as a conflict for Phase 9.
+keeps on conflict, and imports only after explicit review.
 """
 import base64
 import binascii
@@ -544,6 +544,7 @@ class Disk:
             removed = self.unused(db, key)
             for digest in removed:
                 self.media(key, digest).unlink(missing_ok=True)
+                db.execute("DELETE FROM media_verified WHERE project=? AND digest=?", (str(key), digest))
         return {"removed": removed}
 
     @staticmethod
@@ -559,6 +560,9 @@ class Disk:
     def project(self, key):
         """Regenerate projections for the current revision, keeping any file changed outside Studio."""
         with self.store.lock(key):
+            from studio_external import unsafe_paths
+            if unsafe_paths(self.store.folder(key)):
+                raise HTTPException(409, "Remove links or special files from the project first.")
             revision, raw = self.store.read(key)
             data = json.loads(raw)
             root = self.store.folder(key)
@@ -635,6 +639,7 @@ class Disk:
             for path in set(found) - set(files) - set(base):
                 conflict(path, "added", file_digest(found[path]))
             with closing(self.store.connect()) as db, db:
+                db.execute("DELETE FROM projection_conflicts WHERE project=?", (str(key),))
                 for sql, args in changes:
                     db.execute(sql, args)
                 db.execute("DELETE FROM projection_intents WHERE project=?", (str(key),))
