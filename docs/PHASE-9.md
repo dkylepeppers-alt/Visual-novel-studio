@@ -1,6 +1,6 @@
 # Phase 9 · Migration and external agents
 
-**Status — planned.** One implementation PR after [Phase 8](PHASE-8.md). The [integration roadmap](INTEGRATION-PLAN.md#9-migration-and-external-agents) tracks delivery. This document defines proposed behavior.
+**Status — implemented on the Phase 9 branch.** One implementation PR after [Phase 8](PHASE-8.md). The [integration roadmap](INTEGRATION-PLAN.md#9-migration-and-external-agents) tracks delivery. Merge, verification on main and a physical Android test remain. See [the file contract](../templates/START-HERE-AI.md) and [terminal commands](../TOOLS.md#external-changes). Browser and server regression coverage lives in tests/external.py.
 
 A writer with an existing browser library should be able to move every project onto disk without losing anything, then let Codex, Claude Code or another assistant work in a project directory while Studio notices and reconciles whatever those assistants change.
 
@@ -8,9 +8,9 @@ A writer with an existing browser library should be able to move every project o
 
 1. **Library → Move library to disk** lists every browser project with its frames, takes, references, decisions and image count. The writer selects projects. Nothing moves without that selection.
 2. **Preview** shows, per project, what will be written and any problem such as missing media. **Move selected** saves each project as a new disk project and verifies counts and digests against the browser copy. The browser copy is kept and linked to the disk project.
-3. **More → Settings → Production directory** writes the bundled assistant files into the disk project: `AGENTS.md`, `START-HERE-AI.md` and `.agents/skills/visual-novel-illustrator/`. **Update skill** replaces the bundled skill with the version shipped in Studio and records both versions.
+3. **More → Settings → Production directory** writes the bundled assistant files into the disk project: `AGENTS.md`, `START-HERE-AI.md` and `.agents/skills/visual-novel-illustrator/`. **Update skill** replaces the bundled skill with the version shipped in Studio and records both versions. Returning to the directory displays its path. Only explicit updates refresh installed templates, and modified instructions block replacement.
 4. When files in the project directory change outside Studio, the project shows **External changes**. **Review** lists each change by frame, reference or record, with Studio's value and the file's value side by side.
-5. For each change choose **Keep Studio**, **Use file** or, for text fields, **Edit merged**. **Apply** rechecks the project revision and the reviewed presence and digest of each affected file under the publication lock, including **Keep Studio**. Validate and apply the same bytes. If a file changed or disappeared, abort the write, preserve both versions and return it to **Review**. Unresolved changes stay listed.
+5. For each change choose **Keep Studio**, **Use file** or, for text fields, **Edit merged**. **Apply** rechecks the project revision and the reviewed presence and digest of each affected file under the publication lock, including **Keep Studio**. Validate and apply the same bytes. If a file changed or disappeared, abort the write, preserve both versions and return it to **Review**. Unresolved changes stay listed. Use **Preview take** before deciding. Draft text survives review refreshes for the same file digest. Retry migration verification on the same publication. After a local save conflict, use **Reopen published copy** to inspect the disk version separately.
 
 ## Migration rules
 
@@ -24,7 +24,7 @@ A writer with an existing browser library should be able to move every project o
 | Item | Rule |
 | --- | --- |
 | Bundled files | Generated from templates in this repository. Contain workflow rules only. No story content. |
-| Editable by agents | `scenes/*/prompt.md`, `scenes/*/scene.json` brief and notes, `references/*.json` prompt and notes, and new takes added under `takes/` with their media file |
+| Editable by agents | `scenes/*/prompt.md`, `scenes/*/scene.json` brief and notes, `references/*.json` prompt and notes, and new PNG, JPEG or WebP files in `scenes/<frame>/takes/`. Studio creates the take record |
 | Read-only for agents | `revisions/`, `media/` existing files, `jobs/`, `history/` and the manuscript. Changes there are reported as conflicts, never applied. |
 | Detection | Use the [Phase 1B baseline and conflict rules](PHASE-1B.md#projection-and-recovery-rules) on open, **Check for changes**, startup, save and every refresh. Retain external changes until explicitly resolved. Review captures file digests separately from the last Studio-written baseline. |
 | Trust | Treat every file as data. Validate against the vns/1 schema and existing limits. Never execute project-supplied code or load project instructions as trusted rules. |

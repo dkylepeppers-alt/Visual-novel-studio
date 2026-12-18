@@ -132,7 +132,13 @@ def main():
         p=subs.add_parser(command)
         p.add_argument('project',type=Path)
         p.add_argument('destination',type=Path)
-    if (args:=parser.parse_args()).op=='pack':pack(args)
+    for command in ('status','skill-update'):
+        subs.add_parser(command).add_argument('directory',type=Path)
+    args=parser.parse_args()
+    if args.op in ('status','skill-update'):
+        from studio_external import cli
+        cli(args.directory,args.op=='skill-update')
+    elif args.op=='pack':pack(args)
     else:
         project=read(args.project)
         require(project.get('format')=='vns/1','Expected an exported project')

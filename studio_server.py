@@ -16,6 +16,7 @@ from studio_settings import Preferences
 from studio_jobs import RESERVED, install_jobs
 from studio_batches import lifespan
 from studio_disk import Disk, MEDIA_LIMIT
+import studio_external as external
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -199,7 +200,11 @@ class Projects:
         with closing(self.connect()) as db:
             rev, digest = self.current(db, key)
         path = self.folder(key) / "revisions" / digest / "project.json"
-        content = path.read_bytes() if path.is_file() else None
+        try:
+            with external.regular(path) as stream:
+                content = stream.read(LIMIT + 1)
+        except OSError:
+            content = None
         if content is None or hashlib.sha256(content).hexdigest() != digest:
             raise HTTPException(409, "Disk revision missing or modified. Save a separate copy.")
         return rev, content
@@ -222,7 +227,7 @@ class Projects:
         finally:
             temp.unlink(missing_ok=True)
 
-    def save(self, raw, key=None, expected=None, token=None, staging=None):
+    def save(self, raw, key=None, expected=None, token=None, staging=None, guard=None):
         """Publish a revision. Media first, then the revision file, then SQLite, then projections."""
         data = validate(raw)
         digest = hashlib.sha256(raw).hexdigest()
@@ -244,6 +249,8 @@ class Projects:
                                 raise HTTPException(409, "Disk copy changed. Reopen it or save a separate copy.")
                         self.disk.verify(db, key, data, token)
                         self.disk.remember(db, key, data)
+                        if guard:
+                            guard()
                         if not new and digest == current:
                             # Unchanged revision. Still refresh projections below: jobs and analysis may have moved on.
                             self.disk.release(db, token)
@@ -253,6 +260,8 @@ class Projects:
                                 self.write(self.folder(key) / "manuscript/original.md", data["manuscript"].encode())
                             path = self.folder(key) / "revisions" / digest / "project.json"
                             self.write(path, raw)
+                            if guard:
+                                guard()
                             db.execute("INSERT OR REPLACE INTO projects VALUES (?,?,?,?)",
                                        (str(key), data["title"], rev + 1, digest))
                             db.execute("INSERT OR IGNORE INTO key_scans VALUES (?,?)", (str(key), digest))
@@ -263,6 +272,8 @@ class Projects:
                     with db:
                         self.disk.release(db, token)
                     raise
+            if guard:
+                return result
             try:
                 self.disk.project(key)
             except Exception:
@@ -311,9 +322,14 @@ def create_app(home, token, port):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    with closing(store.connect()) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS library_identity(id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO library_identity SELECT ? WHERE NOT EXISTS (SELECT 1 FROM library_identity)", (uuid4().hex,))
+        library = db.execute("SELECT id FROM library_identity").fetchone()[0]
+
     @app.get("/api/status")
     def status():
-        return {"version": 1, "limit": LIMIT, "automatic_spending": False,
+        return {"version": 1, "library": library, "limit": LIMIT, "automatic_spending": False,
                 "configured": {name: bool(os.getenv(name)) for name in
                                ("SPICYAPI_API_KEY", "NANOGPT_API_KEY")}}
 
@@ -362,6 +378,33 @@ def create_app(home, token, port):
     def media(key: UUID, digest: str):
         content, kind = store.disk.read(key, digest)
         return Response(content, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/projects/{key}/external")
+    def external_changes(key: UUID, full: bool = False):
+        return external.review(store, key, full=full)
+
+    @app.post("/api/projects/{key}/bundle")
+    def bundle(key: UUID, update: bool = False):
+        return external.bundle(store, key, update)
+
+    @app.get("/api/projects/{key}/external/{ticket}")
+    def incoming(key: UUID, ticket: str):
+        with store.lock(key):
+            item = external.match(store, key, ticket)
+            if item.get("kind") != "take":
+                raise HTTPException(409, external.STALE)
+            data = external.payload(store.folder(key), item["path"], MEDIA_LIMIT)
+            if external.sha(data) != item["digest"]:
+                raise HTTPException(409, external.STALE)
+            return Response(data, media_type=external.sniff(data))
+
+    @app.post("/api/projects/{key}/external/{ticket}")
+    def keep(key: UUID, ticket: str, revision: int):
+        return external.resolve(store, key, revision, ticket)
+
+    @app.put("/api/projects/{key}/external/{ticket}")
+    async def apply_file(key: UUID, ticket: str, revision: int, request: Request, token: str | None = None):
+        return await run_in_threadpool(external.resolve, store, key, revision, ticket, await body(request), token)
 
     @app.get("/api/projects/{key}/storage")
     def storage(key: UUID):
