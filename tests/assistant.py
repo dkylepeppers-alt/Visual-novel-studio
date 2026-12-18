@@ -172,6 +172,51 @@ def generation():
         print("PASS explicit Review and Agent batches, locked targets, committed inputs and idempotence")
 
 
+def storyboard():
+    with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model:
+        api = base + "/api/projects"
+        fixture = disk.project()
+        fixture["queue"] = []
+        fixture["storyboard"]["version"] = 1
+        text = "Ada looks up. Bea nods.\nThe door opens."
+        fixture["manuscript"] = text
+        fixture.pop("production")
+        fixture["structure"].update(sha256=disk.sha(text.encode()), passages=[
+            dict(id="P1", chapter="CH001", scene="SC001", start=0, end=23, first=1, last=1),
+            dict(id="P2", chapter="CH001", scene="SC001", start=24, end=len(text), first=2, last=2)])
+        fixture["frames"] = [dict(fixture["frames"][1], id="F00"+str(i), source_lines=[i,i]) for i in (1,2)]
+        fixture["assets"][0].update(selected="v1", decisions=[dict(action="approve", asset="R1", version="v1", digest=disk.sha(disk.A))])
+        fixture["frames"][0]["inputs"] = [dict(slot=1, asset="R1", role="Identity", digest=disk.sha(disk.B))]
+        saved, _ = disk.save(api, fixture, disk.blobs())
+        project = api + "/" + saved["id"]
+        url = project + "/assistant"
+        revision = 1
+        for field, value in [("move","0"),("split","0"),("insert","0"),("merge","F002"),("remove","retire"),("repair","resolve")]:
+            run = str(uuid4())
+            model.return_value = mock(reply([edit(field,value,"F002" if field=="remove" else "F001")]))
+            data = dict(run=run, thread=str(uuid4()), mode="Agent", fields=[field], revision=revision,
+                        settings=0, ids=["F001","F002"], refs=["R1"], message="Change storyboard")
+            call(url, json.dumps(data).encode())
+            turn = json.loads(call(url))[0]
+            assert turn["state"] == "applied", turn
+            after = json.loads(call(project))
+            assert after["manuscript"] == text and after["frames"] != fixture["frames"]
+            assert len(after["frames"]) == {"split":3,"insert":3,"remove":1,"merge":1}.get(field,2)
+            call(url+"/"+run+"/undo?revision="+str(revision+1), b"")
+            restored = json.loads(call(project))
+            assert restored["frames"] == fixture["frames"] and restored["storyboard"] == fixture["storyboard"]
+            revision += 2
+        model.return_value = mock(reply([edit("merge","F002","F001")]))
+        data.update(run=str(uuid4()), revision=revision, fields=["merge"], ids=["F001"])
+        call(url, json.dumps(data).encode(), 422)
+        model.return_value = mock(reply([edit("insert","999","F001")]))
+        data.update(run=str(uuid4()), fields=["insert"])
+        call(url, json.dumps(data).encode())
+        assert json.loads(call(url))[0]["edits"][0]["blocked"]
+        assert json.loads(call(project))["frames"] == fixture["frames"]
+        print("PASS storyboard placements, merge scope, retire, binding repair and atomic undo")
+
+
 def browser():
     from playwright.sync_api import sync_playwright, expect
     with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model, sync_playwright() as pw:
@@ -249,4 +294,5 @@ if __name__ == "__main__":
     check()
     visual()
     generation()
+    storyboard()
     browser()

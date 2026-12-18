@@ -27,7 +27,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <div id=chatLog></div>
  <label>Mode<select id=chatMode><option>Ask</option><option>Review</option><option>Agent</option></select></label>
  <fieldset id=chatFields hidden><legend>Allow Agent to edit</legend>
- ${['prompt','notes','instant','framing','camera','lighting','referencePrompt'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</fieldset>
+ ${['prompt','notes','instant','framing','camera','lighting','referencePrompt','repair','insert','move','split','merge','remove'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</fieldset>
  <p>Ask reads. Review previews edits. Agent saves eligible prompt, note and shot brief and reference changes immediately.</p>
  <details><summary>Frame scope · <span id=chatCount></span></summary>
  <div class=row>${btn('chatAll','All frames')}${btn('chatNone','Clear')}</div>
@@ -51,6 +51,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
   return `<div hidden data-owner="${task}" data-index="${i}">${shots.map(([version,image])=>image?.sha256?
    `<label><input type=checkbox disabled data-picture value="${esc(JSON.stringify({task,id:item.id,version,digest:image.sha256}))}"> ${esc(item.id)} · ${esc(version)}<span class=thumb>${photo(image)}</span></label>`:'').join('')}</div>`
  })).join('')}</details>
+ <label>Storyboard density<select id=chatDensity><option>Balanced</option><option>Sparse</option><option>Detailed</option></select></label>
  <details id=chatRenders hidden><summary>Generate new takes · this request only</summary>
  <p>Check each requested target. Agent submits immediately after eligible edits. Review waits for Submit batch. Each job sends the saved prompt and bound images to the provider shown.</p>
  ${[['references',p.assets],['scenes',p.frames]].flatMap(([task,items])=>items.map((item,i)=>{
@@ -132,7 +133,7 @@ export function mount(p,link,api,btn,esc){
     ${esc((r.images||[]).map(x=>x.id+' '+x.version).join(', ')||'Text only')}</details>
     ${(r.applied||r.edits||[]).map((x,i)=>`<section><label>${pending&&!x.blocked?`<input type=checkbox value="${i}" data-accept>`:''}
      ${esc(x.id)} · ${esc(x.field)} ${esc(x.blocked)}</label><p>${esc(x.reason)}</p>
-     <p>Before · ${esc(x.before)}</p><p>After · ${esc(x.after)}</p></section>`).join('')}
+     <p>Before · ${esc(x.before)}</p><p>After · ${esc(x.after)} ${esc(x.comparison||'')}</p></section>`).join('')}
     ${pending?btn('chatEligible','Select eligible',r.run)+btn('chatDeselect','Select none',r.run)+btn('chatApply','Apply selected',r.run):''}
     ${r.state==='applied'?btn('chatUndo','Undo edits',r.run):''}
     <p>${esc((r.steps||[]).join(' → '))}</p>

@@ -1763,7 +1763,7 @@ async function chatAction(action,id){
  const renders=mode==='Ask'?[]:[...box.querySelectorAll('[data-render]:checked')].map(x=>JSON.parse(x.value))
  if(action==='chatSend'&&mode==='Agent'&&!fields.length&&!renders.length)throw Error('Choose which fields Agent may edit.')
  const selection={settings:settings.revision,skill:box.querySelector('#chatSkill:checked')?.value||'',
-  browser:p.key,renders,refs,images:[...box.querySelectorAll('[data-picture]:checked')].map(x=>JSON.parse(x.value)),
+  browser:p.key,density:$('#chatDensity').value,renders,refs,images:[...box.querySelectorAll('[data-picture]:checked')].map(x=>JSON.parse(x.value)),
   guides:Object.fromEntries([...box.querySelectorAll('[data-guide]:checked')].map(x=>[x.dataset.guide,x.value])),
   missing:$('#chatMissing').checked,ids:frames.map(f=>f.id),fields}
  const localRevision=project.rev
@@ -1805,7 +1805,8 @@ async function chatAction(action,id){
     if(p!==project||p.rev!==localRevision||dirty)throw Error()
     q.key=project.key;q.rev=localRevision
     await save(q,media)
-    linkDisk(saved,q)
+    idx=Math.max(0,q.frames.findIndex(f=>f.id===project.frames[idx]?.id))
+    linkDisk({id:link.id,revision:saved.revision},q)
     localStorage.removeItem(pendingKey(q))
     draw()
     toast('Saved disk revision '+saved.revision)

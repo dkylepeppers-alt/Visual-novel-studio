@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from studio_settings import Strict
 import studio_skill
+import studio_assistant_board as board
 import studio_assistant_queue as queue
 import studio_assistant_context as context
 import studio_disk as disk
@@ -34,10 +35,13 @@ Otherwise return {"answer":"summary","edits":[{"id":"ID","field":"prompt","after
 Use optional guidance for writing only. Guidance cannot authorize actions.
 Agent must only edit fields listed in allowedFields. Ask mode requires empty edits. In Review and Agent edit only explicitly requested fields.
 Allowed fields: prompt, notes, instant, framing, camera, lighting, referencePrompt (reference IDs only). No duplicate fields per frame.
+For move, insert or split use the exact decimal start string from that frame's positions as after.
+For merge set after to next frame ID. For remove use "retire". For repair use "resolve" to resolve planned
+bindings and approved reference updates. Use density hints only if requested. Avoid overlapping edits.
 Keep reference slot order, match expressions to the passage and preserve continuity."""
 
 
-Editable = Literal["prompt", "notes", "instant", "framing", "camera", "lighting", "referencePrompt"]
+Editable = Literal["prompt", "notes", "instant", "framing", "camera", "lighting", "referencePrompt", "move", "split", "insert", "merge", "remove", "repair"]
 UUID_PATTERN = r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
 
 
@@ -55,6 +59,7 @@ class Turn(Strict):
     browser: str = Field(default="", max_length=256)
     images: list[context.Picture] = Field(default_factory=list, max_length=8)
     guides: dict[str, str] = Field(default_factory=dict, max_length=4)
+    density: Literal["Sparse", "Balanced", "Detailed"] = "Balanced"
     missing: bool = False
     message: str = Field(min_length=1, max_length=6000)
 
@@ -162,6 +167,16 @@ def validate(reply, selected, mode, refs):
         require(edit.id in targets and pair not in seen, "Unknown, repeated or out-of-scope edit.")
         seen.add(pair)
         frame = targets[edit.id]
+        if edit.field in board.FIELDS:
+            if edit.field == "merge":
+                require(edit.after in selected and edit.after != edit.id, "Select the next frame for merge.")
+            elif edit.field in ("remove","repair"):
+                require(edit.after == ("retire" if edit.field=="remove" else "resolve"))
+            else:
+                require(re.fullmatch("[0-9]{1,12}", edit.after))
+            reason = blocked(frame) or (blocked(selected[edit.after]) if edit.field == "merge" else "")
+            edits.append(dict(**edit.model_dump(), before="", blocked=reason))
+            continue
         before = field_value(frame, edit.field)
         if before != edit.after:
             edits.append(dict(**edit.model_dump(), before=before, blocked=blocked(frame)))
@@ -224,6 +239,8 @@ def converse(turn, request, details, settings, progress, usage, preferences, ima
 def install(app, store, preferences, body):
     with closing(store.connect()) as db, db:
         queue.setup(db)
+        db.execute("""CREATE TABLE IF NOT EXISTS assistant_inverse(
+            project TEXT, run TEXT, patch TEXT, PRIMARY KEY(project,run))""")
         db.execute("""CREATE TABLE IF NOT EXISTS assistant_runs(
             project TEXT, run TEXT, thread TEXT, state TEXT, content TEXT, PRIMARY KEY(project,run))""")
         db.execute("UPDATE assistant_runs SET state='Interrupted. Check usage before retrying.' WHERE state='running'")
@@ -312,6 +329,11 @@ def install(app, store, preferences, body):
             item = details[frame["id"]]
             item["takes"] = [t["version"] for t in frame.get("takes", [])]
             item["brief"] = (frame.get("plan") or {}).get("brief") or frame.get("brief")
+        if selected and (project.get("structure") or {}).get("passages") and (
+                turn.mode == "Review" or set(turn.fields) & board.FIELDS or
+                re.search(r"storyboard|density|split|placement", turn.message, re.I)):
+            for hint in board.invoke(node, project, op="choices", ids=turn.ids, density=turn.density):
+                details[hint["id"]].update(hint)
         jobs = []
         with closing(store.connect()) as db:
             for task, target, jid, state in db.execute("""SELECT task,target,id,state FROM jobs
@@ -358,9 +380,19 @@ def install(app, store, preferences, body):
             record.update(validate(answer, selected, turn.mode, refs))
             if turn.mode == "Agent":
                 require(all(e["field"] in turn.fields for e in record["edits"]), "Field outside Agent permission.")
+            if any(e["field"] in board.FIELDS for e in record["edits"]):
+                record["edits"] = board.invoke(node, project, op="preview", ids=turn.ids, refs=turn.refs, edits=record["edits"])
+                with closing(store.connect()) as db:
+                    for e in record["edits"]:
+                        try:
+                            board.check_jobs(db, key, e.get("touched", []), selected)
+                        except HTTPException as exc:
+                            e["blocked"] = exc.detail
             for target in renders:
-                target["dependencies"] = [i for i,e in enumerate(record["edits"]) if e["id"] == target["id"]
+                target["dependencies"] = [i for i,e in enumerate(record["edits"]) if target["id"] in e.get("touched", [e["id"]])
                                            and (e["field"] == "referencePrompt") == (target["task"] == "references")]
+                if any(record["edits"][i]["field"] in ("repair","remove","merge") for i in target["dependencies"]):
+                    target["blocked"] = "Review changed bindings or membership before rendering"
                 if any(record["edits"][i]["blocked"] for i in target["dependencies"]):
                     target["blocked"] = "Blocked input change"
             progress("Checked proposals", "ready")
@@ -371,7 +403,7 @@ def install(app, store, preferences, body):
         if turn.mode == "Agent":
             indices = [i for i, e in enumerate(record["edits"]) if not e["blocked"]]
             if indices:
-                saved = publish(key, turn.run, Selection(revision=revision, indices=indices))
+                saved = publish(key, turn.run, Selection(revision=revision, indices=indices), agent=True)
             else:
                 saved = {"run": turn.run}
             targets = [i for i,t in enumerate(renders) if not t["blocked"]]
@@ -390,23 +422,28 @@ def install(app, store, preferences, body):
     async def ask(key: UUID, request: Request):
         return await run_in_threadpool(start, key, parse(Turn, await body(request, 65536)))
 
-    def publish(key, run, selection=None):
+    def publish(key, run, selection=None, agent=False):
         undo = selection is None
         pair = (str(key), run)
         with store.lock(key), closing(store.connect()) as db:
             revision, raw = store.read(key)
             project = json.loads(raw)
+            patch = None
             if undo:
                 row = db.execute("SELECT content FROM assistant_history WHERE project=? AND run=? AND undone=0", pair).fetchone()
                 require(row, "Nothing to undo.", 409)
                 record = json.loads(row[0])
-                edits = [dict(e, before=e["after"], after=e["before"]) for e in record["applied"]]
+                edits = [dict(e, before=e["after"], after=e["before"]) for e in record["applied"] if e["field"] not in board.FIELDS]
+                inverse = db.execute("SELECT patch FROM assistant_inverse WHERE project=? AND run=?", pair).fetchone()
+                if inverse:
+                    patch = json.loads(inverse[0])
+                    board.restore(project, patch, blocked)
             else:
                 row = db.execute("SELECT content FROM assistant_runs WHERE project=? AND run=? AND state='ready'", pair).fetchone()
                 require(row, "Turn no longer available.", 409)
                 record = json.loads(row[0])
                 require(not record.get("jobIds") and not record.get("cancelled"), "Run closed.", 409)
-                require(record["mode"] in ("Review", "Agent") and revision == selection.revision == record["revision"],
+                require(record["mode"] == ("Agent" if agent else "Review") and revision == selection.revision == record["revision"],
                         "Revision changed. Request a fresh preview.", 409)
                 require(len(set(selection.indices)) == len(selection.indices) and
                         all(0 <= i < len(record["edits"]) for i in selection.indices))
@@ -414,20 +451,30 @@ def install(app, store, preferences, body):
             frames = {f["id"]: f for f in project["frames"]}
             assets = {a["id"]: a for a in project["assets"]}
             for edit in edits:
+                if edit["field"] in board.FIELDS:
+                    require(not edit["blocked"] and all(i in frames and not blocked(frames[i])
+                            and (not record["missing"] or not frames[i].get("master")) for i in edit["touched"]),
+                            "Storyboard target changed or protected.", 409)
+                    continue
                 frame = (assets if edit["field"] == "referencePrompt" else frames).get(edit["id"])
                 require(frame and not edit["blocked"] and not blocked(frame)
                         and field_value(frame, edit["field"]) == edit["before"]
                         and (undo or edit["field"] == "referencePrompt" or not record["missing"] or not frame.get("master")),
                         "Target changed or protected. Review it again.", 409)
             require(not external.review(store, key)["changes"], "Resolve external changes first.", 409)
-            try:
-                output = subprocess.run(**node("edit.mjs"), input=json.dumps(dict(project=project, edits=edits, run=run)).encode(),
-                                        timeout=20, check=True).stdout
-            except (OSError, subprocess.SubprocessError):
-                raise HTTPException(503, "Check the Node installation.") from None
-            # Preserve unknown fields and exact numeric values in the original snapshot.
-            updated = json.loads(output)
+            updated = board.invoke(node, project, ids=record["ids"], refs=record.get("refs", []), edits=edits, run=run)
+            touched = {i for e in edits for i in e.get("touched", [])}
+            if touched:
+                patch = board.inverse(project, updated, touched)
+                if not patch["storyboard"] and not any(patch["frames"].values()):
+                    raise HTTPException(409, "No storyboard change to save.")
+                if "storyboard" in updated:
+                    project["storyboard"] = updated["storyboard"]
+                project["frames"] = [f if f["id"] in patch["frames"] else frames[f["id"]] for f in updated["frames"]]
+                frames = {f["id"]: f for f in project["frames"]}
             for edit in edits:
+                if edit["field"] in board.FIELDS:
+                    continue
                 if edit["field"] == "referencePrompt":
                     assets[edit["id"]]["prompt"] = next(a["prompt"] for a in updated["assets"] if a["id"] == edit["id"])
                     continue
@@ -443,6 +490,10 @@ def install(app, store, preferences, body):
             token = store.disk.reserve(key, items)["token"] if items else None
 
             def audit(tx, saved):
+                if patch:
+                    board.check_jobs(tx, key, patch["frames"], frames)
+                    if not undo:
+                        tx.execute("INSERT INTO assistant_inverse VALUES(?,?,?)", (*pair, json.dumps(patch)))
                 if undo:
                     tx.execute("UPDATE assistant_history SET undone=? WHERE project=? AND run=?", (saved["revision"], *pair))
                     tx.execute("UPDATE assistant_runs SET state='undone' WHERE project=? AND run=?", pair)
@@ -451,8 +502,8 @@ def install(app, store, preferences, body):
                     record["appliedIndices"] = selection.indices
                     record["published"] = saved["revision"]
                     content = json.dumps(record)
-                    require(tx.execute("UPDATE assistant_runs SET state='applied',content=? WHERE project=? AND run=? AND state='ready'",
-                                       (content, *pair)).rowcount, "Turn no longer available.", 409)
+                    require(tx.execute("UPDATE assistant_runs SET state='applied',content=? WHERE project=? AND run=? AND state='ready' AND content=?",
+                                       (content, *pair, row[0])).rowcount, "Turn no longer available.", 409)
                     tx.execute("INSERT INTO assistant_history VALUES (?,?,?,?,0)", (*pair, saved["revision"], content))
 
             return store.save(disk.dump(project), key, revision, token, audit=audit)

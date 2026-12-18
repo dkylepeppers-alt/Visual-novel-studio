@@ -3,9 +3,16 @@ import {applyText} from '../web/references.js'
 import {setPrompt, changed, briefOf, blankBrief} from '../web/scenes.js'
 import {images,manifest} from '../web/integrity.js'
 import {readFileSync} from 'node:fs'
-const {project, edits, run} = JSON.parse(readFileSync(0, 'utf8'))
+import {structural,choices,preview,apply} from './storyboard.mjs'
+let {project, edits, run, ids, refs, op, density} = JSON.parse(readFileSync(0, 'utf8'))
 const now = new Date().toISOString()
+if(op==='choices'||op==='preview'){
+  const result=op==='choices'?choices(project,ids,density):preview(project,edits,ids,refs,now)
+  process.stdout.write(JSON.stringify(result))
+}else{
+project=apply(project,edits,ids,refs,now)
 for (const {id,field,after} of edits) {
+  if(structural(field))continue
   if(field==='referencePrompt'){
     applyText(project.assets.find(a=>a.id===id),after,run)
     continue
@@ -24,3 +31,4 @@ const normalized=structuredClone(project)
 for(const image of images(normalized))if(image.src?.startsWith('data:image/'))delete image.src
 project.verification=await manifest(normalized)
 process.stdout.write(JSON.stringify(project))
+}

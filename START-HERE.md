@@ -14,6 +14,8 @@ Tick **Include Illustrator** to send the bundled binding, expression and prompt 
 
 In Review or Agent, expand **Generate new takes**. Check the targets for this request. Agent sends eligible renders immediately after saving edits. Review requires **Apply selected** for any input changes, then a separate **Submit batch**. Check **Open Queue** for status, recovery, costs or an uncertain submission. Stop cancels pending items. Submitted requests may finish and incur charges. Results join the original browser copy as unselected takes. Save that copy to disk before the next turn.
 
+For a storyboard revision choose a density and describe the change. Review offers **Select eligible** or individual edits. Agent requires permission for each action. Move, insert and split use sentence positions in the selected excerpt. Select both adjacent frames for merge. Remove retires an unprotected frame. Select the relevant approved references and allow **repair** to resolve stale bindings. Review changed bindings before generating.
+
 ## Connect providers on Android
 
 1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Provider settings** in Library. Inside a project, use **More → Settings → Provider settings**.
