@@ -114,6 +114,8 @@ def submit(store, scheduler, key, run, selection, node, blocked, agent=False):
             tx.execute("INSERT INTO assistant_batches VALUES(?,?,?,?)", (*pair, batch, json.dumps(record["jobIds"])))
             tx.execute("UPDATE assistant_history SET content=? WHERE project=? AND run=?", (content, *pair))
 
+        if external.review(store, key)["changes"]:
+            raise HTTPException(409, "Resolve external changes before queueing.")
         if not items:
             with scheduler.jobs.db() as tx:
                 audit(tx, "skipped")

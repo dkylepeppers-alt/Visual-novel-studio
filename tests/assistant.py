@@ -278,6 +278,73 @@ def recovery():
         print("PASS lost submission, restart, chat deletion, missing Pi, scoped segments and malformed tools")
 
 
+def chapters():
+    """Three selected chapters, one locked, one current master, one approved image input."""
+    from batches import until
+    from studio_inference import image_data
+    for mode in ("Ask", "Review", "Agent"):
+        with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
+                patch("studio_inference.text_result") as model, patch("studio_jobs.image_result") as render:
+            api = base+"/api/projects"
+            fixture = disk.project()
+            lines = ["Outside selection", "Do not transmit", "The red coat.", "Locked frame.", "She turns."]
+            text = "\n".join(lines)
+            fixture.update(manuscript=text, queue=[])
+            fixture.pop("production")
+            starts = [text.index(line) for line in lines]
+            fixture["structure"].update(sha256=disk.sha(text.encode()),
+                chapters=[dict(id=f"C{i}", first=f"P{i}", title=str(i)) for i in range(1,6)],
+                passages=[dict(id=f"P{i}", first=i,last=i,start=at,end=at+len(lines[i-1]),
+                               chapter=f"C{i}",scene=f"S{i}") for i,at in enumerate(starts,1)])
+            fixture["frames"] = [dict(fixture["frames"][1],id=f"F{i}",source_lines=[i,i],prompt="Old") for i in range(1,6)]
+            fixture["frames"][2].update(master=disk.image(disk.C), takes=[dict(version="v1",image=disk.image(disk.C))], selected="v1")
+            fixture["frames"][3].update(locked=True,decisions=[dict(action="approve",version="v1")])
+            fixture["frames"][4]["inputs"] = [dict(asset="R1", role="Identity",slot=1,digest=disk.sha(disk.A))]
+            fixture["assets"][0].update(selected="v1",decisions=[dict(action="approve",asset="R1",version="v1",digest=disk.sha(disk.A))])
+            saved, _ = disk.save(api, fixture, disk.blobs())
+            project = api+"/"+saved["id"]
+            url = project+"/assistant"
+            cfg = base+"/api/settings"
+            defaults = json.loads(call(cfg))["defaults"]
+            defaults["analysis"]["model"] = "gpt-4o"
+            call(cfg,json.dumps(dict(revision=0,defaults=defaults,keys={},endpoints={"custom_text":"","custom_image":""})).encode(),method="PUT")
+            ids = ["F3","F4","F5"]
+            data = dict(mode=mode, run=str(uuid4()),thread=str(uuid4()),browser=fixture["key"],revision=1,settings=1,
+                        message="Check coat continuity in chapters 3–5 and prepare corrections and alternate takes",
+                        ids=ids,images=[dict(task="scenes",id="F3",version="v1",digest=disk.sha(disk.C))],
+                        fields=["prompt"] if mode=="Agent" else [],
+                        renders=[] if mode=="Ask" else [dict(task="scenes",id=k) for k in ids])
+            edits = [edit("prompt",v,k) for k,v in zip(ids,["Red coat","Skipped","@image1 turns in a red coat"])]
+            model.return_value = mock(reply([] if mode=="Ask" else edits))
+            render.return_value = dict(image=image_data(disk.E),cost="0.02")
+            before = call(project)
+            call(url,json.dumps(data).encode())
+            sent = model.call_args.args[1]
+            assert "The red coat" in sent.text and "Do not transmit" not in sent.text and sent.images==[image_data(disk.C)]
+            if mode!="Agent":
+                assert call(project)==before and not render.called
+            if mode=="Ask":
+                continue
+            run = url+"/"+data["run"]
+            if mode=="Review":
+                call(run+"/submit",b'{"revision":1,"indices":[0]}',409)
+                call(run+"/apply",b'{"revision":1,"indices":[0,2]}')
+                assert not render.called
+                call(run+"/submit",b'{"revision":2,"indices":[0,2]}')
+            until(lambda:len([j for j in json.loads(call(url))[0].get("jobs",[]) if j["state"]=="complete"])==2)
+            assert [x.args[1].target for x in render.call_args_list]==["F3","F5"]
+            assert render.call_args_list[1].args[1].references[0].digest==disk.sha(disk.A)
+            after = json.loads(call(project))
+            assert after["frames"][:2]==fixture["frames"][:2] and after["frames"][3]==fixture["frames"][3]
+            assert after["frames"][2]["master"]==disk.image(disk.C) and after["assets"]==fixture["assets"]
+            assert after["manuscript"]==text and after["frames"][4]["prompt"]==edits[2]["after"]
+            after["frames"][2]["prompt"]="Later writer edit"
+            disk.save(api,after,disk.blobs(),saved["id"],2)
+            call(run+"/undo?revision=3",b"",409)
+            assert json.loads(call(project))["frames"][2]["prompt"]=="Later writer edit"
+    print("PASS visual chapter audit in Ask, Review and Agent with protected records and undo conflict")
+
+
 def browser():
     from playwright.sync_api import sync_playwright, expect
     with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model, sync_playwright() as pw:
@@ -426,4 +493,5 @@ if __name__ == "__main__":
     generation()
     storyboard()
     recovery()
+    chapters()
     browser()

@@ -2,7 +2,7 @@
 
 ## Project assistant storage and inference
 
-The local server persists conversations by disk project in SQLite. The panel retrieves the latest 50 turns. Up to four prior successful exchanges with matching scope, revision and settings supply context. Deleting a conversation leaves saved project revisions and undo records intact. Keep the database private.
+The local server persists conversations by disk project in SQLite. The panel retrieves the latest 50 turns first. Load older conversations expands the window in groups of 50 up to 500 turns. Up to four prior successful exchanges with matching scope, revision and settings supply context. Deleting a conversation leaves saved project revisions and undo records intact. Keep the database private.
 
 The server rebuilds enabled Illustrator guidance from the bundled skill and checks its digest against the browser selection. Project files cannot supply rules. The catalog also offers hashed manuscript heading and beat guidance. History requires matching guidance, frame and reference selections. Visual turns never enter follow-up context. Vision detection uses a conservative model-name check. Choose up to eight local raster images per turn (32 MB encoded total). Studio checks the owner, version and digest and sends each image on its segment’s first analysis call. CLI profiles accept text only.
 
@@ -12,7 +12,7 @@ Studio sends bounded segments in manifest order, with up to 12 frames and 25 ref
 
 The Node worker uses Pi to request selected frame details. Studio handles analysis credentials, provider calls, validation and revision writes. Usage reflects provider reports. Missing costs are unknown. Check your provider before retrying interrupted requests.
 
-Assistant image jobs use the Phase 7 request builders and scheduler. The server resolves media from the saved revision and records the run, batch and job IDs in the queue admission transaction. The conversation shows job states on reconnect. Stop cancels unclaimed work. A lost response never triggers automatic resubmission. Use Queue to reconcile an uncertain charge or retrieve a completed result. Undo preserves receipts and takes.
+Assistant image jobs use the Phase 7 request builders and scheduler. The server resolves media from the saved revision and records the run, batch and job IDs in the queue admission transaction. The conversation shows job states on reconnect. Stop cancels unclaimed work. If the server exits between a successful save and batch admission, the conversation reports the missing submission at restart. A lost response never triggers automatic resubmission. Use Queue to reconcile an uncertain charge or retrieve a completed result. Undo preserves receipts and takes.
 
 Storyboard suggestions reuse the planner and sentence placement tools in Node. The model supplies frame IDs and sentence starts. Studio computes actual changes locally, checks pending work during the save transaction and stores a private inverse patch. Undo checks frame order, affected values and storyboard history. Resolve an overlap or request a new comparison if these have changed.
 

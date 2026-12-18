@@ -159,7 +159,10 @@ def evidence(frame, source):
 
 
 def validate(reply, selected, mode, refs):
-    result = Reply.model_validate(reply)
+    try:
+        result = Reply.model_validate(reply)
+    except ValidationError:
+        raise HTTPException(422, "Unsupported assistant operation or malformed response.") from None
     require(mode != "Ask" or not result.edits, "Ask is read-only.")
     edits, seen = [], set()
     for edit in result.edits:
@@ -254,6 +257,13 @@ def install(app, store, preferences, body):
             project TEXT, run TEXT, PRIMARY KEY(project,run))""")
         db.execute("INSERT OR IGNORE INTO assistant_ids SELECT project,run FROM assistant_runs")
         db.execute("UPDATE assistant_runs SET state='Interrupted. Check usage before retrying.' WHERE state='running'")
+        db.execute("""UPDATE assistant_runs SET content=json_set(content,'$.queueError',
+            'Interrupted before queue admission. No batch submitted. Start a fresh request.')
+            WHERE state IN ('ready','applied') AND json_extract(content,'$.mode')='Agent'
+            AND json_array_length(content,'$.renders')>0 AND json_extract(content,'$.queueError') IS NULL
+            AND json_extract(content,'$.cancelled') IS NULL AND NOT EXISTS (
+                SELECT 1 FROM assistant_batches b WHERE b.project=assistant_runs.project AND b.run=assistant_runs.run)
+            AND EXISTS (SELECT 1 FROM json_each(content,'$.renders') WHERE json_extract(value,'$.blocked')='')""")
         db.execute("""CREATE TABLE IF NOT EXISTS assistant_history(
             project TEXT, run TEXT, revision INTEGER, content TEXT, undone INTEGER, PRIMARY KEY(project,run))""")
         db.execute("INSERT OR IGNORE INTO assistant_ids SELECT project,run FROM assistant_history")
@@ -301,6 +311,8 @@ def install(app, store, preferences, body):
     @app.delete(BASE + "/threads/{thread}")
     def forget(key: UUID, thread: UUID):
         with closing(store.connect()) as db, db:
+            require(not db.execute("SELECT 1 FROM assistant_runs WHERE project=? AND thread=? AND state='running'",
+                                   (str(key), str(thread))).fetchone(), "Stop the active turn before deletion.", 409)
             db.execute("DELETE FROM assistant_runs WHERE project=? AND thread=?", (str(key), str(thread)))
         return {"deleted": True}
 
@@ -384,7 +396,7 @@ def install(app, store, preferences, body):
                                (*pair, turn.thread, json.dumps(record))).rowcount, "Duplicate turn.", 409)
 
         def progress(label, state="running"):
-            if state == "running":
+            if state in ("running","ready"):
                 with closing(store.connect()) as check:
                     require(store.current(check, key)[0] == revision, "Disk changed. Request a fresh comparison.", 409)
             record["progress"] = label
@@ -514,7 +526,6 @@ def install(app, store, preferences, body):
                         and (undo or edit["field"] == "referencePrompt" or not record["missing"] or not frame.get("master")),
                         "Target changed or protected. Review it again.", 409)
             require(undo or preferences.read().revision == record["settings"], "Settings changed. Request a fresh comparison.", 409)
-            require(not external.review(store, key)["changes"], "Resolve external changes first.", 409)
             updated = board.invoke(node, project, ids=record["ids"], refs=record.get("refs", []), edits=edits, run=run)
             touched = {i for e in edits for i in e.get("touched", [])}
             if touched:
@@ -538,6 +549,7 @@ def install(app, store, preferences, body):
                     if name in new:
                         target[name] = new[name]
             project["verification"] = updated["verification"]
+            require(not external.review(store, key)["changes"], "Resolve external changes first.", 409)
             needed = disk.media_digests(project)
             items = [i for i in disk.images(project) if i.get("sha256") in needed]
             token = store.disk.reserve(key, items)["token"] if items else None

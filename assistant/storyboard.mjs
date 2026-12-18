@@ -100,7 +100,7 @@ export function preview(p,edits,ids,refs,now){
   for(const e of edits.filter(x=>structural(x.field)&&!x.blocked)){
     const touched=e.field==='merge'?[e.id,e.after]:[e.id]
     try{
-      if(touched.some(id=>used.has(id)||edits.some(x=>x!==e&&!structural(x.field)&&x.id===id&&x.field!=='referencePrompt'))&&e.field!=='repair')
+      if(touched.some(id=>used.has(id)||(e.field!=='repair'&&edits.some(x=>!structural(x.field)&&x.id===id&&x.field!=='referencePrompt'))))
         throw Error('Separate overlapping edits into another request.')
       const f=find(p,e.id)
       const q=change(structuredClone(p),e,ids,refs,now)

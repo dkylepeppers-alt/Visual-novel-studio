@@ -24,6 +24,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <p>Analysis · ${esc(profile.provider)} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</p>
  <label>Conversation<select id=chatThread></select></label>
  <div class=row>${btn('chatNew','New conversation')}${btn('chatDelete','Delete conversation')}</div>
+ <button id=chatOlder hidden>Load older conversations</button>
  <div id=chatRecovery></div><div id=chatLog></div>
  <label>Mode<select id=chatMode><option>Ask</option><option>Review</option><option>Agent</option></select></label>
  <fieldset id=chatFields hidden><legend>Allow Agent to edit</legend>
@@ -121,7 +122,7 @@ export function mount(p,link,api,btn,esc){
    box.querySelectorAll('[data-chapter]').forEach(el=>el.checked=false)
   }
   count()
-  if(!e.target||e.target.matches('[data-scope],[data-chapter],#chatMissing,#chatAsset')){
+  if(!e.target||e.target.matches('[data-scope],[data-chapter],[data-reference],#chatMissing,#chatAsset')){
    $('#chatChecks').textContent=''
    $('#chatMatches').textContent=''
   }
@@ -144,7 +145,7 @@ export function mount(p,link,api,btn,esc){
     <p><b>${esc(r.message)}</b></p><p style="white-space:pre-wrap">${esc(r.answer||r.progress||'Working…')}</p>
     ${r.state==='failed'&&r.answer?`<p>${esc(r.progress)}</p>`:''}
     ${!r.answer&&r.checkpoints?.length?`<details><summary>Completed segments</summary>${esc(r.checkpoints.join('\n'))}</details>`:''}
-    <p>${esc(r.provider)} · ${esc(r.model)} · ${esc(Object.entries(r.guideVersions||{}).map(([k,v])=>k+' '+v).join(', '))}</p>
+    <p>${r.images?.length?esc(r.images.length+' selected images'):'Text only · images not inspected'} · ${esc(r.provider)} · ${esc(r.model)} · ${esc(Object.entries(r.guideVersions||{}).map(([k,v])=>k+' '+v).join(', '))}</p>
     <details><summary>Scope · ${r.ids.length} frames · ${r.refs?.length||0} references${(r.published||r.revision)!==link.revision?' · stale evidence':''}</summary>
     ${(r.evidence||r.ids.map(id=>({id}))).map(f=>btn('chatFrame',f.id+(f.lines?' · lines '+f.lines.join('–'):''),f.id)+
      (f.takes?.length?btn('history','Takes · '+f.takes.join(', '),f.id):'')).join('')}${(r.refs||[]).map(id=>btn('chatReference',id,id)).join('')}
@@ -167,16 +168,18 @@ export function mount(p,link,api,btn,esc){
     ${r.queueError?`<p>Queue · ${esc(r.queueError)}</p>`:''}
     ${(r.jobs||[]).map(j=>`<p>${esc(j.target)} · ${esc(j.state)} · ${esc(j.id)} ${esc(j.remote||'')} ${esc(j.error||'')}${j.state==='complete'?(j.task==='scenes'?btn('history','Compare takes',j.target):btn('chatReference','View reference',j.target)):''}</p>`).join('')}
     ${r.jobs?.length||r.evidenceJobs?.length?btn('go','Open Queue','Queue'):''}
+    ${r.cancelled?'<p>Stopped · check submitted jobs in Queue</p>':''}
     ${r.state==='running'||active?btn('chatStop','Stop',r.run):''}</article>`
   }).join('')||'<p>New conversation</p>'
  }
- let timer,version=0
+ let timer,version=0,limit=50
  async function refresh(){
   const seq=++version
   clearTimeout(timer)
-  const result=await (await api(path)).json()
+  const result=await (await api(path+'?limit='+limit)).json()
   if(!box.isConnected||seq!==version)return
   rows=result
+  $('#chatOlder').hidden=rows.length<limit||limit>=500
   const latest=rows.find(r=>Math.max(r.published||0,r.undone||0)>link.revision)
   $('#chatRecovery').innerHTML=latest?`<p>Disk has newer changes. Open them separately to preserve this browser copy.</p>${btn('diskOpen','Reopen published copy',link.id)}`:''
   const checked=[...box.querySelectorAll('article[data-turn] input:checked')].map(x=>[x.closest('article').dataset.turn,x.hasAttribute('data-submit')?'data-submit':'data-accept',x.value])
@@ -193,6 +196,7 @@ export function mount(p,link,api,btn,esc){
    if(input)input.checked=true
   }
  }
+ $('#chatOlder').onclick=()=>{limit+=50;refresh().catch(e=>$('#chatStatus').textContent=e.message)}
  box.refresh=refresh
  box.newChat=()=>{box.querySelectorAll('[data-render],[data-picture]').forEach(x=>x.checked=false);count();current.set(link.id,crypto.randomUUID());return refresh()}
  box.querySelector('[data-act=chatSend]').disabled=true

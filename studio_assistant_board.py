@@ -20,10 +20,12 @@ def invoke(node, project, **payload):
 
 def check_jobs(db, key, ids, frames):
     for target in ids:
-        for jid, state in db.execute("""SELECT id,state FROM jobs WHERE project IN
+        for jid, state, task in db.execute("""SELECT id,state,task FROM jobs WHERE project IN
                 (SELECT key FROM project_keys WHERE project=?) AND target=? AND task IN ('scenes','prompts')
                 AND state IN ('running','queued','paused','interrupted','unknown','recoverable','complete')""",
                                      (str(key), target)):
+            if state == "complete" and task == "prompts":
+                continue
             if state != "complete" or not any(t.get("job") == jid for t in frames.get(target, {}).get("takes", [])):
                 raise HTTPException(409, "Resolve pending or unregistered jobs before changing the storyboard.")
 
