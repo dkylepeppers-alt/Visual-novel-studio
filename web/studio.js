@@ -1760,9 +1760,10 @@ async function chatAction(action,id){
  if(action==='chatSend'&&(!(frames.length||refs.length)||!message))throw Error('Select frames or references and enter a request.')
  if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')
  const fields=mode==='Agent'?[...box.querySelectorAll('[data-field]:checked')].map(x=>x.value):[]
- if(action==='chatSend'&&mode==='Agent'&&!fields.length)throw Error('Choose which fields Agent may edit.')
+ const renders=mode==='Ask'?[]:[...box.querySelectorAll('[data-render]:checked')].map(x=>JSON.parse(x.value))
+ if(action==='chatSend'&&mode==='Agent'&&!fields.length&&!renders.length)throw Error('Choose which fields Agent may edit.')
  const selection={settings:settings.revision,skill:box.querySelector('#chatSkill:checked')?.value||'',
-  refs,images:[...box.querySelectorAll('[data-picture]:checked')].map(x=>JSON.parse(x.value)),
+  browser:p.key,renders,refs,images:[...box.querySelectorAll('[data-picture]:checked')].map(x=>JSON.parse(x.value)),
   guides:Object.fromEntries([...box.querySelectorAll('[data-guide]:checked')].map(x=>[x.dataset.guide,x.value])),
   missing:$('#chatMissing').checked,ids:frames.map(f=>f.id),fields}
  const localRevision=project.rev
@@ -1776,12 +1777,17 @@ async function chatAction(action,id){
  try{
   let result
   if(action==='chatSend'){
-   box.querySelectorAll('[data-picture],[data-guide],#chatSkill').forEach(x=>x.checked=false)
+   box.querySelectorAll('[data-render],[data-picture],[data-guide],#chatSkill').forEach(x=>x.checked=false)
+   box.count()
    status.innerHTML='Working… '+btn('chatStop','Stop',run)
    timer=setInterval(()=>box.refresh().catch(()=>{}),1500)
    result=await api(path,'POST',json({run,thread,mode,message,revision:link.revision,
     ...selection}))
    if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+  }else if(action==='chatSubmit'){
+   const indices=[...box.querySelectorAll('[data-turn="'+id+'"] [data-submit]:checked')].map(x=>+x.value)
+   if(!indices.length)throw Error('Choose eligible render targets.')
+   result=await api(path+'/'+id+'/submit','POST',json({revision:link.revision,indices}))
   }else if(action==='chatApply'){
    const indices=[...box.querySelectorAll('[data-turn="'+id+'"] [data-accept]:checked')].map(x=>+x.value)
    if(!indices.length)throw Error('Choose at least one edit.')
@@ -1807,6 +1813,7 @@ async function chatAction(action,id){
   }
  }finally{
   clearInterval(timer)
+  if(action==='chatSubmit'||(action==='chatSend'&&renders.length))watchBatches(project.key)
   status.textContent=''
   if(box.isConnected)await box.refresh()
  }
@@ -2247,10 +2254,10 @@ document.onclick=e=>{
  const b=e.target.closest('[data-act]')
  if(b?.dataset.act==='chatStop'){
   const link=diskLink()
-  if(link)api('projects/'+link.id+'/assistant/'+b.dataset.id+'/stop','POST').catch(e=>toast(e.message))
+  if(link)api('projects/'+link.id+'/assistant/'+b.dataset.id+'/stop','POST').then(()=>$('#assistant')?.refresh()).catch(e=>toast(e.message))
   return
  }
- if(['chatSend','chatApply','chatUndo','batchSubmit','batchEstimate','generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
+ if(['chatSend','chatApply','chatUndo','chatSubmit','batchSubmit','batchEstimate','generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
   b.disabled=true
   const context=b.dataset.act==='generate'&&b.dataset.id==='scenes'?{profile:JSON.stringify(SC.renderProfile(settings,p.frames[idx]))}:null
   run(b.dataset.act,b.dataset.id,context).finally(()=>{b.disabled=false})

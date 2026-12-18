@@ -1,4 +1,5 @@
 // Transcripts live on the local server. Keep only the current selection in this tab.
+import {renderProfile} from './scenes.js'
 const current = new Map()
 export function chapterFrames(p,ids){
  const selected=new Set(ids)
@@ -50,6 +51,14 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
   return `<div hidden data-owner="${task}" data-index="${i}">${shots.map(([version,image])=>image?.sha256?
    `<label><input type=checkbox disabled data-picture value="${esc(JSON.stringify({task,id:item.id,version,digest:image.sha256}))}"> ${esc(item.id)} · ${esc(version)}<span class=thumb>${photo(image)}</span></label>`:'').join('')}</div>`
  })).join('')}</details>
+ <details id=chatRenders hidden><summary>Generate new takes · this request only</summary>
+ <p>Check each requested target. Agent submits immediately after eligible edits. Review waits for Submit batch. Each job sends the saved prompt and bound images to the provider shown.</p>
+ ${[['references',p.assets],['scenes',p.frames]].flatMap(([task,items])=>items.map((item,i)=>{
+  const profile=task==='scenes'?renderProfile(settings,item):settings.defaults.references
+  const inputs=task==='scenes'?item.inputs.map(x=>x.asset||x.previous?.frame):item.depends||[]
+  return `<div hidden data-owner="${task}" data-index="${i}"><label><input type=checkbox data-render value="${esc(JSON.stringify({task,id:item.id}))}"> Generate ${esc(item.id)} · ${esc(profile.provider)} · ${esc(profile.model)} · inputs ${esc(inputs.join(', ')||'none')}</label></div>`
+ })).join('')}</details>
+ <p id=chatAccess></p>
  <label>Request<textarea id=chatText rows=4 maxlength=6000 placeholder="Check continuity across these frames"></textarea></label>
  <p>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the analysis profile. Up to four model calls.</p>
  <div class=row>${btn('chatSend','Send','','primary')}${btn('chatRefresh','Refresh')}</div>
@@ -78,12 +87,16 @@ export function mount(p,link,api,btn,esc){
  const count=()=>{
   const frames=scope(p),refs=references(p)
   $('#chatCount').textContent=frames.length+' frames · '+refs.length+' references'
+  $('#chatRenders').hidden=$('#chatMode').value==='Ask'
   for(const row of box.querySelectorAll('[data-owner]')){
    const scene=row.dataset.owner==='scenes'
-   row.hidden=!(scene?frames:refs).includes((scene?p.frames:p.assets)[row.dataset.index])
+   row.hidden=($('#chatRenders').hidden&&row.closest('#chatRenders')!==null)||!(scene?frames:refs).includes((scene?p.frames:p.assets)[row.dataset.index])
    if(row.hidden)row.querySelectorAll('input').forEach(x=>x.checked=false)
   }
+  const list=selector=>[...box.querySelectorAll(selector)].map(x=>JSON.parse(x.value).id).join(', ')||'none'
+  $('#chatAccess').textContent='Inspect images · '+list('[data-picture]:checked')+' / Generate · '+list('[data-render]:checked')
  }
+ box.count=count
  count()
  box.onchange=e=>{
   if(e.target===$('#chatMode'))$('#chatFields').hidden=e.target.value!=='Agent'
@@ -98,14 +111,17 @@ export function mount(p,link,api,btn,esc){
    $('#chatChecks').textContent=''
    $('#chatMatches').textContent=''
   }
-  if(e.target===thread){box.querySelectorAll('[data-picture]').forEach(x=>x.checked=false);choose(thread.value);render()}
+  if(e.target===thread){box.querySelectorAll('[data-picture],[data-render]').forEach(x=>x.checked=false);count();choose(thread.value);render()}
  }
  let rows=[]
  function render(){
   const messages=rows.filter(r=>r.thread===thread.value).reverse()
   $('#chatLog').innerHTML=messages.map(r=>{
-   const pending=r.state==='ready'&&r.mode==='Review'&&r.edits?.length&&r.revision===link.revision
-   const costs=r.usage.map(x=>x.cost)
+   const pending=!r.batch&&!r.cancelled&&r.state==='ready'&&r.mode==='Review'&&r.edits?.length&&r.revision===link.revision
+   const costs=[...r.usage,...(r.jobs||[])].map(x=>x.cost)
+   const submit=r.mode==='Review'&&!r.batch&&!r.cancelled&&['applied','ready'].includes(r.state)&&
+    (r.published||r.revision)===link.revision&&r.renders?.length
+   const active=r.jobs?.some(j=>['queued','paused','running'].includes(j.state))
    const cost=costs.length&&costs.every(x=>x!=null)?'$'+costs.reduce((s,x)=>s+Number(x),0):'cost unknown'
    const tokens=r.usage.every(x=>x.tokens!=null)&&r.usage.length?r.usage.reduce((s,x)=>s+x.tokens,0)+' tokens':'tokens unknown'
    return `<article data-turn="${esc(r.run)}"><small>${esc(r.mode)}${r.skillVersion?' · Illustrator v'+esc(r.skillVersion):''} · v${r.revision} · ${esc(r.state)} · ${r.usage.length} calls · ${tokens} · ${cost}</small>
@@ -119,12 +135,29 @@ export function mount(p,link,api,btn,esc){
      <p>Before · ${esc(x.before)}</p><p>After · ${esc(x.after)}</p></section>`).join('')}
     ${pending?btn('chatEligible','Select eligible',r.run)+btn('chatDeselect','Select none',r.run)+btn('chatApply','Apply selected',r.run):''}
     ${r.state==='applied'?btn('chatUndo','Undo edits',r.run):''}
-    ${r.state==='running'?btn('chatStop','Stop',r.run):''}</article>`
+    <p>${esc((r.steps||[]).join(' → '))}</p>
+    ${(r.renders||[]).map((t,i)=>{
+     const required=t.dependencies?.filter(n=>!r.appliedIndices?.includes(n)).map(n=>r.edits[n].field)||[]
+     return `<label>${submit&&!t.blocked&&!required.length?`<input type=checkbox data-submit value="${i}">`:''}
+      Generate ${esc(t.id)} · ${esc(t.provider)} · ${esc(t.model)} · ${esc(t.blocked||(required.length?'Apply first · '+required.join(', '):'inputs · '+(t.inputs.join(', ')||'none')))}</label>`
+    }).join('')}
+    ${submit?btn('chatSubmit','Submit batch',r.run):''}
+    ${(r.skipped||[]).map(x=>`<p>Skipped ${esc(x.id)} · ${esc(x.reason)}</p>`).join('')}
+    ${r.queueError?`<p>Queue · ${esc(r.queueError)}</p>`:''}
+    ${(r.jobs||[]).map(j=>`<p>${esc(j.target)} · ${esc(j.state)} · ${esc(j.id)} ${esc(j.remote||'')} ${esc(j.error||'')}</p>`).join('')}
+    ${r.jobs?.length||r.evidenceJobs?.length?btn('go','Open Queue','Queue'):''}
+    ${r.state==='running'||active?btn('chatStop','Stop',r.run):''}</article>`
   }).join('')||'<p>New conversation</p>'
  }
+ let timer,version=0
  async function refresh(){
-  rows=await (await api(path)).json()
-  if(!box.isConnected)return
+  const seq=++version
+  clearTimeout(timer)
+  const result=await (await api(path)).json()
+  if(!box.isConnected||seq!==version)return
+  rows=result
+  if(rows.some(r=>r.state==='running'||r.jobs?.some(j=>['running','queued'].includes(j.state))))
+   timer=setTimeout(()=>{if(box.isConnected)refresh().catch(e=>$('#chatStatus').textContent=e.message)},1800)
   const id=current.get(link.id)||rows[0]?.thread||crypto.randomUUID()
   const choices=new Map(rows.map(r=>[r.thread,r.message.slice(0,48)]))
   if(!choices.has(id))choices.set(id,'New conversation')
@@ -133,7 +166,7 @@ export function mount(p,link,api,btn,esc){
   render()
  }
  box.refresh=refresh
- box.newChat=()=>{current.set(link.id,crypto.randomUUID());return refresh()}
+ box.newChat=()=>{box.querySelectorAll('[data-render],[data-picture]').forEach(x=>x.checked=false);count();current.set(link.id,crypto.randomUUID());return refresh()}
  box.querySelector('[data-act=chatSend]').disabled=true
  async function capabilities(){
   const caps=await (await api(path+'/capabilities')).json()

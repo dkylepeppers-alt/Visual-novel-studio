@@ -12,6 +12,8 @@ Tick **Include Illustrator** to send the bundled binding, expression and prompt 
 
 **Send** can make up to four text calls to the configured analysis provider. It shares the request, selected frame text, source evidence, bindings and matching conversation history. Images stay local unless checked under **Inspect images this turn**. Check the destination before sending. To edit a reference prompt, select the asset under **References** and allow **referencePrompt** in Agent. Open **Ask Assistant** directly from a chapter, reference or scene. Whole project includes all active references. Stop cannot retract a submitted call. Refresh to check progress after reconnecting.
 
+In Review or Agent, expand **Generate new takes**. Check the targets for this request. Agent sends eligible renders immediately after saving edits. Review requires **Apply selected** for any input changes, then a separate **Submit batch**. Check **Open Queue** for status, recovery, costs or an uncertain submission. Stop cancels pending items. Submitted requests may finish and incur charges. Results join the original browser copy as unselected takes. Save that copy to disk before the next turn.
+
 ## Connect providers on Android
 
 1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Provider settings** in Library. Inside a project, use **More → Settings → Provider settings**.

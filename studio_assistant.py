@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from studio_settings import Strict
 import studio_skill
+import studio_assistant_queue as queue
 import studio_assistant_context as context
 import studio_disk as disk
 import studio_external as external
@@ -50,6 +51,8 @@ class Turn(Strict):
     mode: Literal["Ask", "Review", "Agent"]
     ids: list[str] = Field(max_length=500)
     refs: list[str] = Field(default_factory=list, max_length=500)
+    renders: list[context.Target] = Field(default_factory=list, max_length=100)
+    browser: str = Field(default="", max_length=256)
     images: list[context.Picture] = Field(default_factory=list, max_length=8)
     guides: dict[str, str] = Field(default_factory=dict, max_length=4)
     missing: bool = False
@@ -220,6 +223,7 @@ def converse(turn, request, details, settings, progress, usage, preferences, ima
 
 def install(app, store, preferences, body):
     with closing(store.connect()) as db, db:
+        queue.setup(db)
         db.execute("""CREATE TABLE IF NOT EXISTS assistant_runs(
             project TEXT, run TEXT, thread TEXT, state TEXT, content TEXT, PRIMARY KEY(project,run))""")
         db.execute("UPDATE assistant_runs SET state='Interrupted. Check usage before retrying.' WHERE state='running'")
@@ -240,7 +244,11 @@ def install(app, store, preferences, body):
             store.current(db, key)
             rows = db.execute("SELECT state,content FROM assistant_runs WHERE project=? ORDER BY rowid DESC LIMIT 50",
                               (str(key),))
-            return [dict(json.loads(data), state=state) for state, data in rows]
+            result = []
+            for state, data in rows:
+                record = json.loads(data)
+                result.append(dict(record, state=state, **queue.activity(db, key, record["run"])))
+            return result
 
     @app.post(BASE + "/{run}/stop")
     def stop(key: UUID, run: UUID):
@@ -248,7 +256,18 @@ def install(app, store, preferences, body):
             db.execute("UPDATE assistant_runs SET state='Stopped' WHERE project=? AND run=? "
                        "AND (state='running' OR (state='ready' AND json_extract(content,'$.mode')='Agent'))",
                        (str(key), str(run)))
+            db.execute("UPDATE assistant_runs SET content=json_set(content,'$.cancelled',1) WHERE project=? AND run=? AND state IN ('ready','applied')",
+                       (str(key), str(run)))
+            batch = queue.activity(db, key, str(run)).get("batch")
+            if batch:
+                db.execute("UPDATE jobs SET state='cancelled',finished=unixepoch() WHERE batch=? AND state IN ('queued','paused')", (batch,))
+                db.execute("DELETE FROM pending_images WHERE id IN (SELECT id FROM jobs WHERE batch=? AND state='cancelled')", (batch,))
         return {"stopped": True}
+
+    @app.post(BASE + "/{run}/submit")
+    async def submit(key: UUID, run: UUID, request: Request):
+        selection = parse(Selection, await body(request, 4096))
+        return await run_in_threadpool(queue.submit, store, app.state.scheduler, key, str(run), selection, node, blocked)
 
     @app.delete(BASE + "/threads/{thread}")
     def forget(key: UUID, thread: UUID):
@@ -264,9 +283,12 @@ def install(app, store, preferences, body):
         require(revision == turn.revision, "Reopen the latest disk revision.", 409)
         project = json.loads(raw)
         selected = scope(project, turn)
-        require(turn.mode != "Agent" or turn.fields, "Choose the fields Agent may edit.")
+        require(turn.mode != "Agent" or turn.fields or turn.renders, "Choose the fields Agent may edit.")
         refs = {a["id"]: a for a in project["assets"] if a["id"] in turn.refs and not a.get("archived")}
         require(len(refs) == len(turn.refs) and (selected or refs), "Select available frames or references.")
+        renders = queue.check_targets(turn, selected, refs, blocked, settings)
+        if renders:
+            require(project.get("key") and project["key"] == turn.browser, "Save this browser copy to disk before rendering.", 409)
         images = context.pictures(store, key, selected, refs, turn, profile)
         guides = {}
         if turn.guides:
@@ -290,10 +312,19 @@ def install(app, store, preferences, body):
             item = details[frame["id"]]
             item["takes"] = [t["version"] for t in frame.get("takes", [])]
             item["brief"] = (frame.get("plan") or {}).get("brief") or frame.get("brief")
+        jobs = []
+        with closing(store.connect()) as db:
+            for task, target, jid, state in db.execute("""SELECT task,target,id,state FROM jobs
+                    WHERE project IN (SELECT key FROM project_keys WHERE project=?) AND task IN ('references','scenes')
+                    ORDER BY rowid DESC""", (str(key),)):
+                if target in (refs if task == "references" else selected):
+                    jobs.append(dict(task=task, target=target, id=jid, state=state))
+                    if len(jobs) == 50:
+                        break
         prior = [r for r in history(key) if r.get("skill", "") == turn.skill and r["thread"] == turn.thread and r["ids"] == turn.ids
                  and r.get("refs", []) == turn.refs and not r.get("images") and r.get("guides", {}) == turn.guides
                  and r["revision"] == revision and r["settings"] == turn.settings and r.get("answer")]
-        request = dict(mode=turn.mode, message=turn.message, scope=turn.ids, guidance=guidance, guides=guides,
+        request = dict(mode=turn.mode, jobs=jobs, renderTargets=renders, message=turn.message, scope=turn.ids, guidance=guidance, guides=guides,
                        references=[context.reference_evidence(a, project) for a in refs.values()],
                        images=[x.model_dump() for x in turn.images],
                        allowedFields=turn.fields if turn.mode == "Agent" else [],
@@ -302,6 +333,7 @@ def install(app, store, preferences, body):
         record = dict(**turn.model_dump(), provider=profile.provider, model=profile.model,
                       guideVersions={k:v["version"] for k,v in guides.items()},
                       skillVersion=guidance["version"] if guidance else None, usage=[])
+        record.update(renders=renders, steps=[], evidenceJobs=jobs)
         pair = (str(key), turn.run)
         with closing(store.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -312,6 +344,7 @@ def install(app, store, preferences, body):
 
         def progress(label, state="running"):
             record["progress"] = label
+            record["steps"].append(label)
             with closing(store.connect()) as db, db:
                 changed = db.execute("UPDATE assistant_runs SET state=?,content=? WHERE project=? AND run=? AND state='running'",
                                      (state, json.dumps(record), *pair)).rowcount
@@ -325,7 +358,12 @@ def install(app, store, preferences, body):
             record.update(validate(answer, selected, turn.mode, refs))
             if turn.mode == "Agent":
                 require(all(e["field"] in turn.fields for e in record["edits"]), "Field outside Agent permission.")
-            progress("Complete", "ready")
+            for target in renders:
+                target["dependencies"] = [i for i,e in enumerate(record["edits"]) if e["id"] == target["id"]
+                                           and (e["field"] == "referencePrompt") == (target["task"] == "references")]
+                if any(record["edits"][i]["blocked"] for i in target["dependencies"]):
+                    target["blocked"] = "Blocked input change"
+            progress("Checked proposals", "ready")
         except Exception as exc:
             detail = exc.detail if isinstance(exc, HTTPException) else "Assistant failed. Check provider usage before retrying."
             progress(detail, "failed")
@@ -333,7 +371,19 @@ def install(app, store, preferences, body):
         if turn.mode == "Agent":
             indices = [i for i, e in enumerate(record["edits"]) if not e["blocked"]]
             if indices:
-                return publish(key, turn.run, Selection(revision=revision, indices=indices))
+                saved = publish(key, turn.run, Selection(revision=revision, indices=indices))
+            else:
+                saved = {"run": turn.run}
+            targets = [i for i,t in enumerate(renders) if not t["blocked"]]
+            if targets:
+                try:
+                    saved["queue"] = queue.submit(store, app.state.scheduler, key, turn.run,
+                        Selection(revision=saved.get("revision",revision), indices=targets), node, blocked, agent=True)
+                except HTTPException as exc:
+                    with closing(store.connect()) as db, db:
+                        db.execute("UPDATE assistant_runs SET content=json_set(content,'$.queueError',?) WHERE project=? AND run=?",
+                                   (exc.detail, *pair))
+            return saved
         return {"run": turn.run}
 
     @app.post(BASE)
@@ -355,6 +405,7 @@ def install(app, store, preferences, body):
                 row = db.execute("SELECT content FROM assistant_runs WHERE project=? AND run=? AND state='ready'", pair).fetchone()
                 require(row, "Turn no longer available.", 409)
                 record = json.loads(row[0])
+                require(not record.get("jobIds") and not record.get("cancelled"), "Run closed.", 409)
                 require(record["mode"] in ("Review", "Agent") and revision == selection.revision == record["revision"],
                         "Revision changed. Request a fresh preview.", 409)
                 require(len(set(selection.indices)) == len(selection.indices) and
@@ -397,6 +448,7 @@ def install(app, store, preferences, body):
                     tx.execute("UPDATE assistant_runs SET state='undone' WHERE project=? AND run=?", pair)
                 else:
                     record["applied"] = edits
+                    record["appliedIndices"] = selection.indices
                     record["published"] = saved["revision"]
                     content = json.dumps(record)
                     require(tx.execute("UPDATE assistant_runs SET state='applied',content=? WHERE project=? AND run=? AND state='ready'",

@@ -10,6 +10,8 @@ Frame evidence respects split offsets in UTF-16 units and handles LF, CRLF and C
 
 The Node worker uses Pi to request selected frame details. Studio handles analysis credentials, provider calls, validation and revision writes. Usage reflects provider reports. Missing costs are unknown. Check your provider before retrying interrupted requests.
 
+Assistant image jobs use the Phase 7 request builders and scheduler. The server resolves media from the saved revision and records the run, batch and job IDs in the queue admission transaction. The conversation shows job states on reconnect. Stop cancels unclaimed work. A lost response never triggers automatic resubmission. Use Queue to reconcile an uncertain charge or retrieve a completed result. Undo preserves receipts and takes.
+
 ## Local manuscript structure
 
 The optional vns/1 field `structure` uses version 1. The working manuscript remains in `manuscript`. File sources retain names, decoded UTF-8 including BOM, SHA-256 and offsets in their original concatenation with two LF separators. The draft uses normalized LF only when edited. Exports and disk snapshots include originals and prior drafts, increasing storage use. Treat backups as private even after deleting text in the import editor.

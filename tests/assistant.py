@@ -130,6 +130,48 @@ def visual():
         print("PASS scoped visual transfer, reference editing and context isolation")
 
 
+def generation():
+    from batches import until
+    import studio_inference
+    with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model, \
+            patch("studio_jobs.image_result") as render:
+        api = base + "/api/projects"
+        fixture = disk.project()
+        fixture["frames"][0]["locked"] = True
+        fixture["frames"][1]["prompt"] = "Before"
+        saved, _ = disk.save(api, fixture, disk.blobs())
+        project = api + "/" + saved["id"]
+        url = project + "/assistant"
+        model.return_value = mock(reply())
+        render.return_value = dict(image=studio_inference.image_data(disk.E), cost="0.02")
+        data = dict(run=str(uuid4()), thread=str(uuid4()), mode="Ask", ids=["F001","F002"], browser=fixture["key"],
+                    revision=1, settings=0, message="Check continuity and render alternates",
+                    renders=[dict(task="scenes", id=k) for k in ("F001","F002")])
+        send = lambda status=200: call(url, json.dumps(data).encode(), status)
+        send(422)
+        assert not model.called
+        data.update(mode="Review")
+        send()
+        assert not render.called
+        submit = url+"/"+data["run"]+"/submit"
+        payload = b'{"revision":1,"indices":[1]}'
+        call(submit, payload)
+        call(submit, payload, 409)
+        until(lambda: json.loads(call(url))[0]["jobs"][0]["state"]=="complete")
+        assert render.call_count == 1
+        data.update(mode="Agent", run=str(uuid4()), fields=["prompt"])
+        model.return_value = mock(reply([edit(), edit(target="F001")]))
+        send()
+        until(lambda: json.loads(call(url))[0]["jobs"][0]["state"]=="complete")
+        assert render.call_count == 2 and render.call_args.args[1].text=="A blue door"
+        turn = json.loads(call(url))[0]
+        assert turn["renders"][0]["blocked"] and turn["jobs"][0]["target"]=="F002"
+        assert json.loads(call(project))["frames"][0] == fixture["frames"][0]
+        send(409)
+        assert render.call_count == 2
+        print("PASS explicit Review and Agent batches, locked targets, committed inputs and idempotence")
+
+
 def browser():
     from playwright.sync_api import sync_playwright, expect
     with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model, sync_playwright() as pw:
@@ -206,4 +248,5 @@ def browser():
 if __name__ == "__main__":
     check()
     visual()
+    generation()
     browser()
