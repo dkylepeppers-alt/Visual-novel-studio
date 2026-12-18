@@ -32,3 +32,4 @@ jobs:
       - run: python tests/mobile.py
       - run: python tests/storyboard.py
       - run: python tests/scenes.py
+      - run: python tests/batches.py

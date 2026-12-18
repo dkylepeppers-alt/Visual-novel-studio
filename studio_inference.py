@@ -421,7 +421,10 @@ def estimate(settings,job):
     if profile.provider!="spicy":
         return dict(provider=profile.provider,estimate=None,note="This provider gives no estimate before submission.")
     refs=references(job,settings.defaults.reference_limit)
-    fields=spicy_fields(settings,profile,job.text,refs,options_of(job))
+    prompt=job.text
+    if job.task=="references" and job.framing!="free":
+        prompt+="\nFraming: "+getattr(settings.defaults,job.framing)+"."
+    fields=spicy_fields(settings,profile,prompt,refs,options_of(job))
     quote_=call(settings,"spicy","jobs/quote",dict(model=profile.model.strip(),input=fields))
     value=cost(dict(cost=quote_.get("estimatedCost")))
     ceiling=cost(dict(cost=quote_.get("maxCharge")))

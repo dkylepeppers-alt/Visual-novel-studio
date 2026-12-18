@@ -622,7 +622,7 @@ export function mergeBlockers(project,id,jobs=[]){
  if(wa.scene!==wb.scene||wa.timeline!==wb.timeline)out.push('They are in different narrative scenes or timelines.')
  for(const j of jobs){
   if(![a.id,b.id].includes(j.target)||!['scenes','prompts'].includes(j.task))continue
-  if(j.state==='running')out.push(j.target+' has an active job.')
+  if(['running','queued','paused'].includes(j.state))out.push(j.target+' has an active job.')
   else if(['interrupted','unknown','recoverable'].includes(j.state)||(j.state==='failed'&&j.remote&&!j.terminal))out.push(j.target+' has an uncertain job. Check Queue first.')
   else if(j.state==='complete'&&j.task==='scenes'&&!project.frames.find(f=>f.id===j.target)?.takes.some(t=>t.job===j.id))out.push(j.target+' has a finished result that is not registered. Open it from Queue first.')
  }

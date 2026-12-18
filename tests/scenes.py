@@ -228,11 +228,12 @@ def recovery():
             assert read("unsent")["state"] == "failed"
             assert read(saved["id"])["image"] == saved["image"]
             assert read(lost["id"])["state"] == "unknown"
-            assert read(pending["id"])["state"] == "interrupted"
-            assert len(json.loads(backend.call(base + "/api/jobs?project=fixture"))) == 104
+            # Startup polls the original ID without a browser or a new submission.
+            assert wait(base, pending["id"])["state"] == "complete"
+            assert len(json.loads(backend.call(base + "/api/jobs?project=fixture"))) == 103
             totals = read("costs?project=fixture")
             assert totals["reported"] == "0.120202" and read("costs?project=other")["reported"] is None
-            for item in (lost, invalid, pending):
+            for item in (lost, invalid):
                 job(base, 409, target=item["target"], text="Duplicate")
             backend.call(url + lost["id"] + "/check/charged", method="POST")
             backend.call(url + lost["id"] + "/check/ended-uncharged", status=409, method="POST")
@@ -243,8 +244,7 @@ def recovery():
             backend.call(url + invalid["id"] + "/resume", status=422, method="POST")
             backend.call(url + storage["id"] + "/resume", status=202, method="POST")
             assert wait(base, storage["id"])["state"] == "complete"
-            assert len(calls) == sent
-            backend.call(url + pending["id"] + "/resume", status=202, method="POST")
+            backend.call(url + pending["id"] + "/resume", status=422, method="POST")
             assert wait(base, pending["id"])["state"] == "complete"
             assert [c[0] for c in calls[sent:]] == ["GET"]
     print("PASS crash recovery, duplicate protection, manual checks, local bytes and full-history costs")

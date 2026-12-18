@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 from studio_settings import Preferences
 from studio_jobs import RESERVED, install_jobs
+from studio_batches import lifespan
 from studio_disk import Disk, MEDIA_LIMIT
 
 from fastapi import FastAPI, HTTPException, Request
@@ -292,7 +293,7 @@ async def body(request, limit=LIMIT):
 
 def create_app(home, token, port):
     store = Projects(home)
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     @app.middleware("http")

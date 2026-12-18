@@ -30,6 +30,7 @@ class Reference(Strict):
 class Basis(Strict):
     """The dependency master the browser is about to send, and the approval it claims is current."""
     asset: str = Field(min_length=1,max_length=256)
+    role: str = Field(default="Reference",max_length=200)
     version: str = Field(pattern=r"^v[1-9][0-9]{0,6}$")
     selected: str = Field(pattern=r"^v[1-9][0-9]{0,6}$")
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -134,10 +135,12 @@ class Jobs:
             db.execute("""CREATE TABLE IF NOT EXISTS holds(
                 token TEXT PRIMARY KEY, project TEXT, targets TEXT, created INTEGER)""")
             columns={r[1] for r in db.execute("PRAGMA table_info(jobs)")}
-            for name,kind in (("submitted","INTEGER"),("finished","INTEGER"),("checked","TEXT")):
+            for name,kind in (("submitted","INTEGER"),("finished","INTEGER"),("checked","TEXT"),("batch","TEXT"),
+                              ("position","INTEGER"),("quote","TEXT"),("snapshot","INTEGER")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
             db.execute("CREATE INDEX IF NOT EXISTS jobs_target ON jobs(project,task,target,state)")
+            self.restart=[]
             # Legacy failures have no durable send marker. Treat them conservatively once.
             states=("running","failed","interrupted") if "submitted" not in columns else ("running",)
             for row in db.execute("SELECT * FROM jobs WHERE state IN ("+",".join("?"*len(states))+")",states).fetchall():
@@ -149,6 +152,9 @@ class Jobs:
                     continue
                 sent="submitted" not in columns or row["submitted"] is not None or row["remote"]
                 state=self.outcome(row,row["terminal"]) if sent else "failed"
+                if row["state"]=="running" and (state=="interrupted" or
+                        state=="recoverable" and row["remote"] and not row["terminal"]):
+                    self.restart.append(row["id"])
                 db.execute("UPDATE jobs SET state=?,error=COALESCE(error,?) WHERE id=?",
                            (state,"Check provider records." if sent else "Stopped before submission.",row["id"]))
 
@@ -200,10 +206,22 @@ class Jobs:
         with self.db() as db, localcontext() as ctx:
             ctx.prec=96
             groups={}
-            for row in db.execute("SELECT provider,model,cost FROM jobs WHERE project=?",(project,)):
+            batches={}
+            for row in db.execute("SELECT provider,model,cost,quote,batch FROM jobs WHERE project=?",(project,)):
                 key=row["provider"],row["model"]
-                group=groups.setdefault(key,dict(provider=key[0],model=key[1],reported=Decimal(0),missing=0,count=0))
+                if row["batch"]:
+                    batch=batches.setdefault(row["batch"],dict(reported=None,estimate=None,missing=0,unquoted=0))
+                    for field,source,missing in (("reported","cost","missing"),("estimate","quote","unquoted")):
+                        if row[source] is None:
+                            batch[missing]+=1
+                        else:
+                            batch[field]=(batch[field] or Decimal(0))+Decimal(row[source])
+                group=groups.setdefault(key,dict(provider=key[0],model=key[1],reported=Decimal(0),estimate=None,missing=0,count=0,unquoted=0))
                 group["count"]+=1
+                if row["quote"] is None:
+                    group["unquoted"]+=1
+                else:
+                    group["estimate"]=(group["estimate"] or Decimal(0))+Decimal(row["quote"])
                 if row["cost"] is None:
                     group["missing"]+=1
                 else:
@@ -211,7 +229,13 @@ class Jobs:
             total=sum((g["reported"] for g in groups.values()),Decimal(0))
             for g in groups.values():
                 g["reported"]=format(g["reported"].normalize(),"f") if g["count"]>g["missing"] else None
-            return dict(models=list(groups.values()),reported=format(total.normalize(),"f") if any(
+            quoted=[g["estimate"] for g in groups.values() if g["estimate"] is not None]
+            for item in (*groups.values(),*batches.values()):
+                for name in ("estimate","reported"):
+                    if isinstance(item[name],Decimal):
+                        item[name]=format(item[name].normalize(),"f")
+            return dict(models=list(groups.values()),batches=batches,
+                        estimate=format(sum(quoted).normalize(),"f") if quoted else None,reported=format(total.normalize(),"f") if any(
                 g["reported"] is not None for g in groups.values()) else None)
 
     @contextmanager
@@ -238,7 +262,8 @@ class Jobs:
                 """WITH recent AS (SELECT id FROM jobs WHERE project=? AND (? IS NULL OR task=?)
                        ORDER BY created DESC,rowid DESC LIMIT 100)
                    SELECT * FROM jobs WHERE project=? AND (? IS NULL OR task=?)
-                   AND (id IN recent OR state IN ('unknown','recoverable','interrupted','running'))
+                   AND (id IN recent OR state IN ('unknown','recoverable','interrupted','running','queued','paused')
+                   OR batch IN (SELECT batch FROM jobs WHERE id IN recent OR state IN ('queued','paused','running','interrupted','recoverable','unknown')))
                    ORDER BY created DESC,rowid DESC""",(project,task,task,project,task,task))]
 
     @staticmethod
@@ -273,7 +298,7 @@ class Jobs:
             raise HTTPException(409,STALE)
         return estimate(settings,job)
 
-    def reserve(self,job,background):
+    def validate(self,job):
         require(job.text.strip(),"Enter text before generating.")
         scene_checks(job)
         # Dependent reference jobs are checked again here, before a receipt or a provider request exists.
@@ -281,6 +306,7 @@ class Jobs:
             if len(job.basis)!=len(job.references):
                 raise HTTPException(409,"A dependency is missing approval.")
             for basis,ref in zip(job.basis,job.references):
+                require(not GAZE.search(basis.role),"Describe expressions in the prompt.")
                 if basis.version!=basis.selected:
                     raise HTTPException(409,"Accept only approval of the current take.")
                 if basis.digest!=ref.digest:
@@ -291,41 +317,53 @@ class Jobs:
                     raise HTTPException(422,"Reference image hash mismatch.") from None
                 if hashlib.sha256(raw).hexdigest()!=ref.digest:
                     raise HTTPException(422,"Reference image hash mismatch.")
+    def reserve(self,job,background):
+        self.validate(job)
         with self.prefs.lock(), self.db() as db:
             settings=self.prefs.read()
-            if settings.revision!=job.revision:
-                raise HTTPException(409,STALE)
-            check_limits(settings,job)
-            profile=effective(settings,job) if job.task in ("references","scenes") else getattr(settings.defaults,job.task)
-            if db.execute("SELECT 1 FROM jobs WHERE id=?",(job.id,)).fetchone():
-                raise HTTPException(409,"This request already has a receipt. Check Generation history.")
-            if job.task in ("references","scenes") and db.execute(
-                    """SELECT 1 FROM jobs WHERE project=? AND task=? AND target=?
-                       AND state IN ('queued','paused','unknown','interrupted','recoverable')""",
-                    (job.project,job.task,job.target)).fetchone():
-                raise HTTPException(409,"Unresolved image request. Check Queue before generating again.")
-            if db.execute("SELECT 1 FROM jobs WHERE project=? AND task=? AND target=? AND state='running'",
-                          (job.project,job.task,job.target)).fetchone():
-                raise HTTPException(409,"Already generating this item. Check Generation history.")
-            self.held(db,job.project,job.target)
-            self.capacity(db,settings)
-            detail=dict(mode=job.mode,instruction=job.instruction or None,prompt_version=job.prompt_version,
-                        inputs=[i.model_dump() for i in job.inputs])
-            if job.task in ("references","scenes"):
-                detail["settings"]=dict(provider=profile.provider,model=profile.model,aspect=profile.aspect,
-                                        resolution=profile.resolution,options=options_of(job))
-                if profile.provider=="openai":
-                    detail["settings"].pop("resolution")
-                    detail["settings"]["size"]=OPENAI_SIZE[profile.aspect]
-                if profile.provider=="custom_image":
-                    detail["endpoint_hash"]=hashlib.sha256(settings.endpoints["custom_image"].encode()).hexdigest()
-            db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs,detail)
-                       VALUES(?,?,?,?,?,?,?,'running',?,?,?,?)""",
-                       (job.id,job.project,job.target,job.task,profile.provider,profile.model,int(time.time()),
-                        self.session,json.dumps(detail["settings"]) if profile.provider=="openai" and "settings" in detail else profile.model_dump_json(),json.dumps([ref.digest for ref in job.references]),
-                        json.dumps(detail)))
+            self.admit(db,settings,job)
+            if job.task in ("scenes","references"):
+                from studio_batches import save_quote
+                save_quote(db,job)
         background.add_task(self.perform,settings,job.id,job)
         return {"id":job.id}
+
+    def admit(self,db,settings,job,queued=False):
+        """Reserve one target within the caller's immediate transaction."""
+        if settings.revision!=job.revision:
+            raise HTTPException(409,STALE)
+        check_limits(settings,job)
+        profile=effective(settings,job) if job.task in ("references","scenes") else getattr(settings.defaults,job.task)
+        if db.execute("SELECT 1 FROM jobs WHERE id=?",(job.id,)).fetchone():
+            raise HTTPException(409,"This request already has a receipt. Check Generation history.")
+        if job.task in ("references","scenes") and db.execute(
+                """SELECT 1 FROM jobs WHERE project=? AND task=? AND target=?
+                   AND state IN ('queued','paused','unknown','interrupted','recoverable')""",
+                (job.project,job.task,job.target)).fetchone():
+            raise HTTPException(409,"Unresolved image request. Check Queue before generating again.")
+        if db.execute("SELECT 1 FROM jobs WHERE project=? AND task=? AND target=? AND state='running'",
+                      (job.project,job.task,job.target)).fetchone():
+            raise HTTPException(409,"Already generating this item. Check Generation history.")
+        self.held(db,job.project,job.target)
+        if not queued:
+            self.capacity(db,settings)
+        detail=dict(mode=job.mode,instruction=job.instruction or None,prompt_version=job.prompt_version,
+                    inputs=[i.model_dump() for i in job.inputs])
+        if job.basis:
+            detail["basis"]=[b.model_dump() for b in job.basis]
+        if job.task in ("references","scenes"):
+            detail["settings"]=dict(provider=profile.provider,model=profile.model,aspect=profile.aspect,
+                                    resolution=profile.resolution,options=options_of(job))
+            if profile.provider=="openai":
+                detail["settings"].pop("resolution")
+                detail["settings"]["size"]=OPENAI_SIZE[profile.aspect]
+            if profile.provider=="custom_image":
+                detail["endpoint_hash"]=hashlib.sha256(settings.endpoints["custom_image"].encode()).hexdigest()
+        db.execute("""INSERT INTO jobs(id,project,target,task,provider,model,created,state,session,profile,inputs,detail)
+                   VALUES(?,?,?,?,?,?,?,'running',?,?,?,?)""",
+                   (job.id,job.project,job.target,job.task,profile.provider,profile.model,int(time.time()),
+                    self.session,json.dumps(detail["settings"]) if profile.provider=="openai" and "settings" in detail else profile.model_dump_json(),json.dumps([ref.digest for ref in job.references]),
+                    json.dumps(detail)))
 
     @staticmethod
     def capacity(db,settings):
@@ -436,6 +474,8 @@ def install_jobs(app,store,preferences,body):
     from studio_analysis import install_analysis
     jobs=Jobs(store,preferences)
     install_analysis(app,jobs,body,STALE)
+    from studio_batches import install_batches
+    install_batches(app,jobs,body)
 
     @app.post("/api/jobs",status_code=202)
     async def create_job(request: Request,background: BackgroundTasks):
@@ -457,7 +497,7 @@ def install_jobs(app,store,preferences,body):
             job=Job.model_validate_json(raw)
         except ValidationError:
             raise HTTPException(422,"Check generation inputs and image sizes.") from None
-        return await run_in_threadpool(jobs.estimate,job)
+        return await run_in_threadpool(app.state.scheduler.quote,job)
 
     @app.post("/api/jobs/hold")
     async def hold(request: Request):

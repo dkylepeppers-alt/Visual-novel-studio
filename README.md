@@ -4,9 +4,15 @@ A mobile-first workspace for turning a manuscript into an illustrated story. Rea
 
 **[Start here on Android](START-HERE.md)** · [Assistant entry point](AGENTS.md) · [Storage and rendering](TOOLS.md) · [Portable workflow](.agents/skills/visual-novel-illustrator/SKILL.md) · [Manuscript pre-processor](.agents/skills/manuscript-preprocessor/SKILL.md)
 
+## Generating a batch
+
+With the local server connected, open **Storyboard** or **Assets → Reference images**. Save your prompts, then choose **Select** or **Select missing**. Check the providers, models and blocked items. **Get estimates** is optional and can upload reference images to SpicyAPI. **Submit batch** starts the ready items in order. The server keeps working after the tab closes. Reopen the same browser project to collect takes.
+
+**More → Queue** shows progress, estimates and reported charges by batch and model. Pause or cancel pending items here. Sent requests continue. A batch can contain up to 128 MiB of JSON including encoded images.
+
 ## Recovering an image request
 
-On the local server, **More → Queue** keeps unresolved image requests visible even after 100 newer jobs. Reopen the original project. Check the existing task or recover the saved result there. Studio blocks another generation for that frame or reference until the result is complete or you establish that the request ended without a charge. Expand **Project jobs** to see reported costs across the full job history. Batch submission is still in development.
+On the local server, **More → Queue** keeps unresolved image requests visible even after 100 newer jobs. Reopen the original project. Check the existing task or recover the saved result there. Studio blocks another generation for that frame or reference until the result is complete or you establish that the request ended without a charge. Expand **Project jobs** to see reported costs across the full job history.
 
 ## Local server with disk projects
 
@@ -131,6 +137,7 @@ python tests/references.py
 python tests/mobile.py
 python tests/storyboard.py
 python tests/scenes.py
+python tests/batches.py
 ```
 
 Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.
