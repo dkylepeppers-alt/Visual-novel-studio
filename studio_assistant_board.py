@@ -18,7 +18,8 @@ def invoke(node, project, **payload):
         raise HTTPException(409, "Check the outline, placements and selected dependencies. Request a fresh comparison.") from None
 
 
-def check_jobs(db, key, ids, frames):
+def check_jobs(db, key, ids, *versions):
+    """A complete job counts as registered when any given version of its frame holds the take."""
     for target in ids:
         for jid, state, task in db.execute("""SELECT id,state,task FROM jobs WHERE project IN
                 (SELECT key FROM project_keys WHERE project=?) AND target=? AND task IN ('scenes','prompts')
@@ -26,7 +27,8 @@ def check_jobs(db, key, ids, frames):
                                      (str(key), target)):
             if state == "complete" and task == "prompts":
                 continue
-            if state != "complete" or not any(t.get("job") == jid for t in frames.get(target, {}).get("takes", [])):
+            if state != "complete" or not any(t.get("job") == jid for frames in versions
+                                              for t in frames.get(target, {}).get("takes", [])):
                 raise HTTPException(409, "Resolve pending or unregistered jobs before changing the storyboard.")
 
 

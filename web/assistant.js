@@ -46,7 +46,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <div id=chatGuides></div>
  <p id=chatCapability>Checking model capabilities…</p>
  <details><summary>Inspect images this turn</summary>
- <p>Checked images go to ${esc(profile.provider)} · ${esc(settings.profiles[profile.provider]?.base)} with the first call for their segment only.</p>
+ <p>Checked images go to ${esc(profile.provider)} · ${esc(settings.profiles[profile.provider]?.base)} with each call for their segment, up to four.</p>
  ${[['scenes',p.frames],['references',p.assets]].flatMap(([task,items])=>items.map((item,i)=>{
   const shots=[['master',item.master||item],...(item.takes||[]).map(t=>[t.version,t.image])]
   return `<div hidden data-owner="${task}" data-index="${i}">${shots.map(([version,image])=>image?.sha256?

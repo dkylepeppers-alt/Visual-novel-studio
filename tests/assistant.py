@@ -9,6 +9,7 @@ import backend
 from backend import call
 import disk
 from studio_assistant import evidence, source_map
+from studio_assistant_context import reference_evidence
 
 
 def reply(edits=()):
@@ -28,6 +29,16 @@ def check():
     frame = dict(id="F", inputs=[], source_lines=[2, 2], sourceStart=12, sourceEnd=16)
     assert evidence(frame, source)["passage"] == "door"
     assert evidence(dict(frame, source_lines=[3, 3], sourceStart=23, sourceEnd=27), source)["passage"] == "next"
+    # Saved corrections replace the ongoing value. Stale facts drop out and temporary looks keep their own value.
+    fixture = disk.project()
+    ada = fixture["production"]["records"][0]
+    ada["edits"] = {"Coat": "brown", "eyes": "grey"}
+    ada["facts"] += [disk.fact("coat", "torn", "P000002", "CH001", 30, scope="temporary"),
+                     disk.fact("hair", "short", "P000002", "CH001", 30, stale=True)]
+    facts = reference_evidence(fixture["assets"][0], fixture)["facts"]
+    values = [(f["field"], f["value"]) for f in facts]
+    assert ("coat", "brown") in values and ("coat", "red") not in values and ("coat", "torn") in values
+    assert ("eyes", "grey") in values and ("hair", "short") not in values
     with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model:
         api = base + "/api/projects"
         saved, _ = disk.save(api, disk.project(), disk.blobs())
@@ -127,7 +138,17 @@ def visual():
         asset = json.loads(call(project))["assets"][0]
         assert asset["prompt"]["text"] == "Portrait" and asset["sha256"] == disk.sha(disk.A)
         assert json.loads(call(url))[0]["usage"][0]["tokens"] == 12
-        print("PASS scoped visual transfer, reference editing and context isolation")
+        # A continuation after inspect still carries the checked picture.
+        provider.reset_mock()
+        provider.side_effect = [answer(dict(inspect=["F002"])), answer(reply())]
+        data.update(run=str(uuid4()), mode="Ask", fields=[], ids=["F002"], refs=["R1"], revision=2,
+                    images=[dict(task="references", id="R1", version="master", digest=disk.sha(disk.A))])
+        call(url, json.dumps(data).encode())
+        assert provider.call_count == 2
+        for sent in provider.call_args_list:
+            content = sent.args[3]["messages"][-1]["content"]
+            assert isinstance(content, list) and content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+        print("PASS scoped visual transfer, inspection continuations, reference editing and context isolation")
 
 
 def generation():
@@ -215,6 +236,104 @@ def storyboard():
         assert json.loads(call(url))[0]["edits"][0]["blocked"]
         assert json.loads(call(project))["frames"] == fixture["frames"]
         print("PASS storyboard placements, merge scope, retire, binding repair and atomic undo")
+
+
+def capacity():
+    """Assistant turns take a shared generation slot before any provider call."""
+    import sqlite3
+    from contextlib import closing
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from studio_jobs import Jobs
+    one = SimpleNamespace(defaults=SimpleNamespace(concurrency=1))
+
+    def full():
+        with closing(sqlite3.connect(Path(home) / "studio.sqlite3")) as db:
+            try:
+                Jobs.capacity(db, one)
+            except HTTPException as exc:
+                return exc.status_code == 409
+            return False
+
+    with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model:
+        api = base + "/api/projects"
+        saved, _ = disk.save(api, disk.project(), disk.blobs())
+        url = api + "/" + saved["id"] + "/assistant"
+        data = dict(run=str(uuid4()), thread=str(uuid4()), mode="Ask", message="Check the door", ids=["F002"],
+                    revision=1, settings=0)
+        with closing(sqlite3.connect(Path(home) / "studio.sqlite3")) as db, db:
+            db.execute("INSERT INTO jobs(id,project,target,task,state) VALUES('busy','elsewhere','X','scenes','running')")
+        call(url, json.dumps(data).encode(), 409)
+        assert not model.called
+        with closing(sqlite3.connect(Path(home) / "studio.sqlite3")) as db, db:
+            db.execute("UPDATE jobs SET state='failed' WHERE id='busy'")
+        held = []
+        model.side_effect = lambda *args, **kwargs: held.append(full()) or mock(reply())
+        call(url, json.dumps(dict(data, run=str(uuid4()))).encode())
+        assert held == [True] and not full()
+        print("PASS Assistant turns share generation capacity")
+
+
+def boundaries():
+    """Merges across segment boundaries, retired frames with saved takes and undo of repair with a prompt."""
+    import sqlite3
+    from fastapi import HTTPException
+    import studio_assistant_board as board
+    # A complete job counts as registered when the frame held its take before the edit, even once retired.
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE project_keys(project TEXT, key TEXT)")
+        db.execute("CREATE TABLE jobs(id TEXT, project TEXT, target TEXT, task TEXT, state TEXT)")
+        db.execute("INSERT INTO project_keys VALUES('disk','browser')")
+        db.execute("INSERT INTO jobs VALUES('job-retired','browser','F013','scenes','complete')")
+        before = {"F013": dict(id="F013", takes=[dict(version="v1", job="job-retired")])}
+        board.check_jobs(db, "disk", ["F013"], before, {})
+        try:
+            board.check_jobs(db, "disk", ["F013"], {}, {})
+        except HTTPException as exc:
+            assert exc.status_code == 409
+        else:
+            raise AssertionError("Unregistered job accepted")
+    with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model:
+        api = base + "/api/projects"
+        fixture = disk.project()
+        fixture["queue"] = []
+        fixture["storyboard"]["version"] = 1
+        lines = [f"Line {i} of the scene." for i in range(1, 14)]
+        text = "\n".join(lines)
+        fixture["manuscript"] = text
+        fixture.pop("production")
+        starts = [text.index(line) for line in lines]
+        fixture["structure"].update(sha256=disk.sha(text.encode()), passages=[
+            dict(id=f"P{i}", chapter="CH001", scene="SC001", start=at, end=at+len(lines[i-1]), first=i, last=i)
+            for i, at in enumerate(starts, 1)])
+        fixture["frames"] = [dict(fixture["frames"][1], id=f"F{i:03}", source_lines=[i, i]) for i in range(1, 14)]
+        fixture["assets"][0].update(selected="v1", decisions=[dict(action="approve", asset="R1", version="v1", digest=disk.sha(disk.A))])
+        fixture["frames"][0]["inputs"] = [dict(slot=1, asset="R1", role="Identity", digest=disk.sha(disk.B))]
+        saved, _ = disk.save(api, fixture, disk.blobs())
+        project = api + "/" + saved["id"]
+        url = project + "/assistant"
+        ids = [f["id"] for f in fixture["frames"]]
+        run = str(uuid4())
+        model.side_effect = [mock(reply([edit("merge", "F013", "F012")])), mock(reply())]
+        data = dict(run=run, thread=str(uuid4()), mode="Agent", fields=["merge"], revision=1, settings=0,
+                    ids=ids, message="Merge the last two frames")
+        call(url, json.dumps(data).encode())
+        turn = json.loads(call(url))[0]
+        assert turn["segments"] == 2 and turn["state"] == "applied", turn
+        assert [f["id"] for f in json.loads(call(project))["frames"]] == ids[:12]
+        call(url + "/" + run + "/undo?revision=2", b"")
+        assert json.loads(call(project))["frames"] == fixture["frames"]
+        run = str(uuid4())
+        model.side_effect = None
+        model.return_value = mock(reply([edit("repair", "resolve", "F001"), edit("prompt", "@image1 Ada looks up", "F001")]))
+        data.update(run=run, fields=["repair", "prompt"], ids=["F001"], refs=["R1"], revision=3, message="Repair and rewrite")
+        call(url, json.dumps(data).encode())
+        assert json.loads(call(url))[0]["state"] == "applied"
+        changed = json.loads(call(project))["frames"][0]
+        assert changed["prompt"] == "@image1 Ada looks up" and changed["inputs"] != fixture["frames"][0]["inputs"]
+        call(url + "/" + run + "/undo?revision=4", b"")
+        assert json.loads(call(project))["frames"] == fixture["frames"]
+        print("PASS cross-segment merge, retired-frame job audit and undo of repair with prompt")
 
 
 def recovery():
@@ -366,7 +485,31 @@ def browser():
         more("Settings")
         click("Save to disk")
         expect(page.locator("[data-act=diskSave]")).to_have_text("Save revision")
+        # Ask Assistant keeps unsaved scene edits unless the writer discards them.
+        click("Scenes")
+        click("Editor")
+        page.locator("#prompt").fill("Unsaved scene edit")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        click("Ask Assistant")
+        expect(page.locator("#prompt")).to_have_value("Unsaved scene edit")
+        expect(page.locator("#assistant")).to_have_count(0)
+        page.once("dialog", lambda dialog: dialog.accept())
+        click("Ask Assistant")
+        expect(page.locator("#assistant")).to_have_count(1)
+        # A long turn runs outside the action queue. Navigation proceeds while the reply is pending.
+        import threading
+        gate = threading.Event()
+        model.side_effect = lambda *args, **kwargs: gate.wait(10) and mock(reply())
+        page.locator("#chatText").fill("Slow check")
+        click("Send")
+        expect(page.locator("#chatStatus")).to_contain_text("Working")
+        more("Queue")
+        expect(page.get_by_role("heading", name="Planned frames")).to_be_visible()
+        gate.set()
         more("Assistant")
+        expect(page.locator("#chatLog")).to_contain_text("Checked F002")
+        model.side_effect = None
+        model.reset_mock()
         assert page.evaluate("""async () => {
           const {chapterFrames}=await import('/assistant.js')
           const structure={chapters:[{id:'A',first:'one'},{id:'B',first:'two'}],
@@ -492,6 +635,8 @@ if __name__ == "__main__":
     visual()
     generation()
     storyboard()
+    capacity()
+    boundaries()
     recovery()
     chapters()
     browser()

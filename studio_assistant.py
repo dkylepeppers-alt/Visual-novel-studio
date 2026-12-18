@@ -22,6 +22,7 @@ import studio_assistant_context as context
 import studio_disk as disk
 import studio_external as external
 import studio_inference as inference
+from studio_jobs import Jobs
 
 ROOT = Path(__file__).resolve().parent / "assistant"
 BASE = "/api/projects/{key}/assistant"
@@ -158,7 +159,9 @@ def evidence(frame, source):
                           for i in frame["inputs"]], master=bool(frame.get("master")), blocked=blocked(frame))
 
 
-def validate(reply, selected, mode, refs):
+def validate(reply, selected, mode, refs, partners=None):
+    """selected holds the frames of the current segment. A merge partner may be any frame in the turn."""
+    partners = selected if partners is None else partners
     try:
         result = Reply.model_validate(reply)
     except ValidationError:
@@ -173,12 +176,12 @@ def validate(reply, selected, mode, refs):
         frame = targets[edit.id]
         if edit.field in board.FIELDS:
             if edit.field == "merge":
-                require(edit.after in selected and edit.after != edit.id, "Select the next frame for merge.")
+                require(edit.after in partners and edit.after != edit.id, "Select the next frame for merge.")
             elif edit.field in ("remove","repair"):
                 require(edit.after == ("retire" if edit.field=="remove" else "resolve"))
             else:
                 require(re.fullmatch("[0-9]{1,12}", edit.after))
-            reason = blocked(frame) or (blocked(selected[edit.after]) if edit.field == "merge" else "")
+            reason = blocked(frame) or (blocked(partners[edit.after]) if edit.field == "merge" else "")
             edits.append(dict(**edit.model_dump(), before="", blocked=reason))
             continue
         before = field_value(frame, edit.field)
@@ -229,7 +232,9 @@ def converse(turn, request, details, settings, progress, usage, preferences, ima
                 require(preferences.read().revision == turn.settings, "Provider settings changed.", 409)
                 reported = {}
                 usage.append(reported)
-                result = inference.text_result(settings, SimpleNamespace(task="analysis", text=text, images=images if len(usage)==initial+1 else []),
+                # Each call in the segment carries the checked pictures, so a continuation after
+                # inspect still sees the visual evidence it is asked to analyse.
+                result = inference.text_result(settings, SimpleNamespace(task="analysis", text=text, images=images),
                                                reported.__setitem__, system=SYSTEM)
                 reported["cost"] = result.get("cost")
                 progress("Checking response")
@@ -391,6 +396,8 @@ def install(app, store, preferences, body):
             db.execute("BEGIN IMMEDIATE")
             require(not db.execute("SELECT 1 FROM assistant_runs WHERE project=? AND state='running'", pair[:1]).fetchone(),
                     "A turn is already running.", 409)
+            # A running turn holds one shared slot with generation and manuscript analysis.
+            Jobs.capacity(db, settings)
             require(db.execute("INSERT OR IGNORE INTO assistant_ids VALUES (?,?)", pair).rowcount, "Duplicate turn.", 409)
             require(db.execute("INSERT OR IGNORE INTO assistant_runs VALUES (?,?,?,'running',?)",
                                (*pair, turn.thread, json.dumps(record))).rowcount, "Duplicate turn.", 409)
@@ -425,7 +432,7 @@ def install(app, store, preferences, body):
                 segment["renderTargets"] = [t for t in renders if t["id"] in (local if t["task"]=="scenes" else references)]
                 progress(f"Reading segment {number}/{len(segments)}")
                 answer = converse(turn, segment, local, settings, progress, record["usage"], preferences, [data for _,data in shots])
-                checked = validate(answer, {i:selected[i] for i in local}, turn.mode, references)
+                checked = validate(answer, {i:selected[i] for i in local}, turn.mode, references, selected)
                 proposals.extend(checked["edits"])
                 record["checkpoints"].append(checked["answer"])
                 progress(f"Completed segment {number}/{len(segments)}")
@@ -492,16 +499,21 @@ def install(app, store, preferences, body):
         with store.lock(key), closing(store.connect()) as db:
             revision, raw = store.read(key)
             project = json.loads(raw)
+            # Frames as published before this change. Retired frames keep their registered takes here.
+            original = {f["id"]: f for f in project["frames"]}
             patch = None
             if undo:
                 row = db.execute("SELECT content FROM assistant_history WHERE project=? AND run=? AND undone=0", pair).fetchone()
                 require(row, "Nothing to undo.", 409)
                 record = json.loads(row[0])
-                edits = [dict(e, before=e["after"], after=e["before"]) for e in record["applied"] if e["field"] not in board.FIELDS]
                 inverse = db.execute("SELECT patch FROM assistant_inverse WHERE project=? AND run=?", pair).fetchone()
                 if inverse:
                     patch = json.loads(inverse[0])
                     board.restore(project, patch, blocked)
+                # The inverse patch already checked and restored every field of the frames it covers.
+                restored = set(patch["frames"]) if patch else set()
+                edits = [dict(e, before=e["after"], after=e["before"]) for e in record["applied"] if e["field"] not in board.FIELDS
+                         and (e["field"] == "referencePrompt" or e["id"] not in restored)]
             else:
                 row = db.execute("SELECT content FROM assistant_runs WHERE project=? AND run=? AND state='ready'", pair).fetchone()
                 require(row, "Turn no longer available.", 409)
@@ -556,7 +568,7 @@ def install(app, store, preferences, body):
 
             def audit(tx, saved):
                 if patch:
-                    board.check_jobs(tx, key, patch["frames"], frames)
+                    board.check_jobs(tx, key, patch["frames"], original, frames)
                     if not undo:
                         tx.execute("INSERT INTO assistant_inverse VALUES(?,?,?)", (*pair, json.dumps(patch)))
                 if undo:

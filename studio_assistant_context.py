@@ -70,11 +70,27 @@ def pictures(store, key, selected, refs, turn, profile):
     return result
 
 
+def cited(record):
+    """Current facts as web/references.js cites them: drop stale facts, then let a saved correction
+    replace the latest ongoing value. Temporary and changed facts keep their own value."""
+    facts = [dict(f) for f in record.get("facts", []) if not f.get("stale")]
+    edits = record.get("edits")
+    for field, value in (edits.items() if isinstance(edits, dict) else ()):
+        key = str(field).lower()
+        persistent = [f for f in facts if str(f.get("field")).lower() == key and f.get("scope") not in ("temporary", "change")]
+        if persistent:
+            persistent[-1].update(value=value, provenance="user-defined")
+        else:
+            facts.append(dict(field=field, value=value, provenance="user-defined", scope="persistent", timeline="main"))
+    return facts
+
+
 def reference_evidence(asset, project):
     records = (project.get("production") or {}).get("records", [])
-    facts = [dict(name=r.get("name"), field=f.get("field"), value=f.get("value"), timeline=f.get("timeline"))
+    facts = [dict(name=r.get("name"), field=f.get("field"), value=f.get("value"), timeline=f.get("timeline"),
+                  scope=f.get("scope"))
              for r in records if r.get("id") in asset.get("records", []) or r.get("id") == asset.get("record") or
-             (r.get("reference") or {}).get("asset") == asset["id"] for f in r.get("facts", [])]
+             (r.get("reference") or {}).get("asset") == asset["id"] for f in cited(r)]
     return dict(id=asset["id"], label=asset.get("label"), prompt=(asset.get("prompt") or {}).get("text", ""),
                 depends=asset.get("depends", []), facts=facts, master=asset.get("sha256"),
                 takes=[t.get("version","legacy") for t in asset.get("takes", [])])

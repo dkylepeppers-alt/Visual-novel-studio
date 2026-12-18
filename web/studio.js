@@ -1698,7 +1698,29 @@ async function collectBatch(key){
  }
 }
 
-async function chatAction(action,id){
+// The server answers Send only after every segment and Agent step. That request runs outside the
+// action queue so navigation and other actions stay responsive. Its saved revision is applied
+// through the queue with the same local revision checks.
+let chatBusy=false
+async function chatSaved({saved,project,localRevision,link}){
+ localStorage.setItem(pendingKey(project),JSON.stringify({id:link.id,revision:saved.revision,external:true}))
+ try{
+  const response=await api('projects/'+link.id)
+  if(Number(response.headers.get('X-Studio-Revision'))!==saved.revision)throw Error()
+  const {q,media,parsed}=await prepare(await response.json(),null)
+  if(compareMap(parsed,await manifest(q)).length)throw Error()
+  if(p!==project||p.rev!==localRevision||dirty)throw Error()
+  q.key=project.key;q.rev=localRevision
+  await save(q,media)
+  idx=Math.max(0,q.frames.findIndex(f=>f.id===project.frames[idx]?.id))
+  linkDisk({id:link.id,revision:saved.revision},q)
+  localStorage.removeItem(pendingKey(q))
+  draw()
+  toast('Saved disk revision '+saved.revision)
+ }catch{throw Error('Disk saved. Use Settings → Reopen published copy to recover separately.')}
+}
+async function chatAction(action,id,blob){
+ if(action==='chatSaved')return chatSaved(blob)
  const box=$('#assistant'),link=diskLink(),project=p
  if(!box||!link)return
  const path='projects/'+link.id+'/assistant'
@@ -1774,6 +1796,7 @@ async function chatAction(action,id){
  const message=$('#chatText').value.trim(),mode=$('#chatMode').value
  const refs=assistant.references(p).map(a=>a.id)
  if(action==='chatSend'&&(!(frames.length||refs.length)||!message))throw Error('Select frames or references and enter a request.')
+ if(action==='chatSend'&&chatBusy)throw Error('A turn is already running. Stop it or wait for the reply.')
  if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')
  const fields=mode==='Agent'?[...box.querySelectorAll('[data-field]:checked')].map(x=>x.value):[]
  const renders=mode==='Ask'?[]:[...box.querySelectorAll('[data-render]:checked')].map(x=>JSON.parse(x.value))
@@ -1790,19 +1813,34 @@ async function chatAction(action,id){
  if(!box.isConnected||p!==project||p.rev!==localRevision||dirty)throw Error('Project changed. Try again.')
  const latest=await request(db.transaction('projects').objectStore('projects').get(project.key))
  if(latest?.rev!==localRevision||p!==project||dirty)throw Error('Changed in another tab. Reopen this project.')
- const run=uid(),status=$('#chatStatus')
- let timer
+ const turn=uid(),status=$('#chatStatus')
+ if(action==='chatSend'){
+  box.querySelectorAll('[data-render],[data-picture],[data-guide],#chatSkill').forEach(x=>x.checked=false)
+  box.count()
+  status.innerHTML='Working… '+btn('chatStop','Stop',turn)
+  chatBusy=true
+  const timer=setInterval(()=>{const now=$('#assistant');if(now)now.refresh().catch(()=>{})},1500)
+  ;(async()=>{
+   try{
+    const result=await api(path,'POST',json({run:turn,thread,mode,message,revision:link.revision,...selection}))
+    if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+    const saved=await result.json()
+    if(saved.revision)await run('chatSaved','',{saved,project,localRevision,link})
+   }catch(e){toast(e.message||'Assistant request failed.')}
+   finally{
+    chatBusy=false
+    clearInterval(timer)
+    if(renders.length)watchBatches(project.key)
+    if(status.isConnected)status.textContent=''
+    const now=$('#assistant')
+    if(now)await now.refresh().catch(()=>{})
+   }
+  })()
+  return
+ }
  try{
   let result
-  if(action==='chatSend'){
-   box.querySelectorAll('[data-render],[data-picture],[data-guide],#chatSkill').forEach(x=>x.checked=false)
-   box.count()
-   status.innerHTML='Working… '+btn('chatStop','Stop',run)
-   timer=setInterval(()=>box.refresh().catch(()=>{}),1500)
-   result=await api(path,'POST',json({run,thread,mode,message,revision:link.revision,
-    ...selection}))
-   if($('#chatText')?.value.trim()===message)$('#chatText').value=''
-  }else if(action==='chatSubmit'){
+  if(action==='chatSubmit'){
    const indices=[...box.querySelectorAll('[data-turn="'+id+'"] [data-submit]:checked')].map(x=>+x.value)
    if(!indices.length)throw Error('Choose eligible render targets.')
    result=await api(path+'/'+id+'/submit','POST',json({revision:link.revision,indices}))
@@ -1813,26 +1851,9 @@ async function chatAction(action,id){
   }else if(action==='chatUndo')result=await api(path+'/'+id+'/undo?revision='+link.revision,'POST')
   else return
   const saved=await result.json()
-  if(saved.revision){
-   localStorage.setItem(pendingKey(project),JSON.stringify({id:link.id,revision:saved.revision,external:true}))
-   try{
-    const response=await api('projects/'+link.id)
-    if(Number(response.headers.get('X-Studio-Revision'))!==saved.revision)throw Error()
-    const {q,media,parsed}=await prepare(await response.json(),null)
-    if(compareMap(parsed,await manifest(q)).length)throw Error()
-    if(p!==project||p.rev!==localRevision||dirty)throw Error()
-    q.key=project.key;q.rev=localRevision
-    await save(q,media)
-    idx=Math.max(0,q.frames.findIndex(f=>f.id===project.frames[idx]?.id))
-    linkDisk({id:link.id,revision:saved.revision},q)
-    localStorage.removeItem(pendingKey(q))
-    draw()
-    toast('Saved disk revision '+saved.revision)
-   }catch{throw Error('Disk saved. Use Settings → Reopen published copy to recover separately.')}
-  }
+  if(saved.revision)await chatSaved({saved,project,localRevision,link})
  }finally{
-  clearInterval(timer)
-  if(action==='chatSubmit'||(action==='chatSend'&&renders.length))watchBatches(project.key)
+  if(action==='chatSubmit')watchBatches(project.key)
   status.textContent=''
   if(box.isConnected)await box.refresh()
  }
@@ -1840,6 +1861,7 @@ async function chatAction(action,id){
 
 async function act(action,id,blob){
  if(['openRefChat','openChapterChat','openFrameChat'].includes(action)){
+  if(!discard())return
   view='Assistant';draw()
   const box=$('#assistant')
   if(!box)return
@@ -1850,7 +1872,7 @@ async function act(action,id,blob){
   else box.onchange({})
   return
  }
- if(action.startsWith('chat'))return chatAction(action,id)
+ if(action.startsWith('chat'))return chatAction(action,id,blob)
  if(action.startsWith('batch'))return batchAction(action,id)
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
