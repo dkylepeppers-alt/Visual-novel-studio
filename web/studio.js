@@ -1,6 +1,7 @@
+import * as assistant from './assistant.js'
 import * as external from './external.js'
 import * as reading from './reader.js'
-import {compare as compareMap,manifest,portable,report} from './integrity.js'
+import {compare as compareMap,images,allFrames,manifest,portable,report} from './integrity.js'
 import * as engine from './analysis.js'
 import {combine,normalizeLines,readSources,revise,structure} from './manuscript.js'
 import * as production from './production.js'
@@ -323,22 +324,6 @@ function decode(b64){
  const s=atob(b64),out=new Uint8Array(s.length)
  for(let i=0;i<s.length;i++)out[i]=s.charCodeAt(i)
  return out
-}
-// Retired frames keep their media for undo and restore.
-const allFrames=q=>[...q.frames,...(q.storyboard?.retired||[]).map(r=>r.frame),
- ...(q.storyboard?.undo||[]).flatMap(u=>u.kind==='structure'?[...u.before,...u.after]:[])]
-function images(q){
- // The asset itself is the current master. Extra takes and an unsynced master are stored beside it.
- const out=[]
- for(const a of q.assets||[]){
-  out.push(a)
-  if(!a||typeof a!=='object')continue
-  const extra=x=>x&&typeof x==='object'&&x!==a
-  if(extra(a.master))out.push(a.master)
-  for(const t of a.takes||[])if(extra(t?.image))out.push(t.image)
- }
- out.push(...allFrames(q).flatMap(f=>[f.master,...(f.takes||[]).map(t=>t.image)]))
- return out.filter(x=>x&&typeof x==='object')
 }
 async function extract(q){
  const media=new Map()
@@ -1045,6 +1030,7 @@ function draw(){
  if(view==='Assets'&&assetTab==='Reference images')html+=batchTools('references')+ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
+ if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc)
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
  if(view==='Settings'&&!server)html+='<p>For provider settings, start studio_server.py and open its private link.</p>'
@@ -1065,6 +1051,7 @@ function draw(){
  }
  $('main').innerHTML=html
  if(view==='Reader')reading.connect(p,photo)
+ if(view==='Assistant')assistant.mount(p,diskLink(),api,btn,esc)
  showRestoreReport()
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
  restoreReferenceForms(keptForms)
@@ -1711,7 +1698,81 @@ async function collectBatch(key){
  }
 }
 
+async function chatAction(action,id){
+ const box=$('#assistant'),link=diskLink(),project=p
+ if(!box||!link)return
+ const path='projects/'+link.id+'/assistant'
+ const thread=$('#chatThread').value
+ if(action==='chatRefresh')return box.refresh()
+ if(action==='chatNew')return box.newChat()
+ if(action==='chatDelete'){
+  if(thread&&confirm('Delete this conversation? Applied edits and their history remain.')){
+   await api(path+'/threads/'+thread,'DELETE')
+   await box.newChat()
+  }
+  return
+ }
+ if(action==='chatAll'||action==='chatNone'){
+  for(const el of box.querySelectorAll('[data-scope]'))el.checked=action==='chatAll'
+  box.onchange({})
+  return
+ }
+ const frames=assistant.scope(p)
+ if(action==='chatFind'){
+  const asset=p.assets[$('#chatAsset').value]
+  if(!asset)throw Error('Choose a reference.')
+  $('#chatMatches').textContent=frames.flatMap(f=>f.inputs.filter(i=>i.asset===asset.id)
+   .map(i=>f.id+' · @image'+i.slot+' · '+i.role)).join(' / ')||'No matches'
+  return
+ }
+ const message=$('#chatText').value.trim(),mode=$('#chatMode').value
+ if(action==='chatSend'&&(!frames.length||!message))throw Error('Select frames and enter a request.')
+ if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')
+ const before=await api('projects/'+link.id)
+ if(Number(before.headers.get('X-Studio-Revision'))!==link.revision||
+    compareMap(await manifest(project),(await prepare(await before.json(),null)).parsed).length)
+  throw Error('Save your edits to disk or reopen the latest disk copy first.')
+ const run=uid(),status=$('#chatStatus')
+ let timer
+ try{
+  let result
+  if(action==='chatSend'){
+   status.innerHTML='Working… '+btn('chatStop','Stop',run)
+   timer=setInterval(()=>box.refresh().catch(()=>{}),1500)
+   result=await api(path,'POST',json({run,thread,mode,message,revision:link.revision,
+    settings:settings.revision,missing:$('#chatMissing').checked,ids:frames.map(f=>f.id)}))
+   if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+  }else if(action==='chatApply'){
+   const indices=[...box.querySelectorAll('[data-turn="'+id+'"] [data-accept]:checked')].map(x=>+x.value)
+   if(!indices.length)throw Error('Choose at least one edit.')
+   result=await api(path+'/'+id+'/apply','POST',json({revision:link.revision,indices}))
+  }else if(action==='chatUndo')result=await api(path+'/'+id+'/undo?revision='+link.revision,'POST')
+  else return
+  const saved=await result.json()
+  if(saved.revision){
+   localStorage.setItem(pendingKey(project),JSON.stringify({id:link.id,revision:saved.revision,external:true}))
+   try{
+    const response=await api('projects/'+link.id)
+    if(Number(response.headers.get('X-Studio-Revision'))!==saved.revision)throw Error()
+    const {q,media,parsed}=await prepare(await response.json(),null)
+    if(compareMap(parsed,await manifest(q)).length)throw Error()
+    q.key=project.key;q.rev=project.rev
+    await save(q,media)
+    linkDisk(saved,q)
+    localStorage.removeItem(pendingKey(q))
+    draw()
+    toast('Saved disk revision '+saved.revision)
+   }catch{throw Error('Disk saved. Use Settings → Reopen published copy to recover separately.')}
+  }
+ }finally{
+  clearInterval(timer)
+  status.textContent=''
+  if(box.isConnected)await box.refresh()
+ }
+}
+
 async function act(action,id,blob){
+ if(action.startsWith('chat'))return chatAction(action,id)
  if(action.startsWith('batch'))return batchAction(action,id)
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
@@ -2132,7 +2193,12 @@ onSceneSwipe(delta=>{
 document.onclick=e=>{
  if(e.target.matches('main img.shot')){previewImage(e.target);return}
  const b=e.target.closest('[data-act]')
- if(['batchSubmit','batchEstimate','generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
+ if(b?.dataset.act==='chatStop'){
+  const link=diskLink()
+  if(link)api('projects/'+link.id+'/assistant/'+b.dataset.id+'/stop','POST').catch(e=>toast(e.message))
+  return
+ }
+ if(['chatSend','chatApply','chatUndo','batchSubmit','batchEstimate','generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
   b.disabled=true
   const context=b.dataset.act==='generate'&&b.dataset.id==='scenes'?{profile:JSON.stringify(SC.renderProfile(settings,p.frames[idx]))}:null
   run(b.dataset.act,b.dataset.id,context).finally(()=>{b.disabled=false})

@@ -17,6 +17,7 @@ from studio_jobs import RESERVED, install_jobs
 from studio_batches import lifespan
 from studio_disk import Disk, MEDIA_LIMIT
 import studio_external as external
+import studio_assistant
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -227,7 +228,7 @@ class Projects:
         finally:
             temp.unlink(missing_ok=True)
 
-    def save(self, raw, key=None, expected=None, token=None, staging=None, guard=None):
+    def save(self, raw, key=None, expected=None, token=None, staging=None, guard=None, audit=None):
         """Publish a revision. Media first, then the revision file, then SQLite, then projections."""
         data = validate(raw)
         digest = hashlib.sha256(raw).hexdigest()
@@ -267,6 +268,8 @@ class Projects:
                             db.execute("INSERT OR IGNORE INTO key_scans VALUES (?,?)", (str(key), digest))
                             self.disk.release(db, token)
                             result = {"id": str(key), "revision": rev + 1}
+                        if audit:
+                            audit(db, result)
                 except HTTPException:
                     # An aborted save gives up its reservation. A retry reserves again.
                     with db:
@@ -337,6 +340,7 @@ def create_app(home, token, port):
     install_jobs(app, store, preferences, body)
     # Analysis, production and job tables exist now. Check for external edits, then refresh projections.
     store.disk.project_all()
+    studio_assistant.install(app, store, preferences, body)
 
     @app.get("/api/settings")
     def settings():

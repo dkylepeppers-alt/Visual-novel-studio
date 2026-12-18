@@ -2,6 +2,14 @@
 
 **For disk projects on Android**, follow the [Debian PRoot server setup](README.md#local-server-with-disk-projects). Open the terminal link, then use More → Settings → Save to disk. Edits remain in your browser until you save a revision.
 
+## Assistant
+
+After [setup](README.md#project-assistant), save your latest changes to disk. Open **More → Assistant**. Frame scope starts on the current frame. Select individual frames or All frames and optionally restrict the selection to frames without masters. Reference use searches bindings locally.
+
+Use **Ask** for answers without edits. **Review** shows suggestions so you can choose which to save. **Agent** immediately saves eligible changes to prompts, notes and shot briefs in the selected frames. Locked or approved frames are protected. Undo creates another revision and refuses to overwrite later changes to the same fields.
+
+**Send** can make up to four text calls to the configured analysis provider. It shares the request, selected frame text, source evidence, bindings and matching conversation history. No images are sent. Stop cannot retract a submitted call. Refresh to check progress after reconnecting.
+
 ## Connect providers on Android
 
 1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Provider settings** in Library. Inside a project, use **More → Settings → Provider settings**.

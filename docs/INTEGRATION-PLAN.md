@@ -19,7 +19,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 7 | Merged and verified on main at `210a69c`. See [PHASE-7.md](PHASE-7.md) | [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25) implements persistent batches, controls, recovery and cost totals. Physical Debian PRoot testing remains. |
 | 8 | Merged in [PR #26](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/26) and verified on main at `f8e144d` | Reader options, alternate takes, offline HTML and source-based export checks. |
 | 9 | Merged in [PR #27](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/27). [Main CI passed](https://github.com/dkylepeppers-alt/Visual-novel-studio/actions/runs/50324131317) | Library migration to disk, production directories and external edit reconciliation |
-| 10 | [Plan finalized](PHASE-10.md), implementation pending | Pi and Studio project assistant with Ask, Review and Agent modes |
+| 10 | [In progress on branch](PHASE-10.md) | Pi and Studio project assistant with Ask, Review and Agent modes |
 
 **PR #18 review clarifications on the planning branch.** Phase 1B reserves media during saves and preserves external edits for Phase 9. Phases 5 and 6 track approved take identities through reference changes and frame merges. Phase 7 separates recovery from resubmission and persists pending requests. Phase 8 verifies all portable fields against source digests. These remain implementation and regression requirements for the individual phase PRs.
 
@@ -178,7 +178,9 @@ Import existing IndexedDB libraries without losing images, prompts, history or t
 
 ## 10. Project assistant
 
-**[Plan finalized](PHASE-10.md). Implementation pending.** One implementation PR will add project conversations, scoped visual inspection, storyboard and draft edits, production diagnostics and alternate renders. Pi coordinates the steps. Studio owns permissions, providers, revision checks, undo and queue recovery. Ask is read-only, Review previews selected changes and Agent can carry out requested edits and explicitly requested generation. Costs remain informational. The original goals follow.
+**Implementation branch, in progress.** The disk project assistant supports text conversations, frame selection, local reference lookup, Ask, selective Review, Agent edits and undo. Edits cover prompts, notes and shot brief fields. Visual inspection, chapter selection, storyboard and reference changes, skill discovery, generation, production diagnostics and full job recovery remain planned.
+
+[Phase 10 target](PHASE-10.md). Pi coordinates the steps. Studio owns permissions, providers, revision checks, undo and queue recovery. Ask is read-only, Review previews selected changes and Agent can carry out requested edits and explicitly requested generation. Costs remain informational. The original goals follow.
 
 Allow scoped requests such as revising prompts without masters, auditing chapter continuity, locating reference use, generating missing references and reducing frame density. Preview changes, respect locks, retain revision history and preserve the one-tap generation workflow.
 

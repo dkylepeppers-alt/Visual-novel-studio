@@ -1,5 +1,11 @@
 # Private project bridge
 
+## Project assistant storage and inference
+
+The local server persists conversations by disk project in SQLite. The panel retrieves the latest 50 turns. Up to four prior successful exchanges with matching scope, revision and settings supply context. Deleting a conversation leaves saved project revisions and undo records intact. Keep the database private.
+
+The Node worker uses Pi to request selected frame details. Studio handles analysis credentials, provider calls, validation and revision writes. Usage reflects provider reports. Missing costs are unknown. Check your provider before retrying interrupted requests.
+
 ## Local manuscript structure
 
 The optional vns/1 field `structure` uses version 1. The working manuscript remains in `manuscript`. File sources retain names, decoded UTF-8 including BOM, SHA-256 and offsets in their original concatenation with two LF separators. The draft uses normalized LF only when edited. Exports and disk snapshots include originals and prior drafts, increasing storage use. Treat backups as private even after deleting text in the import editor.

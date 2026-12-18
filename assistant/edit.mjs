@@ -1,0 +1,21 @@
+// Reuse the browser's versioning and integrity rules. This process never loads Pi.
+import {setPrompt, changed, briefOf, blankBrief} from '../web/scenes.js'
+import {images,manifest} from '../web/integrity.js'
+import {readFileSync} from 'node:fs'
+const {project, edits, run} = JSON.parse(readFileSync(0, 'utf8'))
+const now = new Date().toISOString()
+for (const {id,field,after} of edits) {
+  const frame = project.frames.find(f=>f.id===id)
+  if (field==='prompt') setPrompt(frame, after, {provenance:'rewrite',job:run}, now)
+  else if (field==='notes') frame.notes=after
+  else {
+    const brief = briefOf(frame) || (frame.brief=blankBrief())
+    brief[field]=after
+    brief.manual={fields:[...new Set([...(brief.manual?.fields||[]),field])],provenance:'manual',date:now}
+    changed(frame)
+  }
+}
+const normalized=structuredClone(project)
+for(const image of images(normalized))if(image.src?.startsWith('data:image/'))delete image.src
+project.verification=await manifest(normalized)
+process.stdout.write(JSON.stringify(project))

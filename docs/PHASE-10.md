@@ -1,6 +1,8 @@
 # Phase 10 · Project assistant
 
-**Plan finalized. Implementation pending.** Deliver one implementation PR after [Phase 9](PHASE-9.md). Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#10-project-assistant).
+**Implementation branch, in progress.** The disk project assistant supports text conversations, frame selection, local reference lookup, Ask, selective Review, Agent edits and undo. Edits cover prompts, notes and shot brief fields. Visual inspection, chapter selection, storyboard and reference changes, skill discovery, generation, production diagnostics and full job recovery remain planned.
+
+ Deliver one implementation PR after [Phase 9](PHASE-9.md). Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#10-project-assistant).
 
 A writer can ask Studio to inspect a chapter, fix continuity across several frames and render alternate takes in one conversation. The writer decides how far the assistant can go. Studio preserves the manuscript, existing takes, selected masters, approvals and locks.
 

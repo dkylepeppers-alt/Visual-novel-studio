@@ -154,7 +154,8 @@ with sync_playwright() as pw:
         })'''), width
         t.locator('#more').click()
         expect(t.locator('#tools')).to_be_visible()
-        expect(t.locator('#tools button')).to_have_count(6)
+        expect(t.locator('#tools button')).to_have_count(7)
+        expect(t.locator('#tools [data-id=Assistant]')).to_be_visible()
         assert t.evaluate('document.documentElement.scrollWidth <= innerWidth'),width
         t.keyboard.press('Escape')
     t.set_viewport_size(dict(width=390,height=844))

@@ -14,7 +14,7 @@ export function navigation(view){
   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[label]}"/></svg>${label}</button>`).join('')
 }
 export function tools(view,button){
- return ['Queue','History','Diagnostics','Settings'].map(v=>button('go',v,v,v===view?'primary':'')).join('')+
+ return ['Queue','History','Diagnostics','Assistant','Settings'].map(v=>button('go',v,v,v===view?'primary':'')).join('')+
   button('export','Export project')+button('readingCopy','Export reading copy')
 }
 
