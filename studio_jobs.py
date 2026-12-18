@@ -150,10 +150,11 @@ class Jobs:
         data["detail"]=json.loads(data["detail"]) if data.get("detail") else None
         return data
 
-    def list(self,project):
+    def list(self,project,task=None):
         with self.db() as db:
             return [self.row(row) for row in db.execute(
-                "SELECT * FROM jobs WHERE project=? ORDER BY created DESC,rowid DESC LIMIT 100",(project,))]
+                """SELECT * FROM jobs WHERE project=? AND (? IS NULL OR task=?)
+                   ORDER BY created DESC,rowid DESC LIMIT 100""",(project,task,task))]
 
     @staticmethod
     def held(db,project,target):
@@ -327,8 +328,8 @@ def install_jobs(app,store,preferences,body):
         return await run_in_threadpool(jobs.reserve,job,background)
 
     @app.get("/api/jobs")
-    def list_jobs(project: str):
-        return jobs.list(project)
+    def list_jobs(project: str,task: Optional[str]=None):
+        return jobs.list(project,task)
 
     @app.post("/api/jobs/estimate")
     async def estimate_job(request: Request):

@@ -96,7 +96,7 @@ Configure providers, keys, endpoints and models by task. Add connection checks a
 
 ## 3. LLM integration and import
 
-Local patch — Story displays manuscript receipts and opens scoped analysis progress. Both analysis paths allow local cancellation. Remote cancellation and live billing verification remain outside this patch.
+On the PR #23 branch, Story filters manuscript receipts before the 100-job limit and opens scoped analysis progress. Structured runs retain reported token usage from truncated responses across retries. Both analysis paths allow local cancellation. Remote cancellation and live billing verification remain outside this patch.
 
 See the [Phase 3 delivery plan](PHASE-3.md) for milestones 3A–3C and their acceptance tests.
 

@@ -161,6 +161,7 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
         require(model,"Set a text model ID in Provider settings.")
         messages=[{"role":"user","content":job.text}]
         body=dict(model=model,temperature=profile.temperature,max_tokens=profile.tokens,messages=messages)
+        truncated=False
         if name=="anthropic":
             result=call(settings,name,"messages",dict(body,system=instruction))
             reported=cost(result,note)
@@ -186,8 +187,7 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
                     "Provider returned no completion. Check the model and provider records.")
             message=choices[0].get("message")
             answer=message.get("content") if isinstance(message,dict) else None
-            if choices[0].get("finish_reason")=="length" and (system or not str(answer or "").strip()):
-                raise HTTPException(422,"Output token limit reached. Increase analysis output tokens or shorten the input.")
+            truncated=choices[0].get("finish_reason")=="length"
         if system and note and isinstance(result.get("usage"),dict):
             usage=result["usage"]
             total=usage.get("total_tokens")
@@ -196,6 +196,8 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
                 total=sum(counts)
             if type(total) is int and 0<=total<=10**9:
                 note("tokens",total)
+        if truncated and (system or not str(answer or "").strip()):
+            raise HTTPException(422,"Output token limit reached. Increase analysis output tokens or shorten the input.")
     require(isinstance(answer,str) and answer.strip(),"The provider returned no text.")
     return dict(text=answer.strip(),cost=reported)
 

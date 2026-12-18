@@ -595,7 +595,7 @@ async function analysisStatus(){
  if(!box)return
  const version=box.dataset.version=uid()
  try{
-  const jobs=await (await api('jobs?project='+encodeURIComponent(p.key))).json()
+  const jobs=await (await api('jobs?project='+encodeURIComponent(p.key)+'&task=analysis')).json()
   if(!box.isConnected||version!==box.dataset.version)return
   const job=jobs.find(j=>j.task==='analysis')
   if(!job){box.replaceChildren();return}

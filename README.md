@@ -35,7 +35,7 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 
 ## Generate in Studio
 
-Story → Analysis shows the latest manuscript request, elapsed time and errors. Cancel analysis stops local processing. A provider may still charge for a submitted request.
+Story → Analysis shows the latest manuscript request, elapsed time and errors even after 100 newer prompt or image requests. Cancel analysis stops local processing. A provider may still charge for a submitted request.
 
 | Location | Action | Result |
 | --- | --- | --- |

@@ -51,6 +51,8 @@ Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private 
 
 ### Structured analysis
 
+GET `/api/jobs?project=…&task=analysis` filters by project and task before returning the latest 100 receipts. Omit `task` for the mixed queue. Structured analysis counts provider-reported tokens even when the response reaches the output limit.
+
 POST `/api/jobs/{id}/cancel` cancels a running manuscript analysis locally. Structured runs use `/api/analysis/{id}/cancel`. Late responses cannot publish results. Provider billing may continue.
 
 **Story → Structured analysis** uses the configured analysis profile, sampling settings and output limit. The default model window is an estimate of 32,768 tokens. Set the actual window for the selected model. Studio conservatively budgets a token per serialized UTF-8 byte, targets 8,000 units per segment (512–16,000), reserves space for the prompt, schema and response and includes up to 400 bytes of prior context. It starts a segment at each chapter and prefers scene and passage breaks, then sentences and character boundaries. The maximum run is 2 million source characters, 100,000 passages and 10,000 initial segments. No tokenizer or provider lookup runs at import.
