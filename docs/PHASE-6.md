@@ -1,6 +1,6 @@
 # Phase 6 · Scene production
 
-**Status — on branch, not merged.** One implementation PR after [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#6-scene-production) tracks delivery. This document defines proposed behavior.
+**Status — merged in [PR #22](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/22).** One implementation PR after [Phase 5](PHASE-5.md). The [integration roadmap](INTEGRATION-PLAN.md#6-scene-production) tracks delivery. This document defines the behavior. The README checks pass on main at `7c8e6aa`. Debian PRoot testing remains before Phase 6 is marked delivered.
 
 A writer should be able to open any planned frame, see everything that determines the image in one place, produce a prompt from the Phase 4 shot brief, render alternate takes with approved masters and choose the one that appears in Reader. Editing a prompt or a binding never loses an existing image.
 
@@ -59,4 +59,4 @@ Update browser and server validators, readiness checks and export/restore togeth
 - [x] Exercise the custom adapter with a local HTTPS fixture: direct image, polled task, error and limit violation.
 - [x] Reject expression or gaze bindings, unresolved `@image` tags and missing masters before any request.
 - [x] Test at 320, 360, 390 and 412 CSS pixels, desktop and offline after reload.
-- [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 6 delivered.
+- [x] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 6 delivered. Guides and cache 28 shipped in PR #22. CI passed on the merge commit and the README checks pass on main at `7c8e6aa`.
