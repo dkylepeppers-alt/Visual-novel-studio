@@ -113,7 +113,7 @@ This is the first standalone release. The browser works on private copies. The c
 
 Choose **More → Export reading copy** to share the illustrated story. Open `reading-copy.html` locally in a browser. It contains the title, prose and selected masters. The copy has no scripts or editing data. Each selected image must be available on the device. A Drive link by itself cannot supply image bytes.
 
-Choose **More → Export project** to keep editing. **Check export** compares a temporary restore with the saved project before downloading `project.studio.json`. Review any differences before replacing another backup. **Library → Restore project (.json)** opens a new copy and checks the source digests when available. Older files can only be checked against their own imported content.
+Choose **More → Export project** to keep editing. Restore reports apply only to the revision you opened and disappear after a saved edit. **Check export** compares a temporary restore with the saved project before downloading `project.studio.json`. Review any differences before replacing another backup. **Library → Restore project (.json)** opens a new copy and checks the source digests when available. Older files can only be checked against their own imported content.
 
 ## Development
 

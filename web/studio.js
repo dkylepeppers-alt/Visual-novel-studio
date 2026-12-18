@@ -127,7 +127,7 @@ async function diskMedia(id,key){
   const result=restoreReport.result
   if(failed){result.ok=false;result.integrity=failed+' disk images unavailable'}
   else result.integrity=restoreReport.integrity
-  if(p?.key===key&&view==='Storyboard')showReport('Restore project',result)
+  showRestoreReport()
  }
  if(failed)toast(failed+' image'+(failed===1?'':'s')+' could not be downloaded. Check Disk storage.')
 }
@@ -188,7 +188,9 @@ async function extract(q){
   if(!m)continue
   const blob=new Blob([decode(m[2])],{type:m[1]}),sha256=await digest(blob)
   if(x.sha256&&x.sha256!==sha256)throw Error('Image hash mismatch · '+x.sha256)
-  if(x.bytes!=null&&x.bytes!==blob.size||x.type&&x.type!==blob.type)throw Error('Image size or type mismatch · '+sha256)
+  // CLI asset-map.csv rows carry decimal byte counts as text.
+  const bytes=typeof x.bytes==='string'&&/^[0-9]+$/.test(x.bytes)?Number(x.bytes):x.bytes
+  if(bytes!=null&&bytes!==blob.size||x.type&&x.type!==blob.type)throw Error('Image size or type mismatch · '+sha256)
   Object.assign(x,{sha256,bytes:blob.size,type:m[1]});delete x.src
   media.set(sha256,{sha256,blob})
  }
@@ -897,7 +899,7 @@ function draw(){
  }
  $('main').innerHTML=html
  if(view==='Reader')reading.connect(p,photo)
- if(p&&view==='Storyboard'&&restoreReport?.key===p.key&&p.rev===restoreReport.rev)showReport('Restore project',restoreReport.result)
+ showRestoreReport()
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
  restoreReferenceForms(keptForms)
  if($("#passage"))excerpt()
@@ -995,6 +997,9 @@ async function companion(q,files,media,isolated){
  return found
 }
 let restoreReport=null
+function showRestoreReport(){
+ if(p&&view==='Storyboard'&&restoreReport?.key===p.key&&p.rev===restoreReport.rev)showReport('Restore project',restoreReport.result)
+}
 function showReport(title,result){
  $('#transferReport')?.remove()
  const box=document.createElement('aside')

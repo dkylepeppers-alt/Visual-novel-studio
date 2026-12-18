@@ -77,6 +77,18 @@ def run():
 
         t=page()
         data=fixture()
+        asset=data["assets"][0]
+        raw=base64.b64decode(asset["src"].split(",")[1])
+        asset.update(bytes=str(len(raw)),sha256=hashlib.sha256(raw).hexdigest())
+        for invalid in (str(len(raw)+1),str(len(raw))+"px"):
+            bad=deepcopy(data)
+            bad["assets"][0]["bytes"]=invalid
+            rejected=page()
+            rejected.set_input_files("input[data-file=import]",dict(name="bad.json",mimeType="application/json",
+                                                                   buffer=json.dumps(bad).encode()))
+            expect(rejected.locator("output")).to_contain_text("Image size or type mismatch")
+            expect(rejected.locator("[data-act=open]")).to_have_count(0)
+            rejected.context.close()
         expect(restore(t,data)).to_contain_text("Source comparison unavailable")
         click(t,"Reader")
         expect(t.locator(".reader img")).to_have_count(2)
@@ -113,6 +125,7 @@ def run():
         t.uncheck("#readerAlternates")
         assert t.locator(".reader img").first.get_attribute("src")==master
         original=export(t)
+        assert original["assets"][0]["bytes"]==len(raw)
         assert original["manuscript"]==data["manuscript"]
         assert original["frames"][0]["selected"]=="v1" and original["frames"][0]["locked"]
         assert original["frames"][0]["decisions"]==data["frames"][0]["decisions"]
@@ -167,6 +180,29 @@ def run():
         assert snapshot["verification"]==original["verification"]
         files=[dict(name=f.name,mimeType="",buffer=f.read_bytes()) for f in (directory/"media").iterdir() if f.is_file()]
         assert len(files)==6
+        # Finish media downloads after a saved edit invalidates the source comparison.
+        delayed=page(True)
+        delayed.evaluate("""() => {
+            const fetchOriginal=window.fetch
+            const gate=new Promise(resolve=>window.releaseMedia=resolve)
+            window.fetch=async (url,options)=>{
+                if (!String(url).includes('/media/')) return fetchOriginal(url,options)
+                await gate
+                return new Response('',{status:503})
+            }
+        }""")
+        delayed.locator("summary").click()
+        click(delayed,"List disk projects")
+        click(delayed,"Open copy")
+        report=delayed.locator("#transferReport")
+        expect(report).to_contain_text("Checking disk images")
+        delayed.once("dialog",lambda d:d.accept())
+        click(delayed,"Unlock")
+        expect(report).to_have_count(0)
+        delayed.evaluate("window.releaseMedia()")
+        expect(delayed.locator("output")).to_contain_text("could not be downloaded")
+        expect(report).to_have_count(0)
+        delayed.context.close()
         empty=page()
         expect(restore(empty,snapshot,files)).to_contain_text("Source matches")
         restored=export(empty)

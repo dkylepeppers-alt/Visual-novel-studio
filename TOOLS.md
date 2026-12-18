@@ -181,6 +181,8 @@ After each save and at startup Studio regenerates readable projections of the cu
 
 ## Reader and verification
 
+Studio accepts decimal byte counts from asset-map.csv for embedded images in CLI packs. It checks the decoded size and any supplied SHA-256, then stores the byte count as a number.
+
 The Reader and the standalone HTML use `web/reader.js` and the storyboard coordinate conversion. Line and code-point anchors map to offsets in the original UTF-16 string. Newlines are normalized only for display. Matching anchors preserve manifest order. Chapter navigation uses the rebuilt passage index. Font size stays in browser preferences. Switching takes does not write to the project.
 
 **More → Export reading copy** embeds locally verified master bytes as data URLs in a script-free HTML file. The file contains no production fields. Frame titles and alternative images stay out of the markup. Original image files can still contain their own metadata. A linked master without local bytes prevents creating a self-contained copy.

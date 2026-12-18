@@ -160,7 +160,7 @@ Record provider, model, quote, reported cost, task ID, timestamps, settings, sub
 
 ## 8. Reader and export
 
-**Implemented on the [Phase 8](PHASE-8.md) branch.** Reader now offers chapter jumps, device font size and temporary take selection. A self-contained HTML copy uses the same anchors and selected masters. New project exports and disk snapshots include SHA-256 section maps. The browser verifies an in-memory restore and reports differences by section and item. Legacy files report import integrity separately. The CLI resolves repeated asset bytes by digest.
+**Implemented on the [Phase 8](PHASE-8.md) branch.** Reader now offers chapter jumps, device font size and temporary take selection. A self-contained HTML copy uses the same anchors and selected masters. New project exports and disk snapshots include SHA-256 section maps. The browser verifies an in-memory restore and reports differences by section and item. Legacy files report import integrity separately. The CLI resolves repeated asset bytes by digest. Embedded images accept decimal byte counts from CSV and still require matching sizes and supplied hashes. Disk downloads can refresh the restore report only for the original project revision.
 
 **Remaining checks and limits.** Merge and verify on main. Test on physical Android with Debian PRoot. Reading copies require local master bytes. Large JSON backups need memory for a temporary restore. Missing required media still blocks import or export. A comparison warning alone does not block downloading.
 
