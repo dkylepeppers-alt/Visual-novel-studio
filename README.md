@@ -84,12 +84,13 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Assets | Review production records in Characters, Locations, Wardrobes and Objects. **Reference images** builds masters for the reference plan: draft a prompt, upload or generate a take, compare takes, select a master, lock it and record approval. Dependent references wait for an approved master. |
 | Scenes → Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. Each card offers **Move anchor**, **Split frame**, **Merge with next** and **Lock** or **Unlock**, previewed first and undoable. Approved, locked or pinned frames need **Unlock** first. Merging frames with possible server work requires a connection. Undo keeps subsequent renders and edits. |
 | Scenes → Editor | One frame from brief to master. The header shows ID, chapter, scene, excerpt, the insertion point and review flags. **Brief** edits the shot brief and each visible person's expression and gaze. **References** offers **Resolve plan**, **Attach previous frame**, Move up and Move down. **Prompt** keeps provenance and earlier versions. **Render** saves provider, model, aspect, resolution (fixed pixel size on OpenAI) and options for this scene, flags provider limits and adds external renders up to 25 MB. **Takes** selects the master and records approval. |
-| Reader | Read continuous prose with available illustrations, without draft cards or editing controls |
+| Reader | Open Options to jump to a chapter, resize text or view alternate takes without changing the selected master |
 | More → Queue | Check jobs and recover results or plan missing frames for the CLI |
 | More → History | Compare two takes, select a master and record a human decision |
 | More → Diagnostics | Check missing masters, empty text, tags, reference bindings and **Reference updated · review** after a master change |
 | More → Settings | Save a render preference, export a backup or save a disk revision when connected |
-| More → Export project | Download the current saved project as JSON |
+| More → Export project | Check the saved project in memory and download a portable JSON backup |
+| More → Export reading copy | Download a single offline HTML story containing prose and selected illustrations |
 
 Image controls include the illustration description. Tap a local illustration for a full-screen preview. The enlarged image itself has no additional action. In Editor and History, swipe left or right across the scene or use Previous and Next. Repeated swipes are processed in order after pending saves. History offers **Compare takes** when at least two takes exist. Choose either version in each panel. Rotate to landscape for side-by-side comparison. Close the preview before changing the master.
 
@@ -107,6 +108,12 @@ For GitHub Pages, use **Settings → Pages → GitHub Actions** then **Actions �
 ## Scope of this release
 
 This is the first standalone release. The browser works on private copies. The companion tools import verified media, overlay live sheet text, save separate Git snapshots and handle provider requests. There is no background cloud sync or automatic publication. Images are stored once per device by SHA-256, apart from the project text, so edits stay fast as takes accumulate. Exports embed each image once and can still be large. For large collections, import metadata with Drive links first. The demo uses original vector illustrations. Use real PNG, JPEG or WebP references for provider jobs.
+
+## Reading and restoring
+
+Choose **More → Export reading copy** to share the illustrated story. Open `reading-copy.html` locally in a browser. It contains the title, prose and selected masters. The copy has no scripts or editing data. Each selected image must be available on the device. A Drive link by itself cannot supply image bytes.
+
+Choose **More → Export project** to keep editing. **Check export** compares a temporary restore with the saved project before downloading `project.studio.json`. Review any differences before replacing another backup. **Library → Restore project (.json)** opens a new copy and checks the source digests when available. Older files can only be checked against their own imported content.
 
 ## Development
 
@@ -138,6 +145,7 @@ python tests/mobile.py
 python tests/storyboard.py
 python tests/scenes.py
 python tests/batches.py
+python tests/reader.py
 ```
 
 Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.

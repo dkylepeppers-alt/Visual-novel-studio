@@ -33,3 +33,4 @@ jobs:
       - run: python tests/storyboard.py
       - run: python tests/scenes.py
       - run: python tests/batches.py
+      - run: python tests/reader.py

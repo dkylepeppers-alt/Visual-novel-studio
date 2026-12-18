@@ -31,7 +31,6 @@ header button,header select{background:#2a423b;color:#f4f7ef;border:none;font-si
 #more{flex:none}
 #tools{position:absolute;right:var(--inset);top:100%;width:min(92%,340px);display:grid;grid-template-columns:1fr 1fr;gap:7px;
  background:var(--bar);padding:12px;border-radius:0 0 16px 16px;box-shadow:0 14px 38px #0003;max-height:65dvh;overflow:auto}
-#tools button:last-child{grid-column:1/-1}
 nav{position:sticky;top:60px;justify-content:center;z-index:3;padding-block:4px 9px}
 nav button{display:flex;align-items:center;justify-content:center;gap:9px;background:none;color:#cadad6;flex:1;font-size:15px}
 nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -187,3 +186,18 @@ legend{font-weight:600;padding:0 4px}
 #batchSummary{margin-top:16px}
 #jobList .batch{padding:12px;overflow-wrap:anywhere}
 #jobList .batch article{padding:12px;margin:8px 0}
+
+/* Reader preferences stay on this device. */
+.readingTitle,.readingOptions{max-width:740px;margin-inline:auto}
+.readingTitle{font-size:clamp(28px,5vw,44px);margin-bottom:16px}
+.readingOptions{margin-bottom:24px}
+.readingOptions .alternate{display:flex;align-items:center;gap:10px}
+.alternate input{width:22px;accent-color:var(--accent)}
+.reader[data-size=small] .prose{font-size:17px}
+.reader[data-size=large] .prose{font-size:24px}
+.reader[data-size=extra] .prose{font-size:28px}
+.reader .anchor:empty{display:inline}
+.readerArt label{display:flex;align-items:center;justify-content:center;gap:12px;margin:0 auto 24px}
+.readerArt select{width:auto}
+#transferReport{padding:12px 16px;background:var(--soft);border-left:4px solid var(--accent);border-radius:8px;margin:12px 0 20px;overflow-wrap:anywhere}
+#transferReport.mismatch{border-color:#d78130}

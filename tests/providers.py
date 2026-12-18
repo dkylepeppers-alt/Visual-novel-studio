@@ -67,6 +67,17 @@ class ProviderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sp.references(bad, bad['frames'][0])
 
+    def test_shared_asset_bytes(self):
+        import studio
+        project = json.loads(json.dumps(PROJECT))
+        project['assets'].append(dict(id='R2',sha256=project['assets'][0]['sha256']))
+        project['frames'][0]['inputs'][0]['asset']='R2'
+        _, refs = sp.references(project,project['frames'][0])
+        self.assertEqual(refs[0].raw,REF)
+        folder = self.state/'unpacked'
+        studio.unpack(project,folder)
+        self.assertIn('R2,'+sha256(REF).hexdigest(),(folder/'asset-map.csv').read_text())
+
     def test_previous_frame_input(self):
         # Phase 6. An earlier frame's selected take is sent last, verified by version and digest.
         prior = png('blue')

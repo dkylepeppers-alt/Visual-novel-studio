@@ -199,7 +199,7 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     assert held
     click('Library')
     click('Open story', t.locator('article', has_text='Other copy'))
-    expect(t.locator('.project small')).to_have_text('Other copy')
+    expect(t.locator('.readingTitle')).to_have_text('Other copy')
     for route in held:
         route.continue_()
     t.unroute('**/api/entities?project=*')
