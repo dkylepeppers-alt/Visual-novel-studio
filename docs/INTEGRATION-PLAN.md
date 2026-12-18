@@ -20,6 +20,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 8 | Merged in [PR #26](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/26) and verified on main at `f8e144d` | Reader options, alternate takes, offline HTML and source-based export checks. |
 | 9 | Merged in [PR #27](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/27). [Main CI passed](https://github.com/dkylepeppers-alt/Visual-novel-studio/actions/runs/50324131317) | Library migration to disk, production directories and external edit reconciliation |
 | 10 | Merged in [PR #29](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/29). [Main CI passed](https://github.com/dkylepeppers-alt/Visual-novel-studio/actions/runs/50396490784) | [Pi and Studio project assistant](PHASE-10.md) with Ask, Review and Agent modes. Physical Debian PRoot testing remains. |
+| 11 | Plan for review in [PHASE-11.md](PHASE-11.md). Not implemented | [Assistant-first Studio](PHASE-11.md): Assistant as the home view with its own brand-first provider picker (Claude, ChatGPT, Grok), analysis run through the Assistant, one Settings page and no More menu. Next: approve the plan, then 11A. |
 
 **PR #18 review clarifications on the planning branch.** Phase 1B reserves media during saves and preserves external edits for Phase 9. Phases 5 and 6 track approved take identities through reference changes and frame merges. Phase 7 separates recovery from resubmission and persists pending requests. Phase 8 verifies all portable fields against source digests. These remain implementation and regression requirements for the individual phase PRs.
 
@@ -184,8 +185,12 @@ Import existing IndexedDB libraries without losing images, prompts, history or t
 
 Allow scoped requests such as revising prompts without masters, auditing chapter continuity, locating reference use, generating missing references and reducing frame density. Preview changes, respect locks, retain revision history and preserve the one-tap generation workflow.
 
+## 11. Assistant-first Studio
+
+**Plan for review. Not implemented.** [Phase 11 plan](PHASE-11.md). Goals: make the Assistant the main way to work, give it its own provider and model picker that lists Claude, ChatGPT and Grok first, replace the standalone analysis paths (Structured analysis, Analyze manuscript, Suggest beats) with Assistant requests that return reviewable proposals, and put every setting on one page without the More menu. Phase 10 permissions, scope, revision, undo and queue rules stay. Delivery is three PRs: 11A providers and Settings, 11B layout and navigation, 11C analysis through the Assistant.
+
 ## Release order
 
-Phases 1–10 are merged. Physical Debian PRoot testing remains open for Phases 1B and 4–10. A phase is marked delivered only after it is merged and verified on main. Validate each increment on mobile widths and test provider behavior with mocks before any authorized live trial.
+Phases 1–10 are merged. Phase 11 is planned in [PHASE-11.md](PHASE-11.md) and waits for approval before 11A starts. Physical Debian PRoot testing remains open for Phases 1B and 4–10. A phase is marked delivered only after it is merged and verified on main. Validate each increment on mobile widths and test provider behavior with mocks before any authorized live trial.
 
 **Phone checks merged in [PR #30](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/30). Not yet run on a phone.** `python tests/proot.py` runs in Debian PRoot on the phone. It records the toolchain, runs the server suites without a browser and kills real server processes during a mock image submission, a Pi turn and disk saves. It writes a report outside the checkout that ends with the manual browser checks. One run on main covers the automated part of the open Debian PRoot checks for Phases 1B and 4–10. Backgrounding, reconnect in the Android browser and phone layouts still need a person.

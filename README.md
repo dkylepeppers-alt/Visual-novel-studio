@@ -16,7 +16,7 @@ On the local server, **More → Queue** keeps unresolved image requests visible 
 
 ## Local server with disk projects
 
-See the [integration roadmap](docs/INTEGRATION-PLAN.md). Phase specifications include [1B disk layout](docs/PHASE-1B.md), [5 references](docs/PHASE-5.md), [6 scene production](docs/PHASE-6.md), [7 queue and costs](docs/PHASE-7.md), [8 reader and export](docs/PHASE-8.md), [9 migration](docs/PHASE-9.md) and [10 assistant](docs/PHASE-10.md). The local server adds optional disk snapshots. The browser still saves edits in IndexedDB. A generation button sends the indicated material to the selected provider immediately. Saving and importing do not submit jobs.
+See the [integration roadmap](docs/INTEGRATION-PLAN.md). Phase specifications include [1B disk layout](docs/PHASE-1B.md), [5 references](docs/PHASE-5.md), [6 scene production](docs/PHASE-6.md), [7 queue and costs](docs/PHASE-7.md), [8 reader and export](docs/PHASE-8.md), [9 migration](docs/PHASE-9.md) and [10 assistant](docs/PHASE-10.md). The [Phase 11 plan](docs/PHASE-11.md) for an Assistant-first layout is awaiting review. The local server adds optional disk snapshots. The browser still saves edits in IndexedDB. A generation button sends the indicated material to the selected provider immediately. Saving and importing do not submit jobs.
 
 In Debian PRoot with Python 3.11+ and venv available, run these commands from the repository root. Stop the static server first to keep the same address and browser library.
 
