@@ -157,4 +157,6 @@ npm ci --prefix assistant --ignore-scripts
 python tests/assistant.py
 ```
 
+On the phone, run `python tests/proot.py` in Debian PRoot after the setup above. It skips the browser suites, which CI covers, checks the ARM64 toolchain, runs the server suites and kills real server processes during mock submissions, Pi turns and disk saves. The report is written outside the checkout, to `~/vns-proot-<time>.md` by default, and ends with the manual checks for the Android browser.
+
 Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.
