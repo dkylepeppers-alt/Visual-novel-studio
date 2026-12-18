@@ -20,7 +20,7 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 8 | Merged in [PR #26](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/26) and verified on main at `f8e144d` | Reader options, alternate takes, offline HTML and source-based export checks. |
 | 9 | Merged in [PR #27](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/27). [Main CI passed](https://github.com/dkylepeppers-alt/Visual-novel-studio/actions/runs/50324131317) | Library migration to disk, production directories and external edit reconciliation |
 | 10 | Merged in [PR #29](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/29). [Main CI passed](https://github.com/dkylepeppers-alt/Visual-novel-studio/actions/runs/50396490784) | [Pi and Studio project assistant](PHASE-10.md) with Ask, Review and Agent modes. Physical Debian PRoot testing remains. |
-| 11 | Plan for review in [PHASE-11.md](PHASE-11.md). Not implemented | [Assistant-first Studio](PHASE-11.md): Assistant as the home view with its own brand-first provider picker (Claude, ChatGPT, Grok), analysis run through the Assistant, one Settings page and no More menu. Next: approve the plan, then 11A. |
+| 11 | Plan open for review in [PR #32](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/32). Not implemented | [Assistant-first Studio](PHASE-11.md): Assistant as the home view with its own brand-first provider picker (Claude, ChatGPT, Grok), analysis run through the Assistant, one Settings page and no More menu. Next: approve the plan, then 11A. |
 
 **PR #18 review clarifications on the planning branch.** Phase 1B reserves media during saves and preserves external edits for Phase 9. Phases 5 and 6 track approved take identities through reference changes and frame merges. Phase 7 separates recovery from resubmission and persists pending requests. Phase 8 verifies all portable fields against source digests. These remain implementation and regression requirements for the individual phase PRs.
 
@@ -187,7 +187,7 @@ Allow scoped requests such as revising prompts without masters, auditing chapter
 
 ## 11. Assistant-first Studio
 
-**Plan for review. Not implemented.** [Phase 11 plan](PHASE-11.md). Goals: make the Assistant the main way to work, give it its own provider and model picker that lists Claude, ChatGPT and Grok first, replace the standalone analysis paths (Structured analysis, Analyze manuscript, Suggest beats) with Assistant requests that return reviewable proposals, and put every setting on one page without the More menu. Phase 10 permissions, scope, revision, undo and queue rules stay. Delivery is three PRs: 11A providers and Settings, 11B layout and navigation, 11C analysis through the Assistant.
+**Plan open for review in [PR #32](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/32). Not implemented.** [Phase 11 plan](PHASE-11.md). Goals: make the Assistant the main way to work, give it its own provider and model picker that lists Claude, ChatGPT and Grok first, replace the standalone analysis paths (Structured analysis, Analyze manuscript, Suggest beats) with Assistant requests that return reviewable proposals, and put every setting on one page without the More menu. Phase 10 permissions, scope, revision, undo and queue rules stay. Delivery is three PRs: 11A providers and Settings, 11B layout and navigation, 11C analysis through the Assistant.
 
 ## Release order
 
