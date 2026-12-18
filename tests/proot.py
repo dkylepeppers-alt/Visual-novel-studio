@@ -78,9 +78,9 @@ def environment():
             note("FAIL", f"import {module}", str(exc))
     try:
         import playwright  # noqa: F401
-        note("INFO", "Playwright", "installed; browser suites are covered by CI and not run here")
+        note("PASS", "import playwright", "package only; browser binaries are not needed here")
     except ImportError:
-        note("INFO", "Playwright", "not installed; not needed for these checks")
+        note("FAIL", "import playwright", "some suites import it at load time; pip install playwright (no browser install needed)")
     mem = {l.split(":")[0]: l.split()[1] for l in Path("/proc/meminfo").read_text().splitlines() if ":" in l}
     note("INFO", "Memory available", f"{int(mem.get('MemAvailable', 0)) // 1024} MiB")
     note("INFO", "Free space in temp", f"{shutil.disk_usage(tempfile.gettempdir()).free // 2**20} MiB")
@@ -202,17 +202,32 @@ def get(url, timeout=10):
         return response.read(), response.headers
 
 
-def workers():
+def workers(parent):
+    """Pi workers started by this test server only. Other Studio servers are never touched."""
     found = []
     for proc in Path("/proc").iterdir():
         if proc.name.isdigit():
             try:
                 cmd = (proc / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-            except OSError:
+                ppid = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
                 continue
-            if "worker.mjs" in cmd and str(ROOT / "assistant") in cmd:
+            if ppid == parent and "worker.mjs" in cmd and str(ROOT / "assistant") in cmd:
                 found.append(int(proc.name))
     return found
+
+
+def alive(pids):
+    """PIDs still running. A recorded PID is checked by its command line, so a reused PID is not killed."""
+    left = []
+    for pid in pids:
+        try:
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            continue
+        if b"worker.mjs" in cmd and Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":
+            left.append(pid)
+    return left
 
 
 def wait(test, seconds, step=.25):
@@ -272,7 +287,7 @@ def worker_exit():
     with tempfile.TemporaryDirectory() as home:
         server = Server(home)
         server.start("slowtext")
-        details = []
+        details, owned = [], []
         try:
             api = server.base + "/api/projects"
             saved, _ = disk.save(api, disk.project(), disk.blobs())
@@ -282,15 +297,20 @@ def worker_exit():
                 data = dict(run=str(uuid4()), thread=str(uuid4()), mode="Ask", message="Check the door", ids=["F002"],
                             revision=1, settings=0)
                 threading.Thread(target=lambda: _quiet(call, url, json.dumps(data).encode()), daemon=True).start()
-                assert wait(lambda: workers(), 30), "Pi worker never started"
-                return data["run"]
+                assert wait(lambda: workers(server.proc.pid), 30), "Pi worker never started"
+                return data["run"], workers(server.proc.pid)
 
-            turn()
+            def gone(pids, seconds, problem):
+                if not wait(lambda: not alive(pids), seconds):
+                    left = alive(pids)
+                    for pid in left:
+                        os.kill(pid, signal.SIGKILL)
+                    raise AssertionError(f"{problem}: {left}")
+
+            _, pids = turn()
+            owned.extend(pids)
             server.kill()
-            left = [] if wait(lambda: not workers(), 15) else workers()
-            for pid in left:
-                os.kill(pid, signal.SIGKILL)
-            assert not left, f"Worker {left} outlived a killed server"
+            gone(pids, 15, "Worker outlived a killed server")
             details.append("exits after SIGKILL")
             server.start("count")
             state = json.loads(call(url))[0]["state"]
@@ -298,18 +318,21 @@ def worker_exit():
             details.append("turn marked interrupted")
             server.kill()
             server.start("slowtext")
-            run_id = turn()
+            run_id, pids = turn()
+            owned.extend(pids)
             call(f"{url}/{run_id}/stop", b"")
-            assert wait(lambda: not workers(), SLOW + 20), "Worker still running after Stop"
+            gone(pids, SLOW + 20, "Worker still running after Stop")
             details.append("exits after Stop")
-            assert server.kill(signal.SIGTERM), "Server ignored SIGTERM for 20 s"
-            assert not workers(), "Worker left after shutdown"
-            details.append("clean shutdown")
+            _, pids = turn()
+            owned.extend(pids)
+            assert server.kill(signal.SIGTERM, SLOW + 30), "Server ignored SIGTERM during a turn"
+            gone(pids, 15, "Worker left after shutdown")
+            details.append("exits at shutdown during a turn")
             return ", ".join(details)
         finally:
             if server.proc.poll() is None:
                 server.kill()
-            for pid in workers():
+            for pid in alive(owned):
                 os.kill(pid, signal.SIGKILL)
 
 
@@ -324,6 +347,7 @@ def interrupted_saves():
     """SIGKILL at several points of a disk save. The published revision must open with every image intact."""
     import hashlib
     import disk
+    import studio_disk
     with tempfile.TemporaryDirectory() as home:
         server = Server(home)
         server.start("count")
@@ -333,33 +357,49 @@ def interrupted_saves():
             fixture = disk.project()
             saved, _ = disk.save(api, fixture, disk.blobs())
             key, revision, title = saved["id"], 1, fixture["title"]
+            published = disk.blobs()
             for i, delay in enumerate((0.0, 0.05, 0.15, 0.4, 0.8)):
                 blob = disk.png(100 + i)
                 data = dict(fixture, title=f"Save {i}",
                             assets=fixture["assets"] + [dict(id=f"N{i}", label=f"New {i}", **disk.image(blob))])
-                saver = threading.Thread(target=lambda: _quiet(disk.save, api, data, disk.blobs() + [blob], key, revision), daemon=True)
+                outcome = {}
+
+                def save():
+                    try:
+                        disk.save(api, data, published + [blob], key, revision)
+                        outcome["saved"] = True
+                    except Exception as exc:
+                        outcome["error"] = exc
+
+                saver = threading.Thread(target=save, daemon=True)
                 saver.start()
                 time.sleep(delay)
+                finished = not saver.is_alive()
                 server.kill()
                 saver.join(10)
+                # A save that ended before the kill must have succeeded. Otherwise the check proves nothing.
+                assert not (finished and "error" in outcome), f"Save {i} failed before the kill: {outcome['error']}"
                 server.start("count")
                 raw, headers = get(f"{api}/{key}")
                 project = json.loads(raw)
                 current = int(headers["X-Studio-Revision"])
                 assert project["title"] in (title, data["title"]), f"Unexpected title {project['title']!r}"
-                for asset in project["assets"]:
-                    if asset.get("sha256"):
-                        body, _ = get(f"{api}/{key}/media/{asset['sha256']}")
-                        assert hashlib.sha256(body).hexdigest() == asset["sha256"], f"Damaged media {asset['id']}"
+                digests = {i["sha256"] for i in studio_disk.images(project) if isinstance(i, dict) and i.get("sha256")}
+                for digest in digests:
+                    body, _ = get(f"{api}/{key}/media/{digest}")
+                    assert hashlib.sha256(body).hexdigest() == digest, f"Damaged media {digest[:12]}"
                 storage = json.loads(get(f"{api}/{key}/storage")[0])
                 assert storage["revision"] == current and not storage["conflicts"], f"Storage report {storage}"
                 assert (Path(home) / "projects" / key / "scenes" / "F001").is_dir(), "Scene projection missing"
                 outcomes.append("new" if project["title"] == data["title"] else "old")
                 if project["title"] == data["title"]:
                     title = data["title"]
+                    published.append(blob)
                 revision = current
                 fixture = dict(fixture, assets=project["assets"], title=title)
-            return "after each kill the project opened at the " + "/".join(outcomes) + " revision with verified images"
+                checked = len(digests)
+            return ("after each kill the project opened at the " + "/".join(outcomes) +
+                    f" revision with all {checked} images verified")
         finally:
             server.kill()
 
