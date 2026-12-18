@@ -1,6 +1,7 @@
+import * as assistant from './assistant.js'
 import * as external from './external.js'
 import * as reading from './reader.js'
-import {compare as compareMap,manifest,portable,report} from './integrity.js'
+import {compare as compareMap,images,allFrames,manifest,portable,report} from './integrity.js'
 import * as engine from './analysis.js'
 import {combine,normalizeLines,readSources,revise,structure} from './manuscript.js'
 import * as production from './production.js'
@@ -324,22 +325,6 @@ function decode(b64){
  for(let i=0;i<s.length;i++)out[i]=s.charCodeAt(i)
  return out
 }
-// Retired frames keep their media for undo and restore.
-const allFrames=q=>[...q.frames,...(q.storyboard?.retired||[]).map(r=>r.frame),
- ...(q.storyboard?.undo||[]).flatMap(u=>u.kind==='structure'?[...u.before,...u.after]:[])]
-function images(q){
- // The asset itself is the current master. Extra takes and an unsynced master are stored beside it.
- const out=[]
- for(const a of q.assets||[]){
-  out.push(a)
-  if(!a||typeof a!=='object')continue
-  const extra=x=>x&&typeof x==='object'&&x!==a
-  if(extra(a.master))out.push(a.master)
-  for(const t of a.takes||[])if(extra(t?.image))out.push(t.image)
- }
- out.push(...allFrames(q).flatMap(f=>[f.master,...(f.takes||[]).map(t=>t.image)]))
- return out.filter(x=>x&&typeof x==='object')
-}
 async function extract(q){
  const media=new Map()
  for(const x of images(q)){
@@ -521,7 +506,7 @@ function scene(f){
  const [a,b]=f.source_lines,lines=SC.excerpt(p,f)
  const at=S.fromReader(p.manuscript,f,p.numbered),near=S.context(p,{position:'after',start:at,end:at},160),place=SC.where(p,f)
  const flags=SC.flags(p,f)
- return `<section class=framehead><small>${esc(f.id)} · ${esc(place.chapter||'No chapter')}${place.scene?' · '+esc(place.scene):''} · lines ${esc(a)}–${esc(b)}${f.locked?' · Locked':''}</small>
+ return `<section class=framehead>${btn('openFrameChat','Ask Assistant',f.id)}<small>${esc(f.id)} · ${esc(place.chapter||'No chapter')}${place.scene?' · '+esc(place.scene):''} · lines ${esc(a)}–${esc(b)}${f.locked?' · Locked':''}</small>
  <div class=prose>${esc(lines.length>600?lines.slice(0,600)+'…':lines)}</div>
  <p class=insertion><span>…${esc(near.before.slice(-120))}</span><mark>▲ ${esc(f.id)}</mark><span>${esc(near.after.slice(0,120))}…</span></p>
  ${flags.length?`<div class=flags>${flags.map(x=>`<p>${esc(SC.FLAG_TEXT[x]||x)} ${x===SC.FLAGS.reference?'':btn('flagClear','Mark reviewed',x)}</p>`).join('')}</div>`:''}
@@ -1045,6 +1030,7 @@ function draw(){
  if(view==='Assets'&&assetTab==='Reference images')html+=batchTools('references')+ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
+ if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo)
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
  if(view==='Settings'&&!server)html+='<p>For provider settings, start studio_server.py and open its private link.</p>'
@@ -1065,6 +1051,7 @@ function draw(){
  }
  $('main').innerHTML=html
  if(view==='Reader')reading.connect(p,photo)
+ if(view==='Assistant')assistant.mount(p,diskLink(),api,btn,esc)
  showRestoreReport()
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
  restoreReferenceForms(keptForms)
@@ -1711,7 +1698,181 @@ async function collectBatch(key){
  }
 }
 
+// The server answers Send only after every segment and Agent step. That request runs outside the
+// action queue so navigation and other actions stay responsive. Its saved revision is applied
+// through the queue with the same local revision checks.
+let chatBusy=false
+async function chatSaved({saved,project,localRevision,link}){
+ localStorage.setItem(pendingKey(project),JSON.stringify({id:link.id,revision:saved.revision,external:true}))
+ try{
+  const response=await api('projects/'+link.id)
+  if(Number(response.headers.get('X-Studio-Revision'))!==saved.revision)throw Error()
+  const {q,media,parsed}=await prepare(await response.json(),null)
+  if(compareMap(parsed,await manifest(q)).length)throw Error()
+  if(p!==project||p.rev!==localRevision||dirty)throw Error()
+  q.key=project.key;q.rev=localRevision
+  await save(q,media)
+  idx=Math.max(0,q.frames.findIndex(f=>f.id===project.frames[idx]?.id))
+  linkDisk({id:link.id,revision:saved.revision},q)
+  localStorage.removeItem(pendingKey(q))
+  draw()
+  toast('Saved disk revision '+saved.revision)
+ }catch{throw Error('Disk saved. Use Settings → Reopen published copy to recover separately.')}
+}
+async function chatAction(action,id,blob){
+ if(action==='chatSaved')return chatSaved(blob)
+ const box=$('#assistant'),link=diskLink(),project=p
+ if(!box||!link)return
+ const path='projects/'+link.id+'/assistant'
+ const thread=$('#chatThread').value
+ if(action==='chatFrame'){
+  const i=p.frames.findIndex(f=>f.id===id)
+  if(i<0)throw Error('Frame no longer active.')
+  idx=i;view='Scenes';draw();return
+ }
+ if(action==='chatReference'){view='Assets';sub.Assets='Reference images';draw()
+  const row=[...document.querySelectorAll('details[data-ref]')].find(x=>x.querySelector('[data-act=openRefChat]')?.dataset.id===id)
+  if(row){row.open=true;row.scrollIntoView()}
+  return
+ }
+ if(action==='chatEligible'||action==='chatDeselect'){
+  box.querySelectorAll('[data-turn="'+id+'"] [data-accept]').forEach(x=>x.checked=action==='chatEligible')
+  return
+ }
+ if(action==='chatProject'){
+  box.querySelectorAll('[data-scope],[data-reference]').forEach(x=>x.checked=true)
+  $('#chatMissing').checked=false;box.onchange({});return
+ }
+ if(action==='chatRefresh')return box.refresh()
+ if(action==='chatNew')return box.newChat()
+ if(action==='chatDelete'){
+  if(thread&&confirm('Delete this conversation? Applied edits and their history remain.')){
+   await api(path+'/threads/'+thread,'DELETE')
+   await box.newChat()
+  }
+  return
+ }
+ if(action==='chatAll'||action==='chatNone'){
+  for(const el of box.querySelectorAll('[data-scope]'))el.checked=action==='chatAll'
+  box.onchange({})
+  return
+ }
+ const frames=assistant.scope(p)
+ if(action==='chatCheck'){
+  const assets=assistant.references(project)
+  if(!frames.length&&!assets.length)throw Error('Select frames or references to check.')
+  const jobs=await (await api('jobs?project='+encodeURIComponent(project.key))).json()
+  const now=assistant.scope(project)
+  if(!box.isConnected||project!==p||frames.length!==now.length||frames.some((f,i)=>f!==now[i]))return
+  const chosen=assistant.references(project)
+  if(assets.length!==chosen.length||assets.some((a,i)=>a!==chosen[i]))return
+  const report=assistant.diagnostics(frames,jobs,f=>{
+   const issues=problems(f)
+   try{SC.sendable(project,f)}catch(e){issues.push(e.message)}
+   if(f.master?.sha256&&!urls.has(f.master.sha256))issues.push('Missing local master bytes')
+   return issues
+  })
+  for(const asset of assets){
+   const issues=[!asset.prompt?.text?.trim()?'Missing reference prompt':'',
+    !ref.masterDigest(asset)?'Missing master':!urls.has(ref.masterDigest(asset))?'Missing local master bytes':'',
+    ref.dependencyBlock(asset.depends||[],project.assets)].filter(Boolean)
+   report.push({id:asset.id,issues,jobs:jobs.filter(j=>j.task==='references'&&j.target===asset.id&&j.state!=='complete')
+    .map(j=>[j.state,j.id,j.error].filter(Boolean).join(' · '))})
+  }
+  $('#chatChecks').innerHTML=report.map(r=>`<article><strong>${esc(r.id)}</strong>
+   <p>${esc(r.issues.join(' · ')||'No issues detected')}</p>
+   ${r.jobs.map(j=>`<p>${esc(j)}</p>`).join('')}</article>`).join('')+
+   (report.some(r=>r.jobs.length)?'<p>Check existing jobs in Queue before retrying. No jobs submitted.</p>'+btn('go','Open Queue','Queue'):'')
+  return
+ }
+ if(action==='chatFind'){
+  const asset=p.assets[$('#chatAsset').value]
+  if(!asset)throw Error('Choose a reference.')
+  const dependents=assistant.references(p).filter(a=>a.depends?.some(i=>ref.resolve(p.assets,i)?.id===asset.id))
+  $('#chatMatches').textContent=(dependents.length?'Dependent references · '+dependents.map(a=>a.id).join(', ')+' / ':'')+'Master '+(asset.sha256||'missing')+' · '+(frames.flatMap(f=>f.inputs.filter(i=>i.asset===asset.id)
+   .map(i=>f.id+' · @image'+i.slot+' · '+i.role+' · '+(i.digest||'unversioned'))).join(' / ')||'No matches')
+  return
+ }
+ const message=$('#chatText').value.trim(),mode=$('#chatMode').value
+ const refs=assistant.references(p).map(a=>a.id)
+ if(action==='chatSend'&&(!(frames.length||refs.length)||!message))throw Error('Select frames or references and enter a request.')
+ if(action==='chatSend'&&chatBusy)throw Error('A turn is already running. Stop it or wait for the reply.')
+ if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')
+ const fields=mode==='Agent'?[...box.querySelectorAll('[data-field]:checked')].map(x=>x.value):[]
+ const renders=mode==='Ask'?[]:[...box.querySelectorAll('[data-render]:checked')].map(x=>JSON.parse(x.value))
+ if(action==='chatSend'&&mode==='Agent'&&!fields.length&&!renders.length)throw Error('Choose which fields Agent may edit.')
+ const selection={settings:settings.revision,skill:box.querySelector('#chatSkill:checked')?.value||'',
+  browser:p.key,density:$('#chatDensity').value,renders,refs,images:[...box.querySelectorAll('[data-picture]:checked')].map(x=>JSON.parse(x.value)),
+  guides:Object.fromEntries([...box.querySelectorAll('[data-guide]:checked')].map(x=>[x.dataset.guide,x.value])),
+  missing:$('#chatMissing').checked,ids:frames.map(f=>f.id),fields}
+ const localRevision=project.rev
+ const before=await api('projects/'+link.id)
+ if(Number(before.headers.get('X-Studio-Revision'))!==link.revision||
+    compareMap(await manifest(project),(await prepare(await before.json(),null)).parsed).length)
+  throw Error('Project changed locally or in another tab. Save to disk or reopen the latest copy.')
+ if(!box.isConnected||p!==project||p.rev!==localRevision||dirty)throw Error('Project changed. Try again.')
+ const latest=await request(db.transaction('projects').objectStore('projects').get(project.key))
+ if(latest?.rev!==localRevision||p!==project||dirty)throw Error('Changed in another tab. Reopen this project.')
+ const turn=uid(),status=$('#chatStatus')
+ if(action==='chatSend'){
+  box.querySelectorAll('[data-render],[data-picture],[data-guide],#chatSkill').forEach(x=>x.checked=false)
+  box.count()
+  status.innerHTML='Working… '+btn('chatStop','Stop',turn)
+  chatBusy=true
+  const timer=setInterval(()=>{const now=$('#assistant');if(now)now.refresh().catch(()=>{})},1500)
+  ;(async()=>{
+   try{
+    const result=await api(path,'POST',json({run:turn,thread,mode,message,revision:link.revision,...selection}))
+    if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+    const saved=await result.json()
+    if(saved.revision)await run('chatSaved','',{saved,project,localRevision,link})
+   }catch(e){toast(e.message||'Assistant request failed.')}
+   finally{
+    chatBusy=false
+    clearInterval(timer)
+    if(renders.length)watchBatches(project.key)
+    if(status.isConnected)status.textContent=''
+    const now=$('#assistant')
+    if(now)await now.refresh().catch(()=>{})
+   }
+  })()
+  return
+ }
+ try{
+  let result
+  if(action==='chatSubmit'){
+   const indices=[...box.querySelectorAll('[data-turn="'+id+'"] [data-submit]:checked')].map(x=>+x.value)
+   if(!indices.length)throw Error('Choose eligible render targets.')
+   result=await api(path+'/'+id+'/submit','POST',json({revision:link.revision,indices}))
+  }else if(action==='chatApply'){
+   const indices=[...box.querySelectorAll('[data-turn="'+id+'"] [data-accept]:checked')].map(x=>+x.value)
+   if(!indices.length)throw Error('Choose at least one edit.')
+   result=await api(path+'/'+id+'/apply','POST',json({revision:link.revision,indices}))
+  }else if(action==='chatUndo')result=await api(path+'/'+id+'/undo?revision='+link.revision,'POST')
+  else return
+  const saved=await result.json()
+  if(saved.revision)await chatSaved({saved,project,localRevision,link})
+ }finally{
+  if(action==='chatSubmit')watchBatches(project.key)
+  status.textContent=''
+  if(box.isConnected)await box.refresh()
+ }
+}
+
 async function act(action,id,blob){
+ if(['openRefChat','openChapterChat','openFrameChat'].includes(action)){
+  if(!discard())return
+  view='Assistant';draw()
+  const box=$('#assistant')
+  if(!box)return
+  box.querySelectorAll('[data-scope]').forEach(x=>x.checked=action==='openFrameChat'&&p.frames[x.value].id===id)
+  box.querySelectorAll('[data-reference]').forEach(x=>x.checked=action==='openRefChat'&&p.assets[x.value].id===id)
+  const chapter=[...box.querySelectorAll('[data-chapter]')].find(x=>x.value===id)
+  if(action==='openChapterChat'&&chapter){chapter.checked=true;box.onchange({target:chapter})}
+  else box.onchange({})
+  return
+ }
+ if(action.startsWith('chat'))return chatAction(action,id,blob)
  if(action.startsWith('batch'))return batchAction(action,id)
  if(action==='swipe'){
   if(!['Scenes','History'].includes(view)||!p.frames[idx+id])return
@@ -2132,7 +2293,12 @@ onSceneSwipe(delta=>{
 document.onclick=e=>{
  if(e.target.matches('main img.shot')){previewImage(e.target);return}
  const b=e.target.closest('[data-act]')
- if(['batchSubmit','batchEstimate','generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
+ if(b?.dataset.act==='chatStop'){
+  const link=diskLink()
+  if(link)api('projects/'+link.id+'/assistant/'+b.dataset.id+'/stop','POST').then(()=>$('#assistant')?.refresh()).catch(e=>toast(e.message))
+  return
+ }
+ if(['chatSend','chatApply','chatUndo','chatSubmit','batchSubmit','batchEstimate','generate','rewrite','estimate','engine','refGenerate','refDraft','structApply'].includes(b?.dataset.act)){
   b.disabled=true
   const context=b.dataset.act==='generate'&&b.dataset.id==='scenes'?{profile:JSON.stringify(SC.renderProfile(settings,p.frames[idx]))}:null
   run(b.dataset.act,b.dataset.id,context).finally(()=>{b.disabled=false})

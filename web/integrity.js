@@ -49,3 +49,20 @@ export function report(source,parsed,restored){
   integrity:changed.length?'Restore changed · '+changed.join(', '):'Import integrity passed'
  }
 }
+
+// Retired frames keep their media for undo and restore.
+export const allFrames=q=>[...q.frames,...(q.storyboard?.retired||[]).map(r=>r.frame),
+ ...(q.storyboard?.undo||[]).flatMap(u=>u.kind==='structure'?[...u.before,...u.after]:[])]
+export function images(q){
+ // The asset itself is the current master. Extra takes and an unsynced master are stored beside it.
+ const out=[]
+ for(const a of q.assets||[]){
+  out.push(a)
+  if(!a||typeof a!=='object')continue
+  const extra=x=>x&&typeof x==='object'&&x!==a
+  if(extra(a.master))out.push(a.master)
+  for(const t of a.takes||[])if(extra(t?.image))out.push(t.image)
+ }
+ out.push(...allFrames(q).flatMap(f=>[f.master,...(f.takes||[]).map(t=>t.image)]))
+ return out.filter(x=>x&&typeof x==='object')
+}

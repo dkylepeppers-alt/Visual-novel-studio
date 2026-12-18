@@ -81,7 +81,7 @@ class Scheduler:
         except Exception:
             raise HTTPException(422,"Check the ordered reference images, tags and digests.") from None
 
-    def enqueue(self,batch):
+    def enqueue(self,batch,audit=None):
         project=batch.items[0].project
         key=uuid4().hex
         seen=set()
@@ -104,6 +104,8 @@ class Scheduler:
                 db.execute("""UPDATE jobs SET batch=?,position=?,snapshot=?,state='queued' WHERE id=?""",
                            (key,position,batch.revision,job.id))
                 save_quote(db,job)
+            if audit:
+                audit(db,key)
         return {"batch":key,"count":len(batch.items)}
 
     @staticmethod

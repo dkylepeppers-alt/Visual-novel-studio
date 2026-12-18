@@ -1,6 +1,8 @@
 # Phase 10 · Project assistant
 
-**Plan finalized. Implementation pending.** Deliver one implementation PR after [Phase 9](PHASE-9.md). Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#10-project-assistant).
+**[PR #29](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/29) · open for review, not merged.** The disk assistant supports scoped text and visual analysis, local production checks, versioned guidance and multi-segment conversations. Review previews field, reference, binding and storyboard changes. Agent saves permitted edits and submits explicitly selected renders through the persistent queue. Run IDs, usage, inverse patches and job links stay in private storage. Browser recovery preserves concurrent edits. The synthetic chapters 3–5 test verifies all modes, protected records, exact job order and later-edit conflicts. A restart reports interrupted batch admission without replay. Review follow-ups on the branch keep checked images on every call in their segment, count a running turn against the shared generation slots, accept merges with the adjacent selected frame in the next segment, undo binding repairs combined with field edits, accept registered takes of retired frames, apply saved record corrections to reference facts, keep navigation available while Send runs and guard unsaved edits when opening Assistant. The assistant uses saved reference assets and approved dependency masters. Prepare unsaved plan rows in Assets first. Physical Android with Debian PRoot and post-merge verification remain open.
+
+Deliver one implementation PR after [Phase 9](PHASE-9.md). Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#10-project-assistant).
 
 A writer can ask Studio to inspect a chapter, fix continuity across several frames and render alternate takes in one conversation. The writer decides how far the assistant can go. Studio preserves the manuscript, existing takes, selected masters, approvals and locks.
 
@@ -55,11 +57,17 @@ One request may require multiple calls. Reuse bounded segments, checkpoints and 
 4. **Stop** blocks new operations, cancels supported work and reports jobs already submitted. Checkpoint completed steps. On restart show completed, pending, failed and uncertain work before resuming.
 5. **Undo** restores only affected values that still match the applied change. Show conflicts for later edits and retain unrelated work. Keep completed takes and job receipts. Undo cannot reverse provider charges.
 
+## Verification on this branch
+
+Run `python tests/assistant.py` after the dependencies in the README. The synthetic suite uses the real Pi loop, temporary disk libraries and mock inference. It exercises scoped inspection, image payloads on inspection continuations, shared slot capacity, merges across segment boundaries, undo of a repair combined with a prompt edit, retired-frame job registration, corrected reference facts, chapter selection, selective save, every storyboard action, conflicting tabs, an interrupted IndexedDB write, reference generation and an uncertain submission across restart. The Phase 7 tests separately cover transport crashes, scheduling, registration and provider reconciliation. The browser checks cover navigation while a turn is pending, the unsaved-edit prompt on **Ask Assistant** and 320, 360, 390, 412 and 1080 CSS pixels.
+
+For physical verification, run the README setup in Debian PRoot on the phone and run the synthetic suite with the local Chromium build. Open the demo and save to disk. With a local mock provider, background the browser during a turn, return to Assistant and check the run and usage. Restart the server during a mock image submission. Reopen its new session link, check Queue and verify that the receipt is unchanged and no duplicate appeared. Stop the server and check that the disposable Node worker exits. Record device, Node version and results before marking this verified.
+
 ## Acceptance criteria
 
-- [ ] Run the chapter example in all three modes with synthetic fixtures and fake providers. Assert exact writes, queue submissions and unchanged masters, approvals and locks. Test every production tool above.
-- [ ] Test partial application, stale revisions, overlapping external edits, two browser tabs, interrupted browser saves, undo conflicts and storyboard recovery.
-- [ ] Reject malformed calls, cross-project reads, scope expansion, skill or manuscript instructions that attempt tool escalation, and unauthorized image transfers. Inspect mock provider payloads after scope changes.
-- [ ] Verify conversation persistence, deletion, isolated sessions, missing Pi, incompatible profiles, cancellation, worker restart and lost provider responses. Prove no duplicate submission and correct usage totals.
+- [x] Run the chapter example in all three modes with synthetic fixtures and fake providers. Assert exact writes, queue submissions and unchanged masters, approvals and locks. Test every production tool above.
+- [x] Test partial application, stale revisions, overlapping external edits, two browser tabs, interrupted browser saves, undo conflicts and storyboard recovery.
+- [x] Reject malformed calls, cross-project reads, scope expansion, skill or manuscript instructions that attempt tool escalation, and unauthorized image transfers. Inspect mock provider payloads after scope changes.
+- [x] Verify conversation persistence, deletion, isolated sessions, missing Pi, incompatible profiles, cancellation, worker restart and lost provider responses. Prove no duplicate submission and correct usage totals.
 - [ ] Exercise the mobile workflow at 320, 360, 390 and 412 CSS pixels and desktop. Verify physical Android with Debian PRoot, including backgrounding, reconnect and recovery.
 - [ ] Update the roadmap, README, START-HERE and TOOLS with implementation and setup. Bump the offline cache for shell changes. Run repository checks using synthetic fixtures, verify CI on the PR and verify main after merge before marking delivery.

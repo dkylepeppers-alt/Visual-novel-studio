@@ -39,6 +39,10 @@ The default private home is `~/.local/share/visual-novel-studio`. Change it with
 
 The server binds to 127.0.0.1 on port 8080 by default. Changing `--port` changes browser storage origin. The launch token and server keys are excluded from project exports.
 
+## Project assistant
+
+For the optional project assistant, install Node.js 22.19+ alongside Python in Debian. From the repository root run `npm ci --prefix assistant --ignore-scripts`. Start the local server as above and configure the analysis profile. Save to disk, then open **More → Assistant**. Choose bundled guidance, reference facts and individual images for a compatible analysis model. Select chapters or individual frames, choose storyboard density, check production issues locally and restrict Agent to chosen fields and operations. [Using Assistant](START-HERE.md#assistant) covers selection, edits and undo. The optional Generate new takes controls use the configured image profiles and persistent queue. Sending a request can incur provider charges. Larger selections run in segments. Reopen Assistant after a disconnect to inspect progress, interrupted submissions and job receipts. Use Load older conversations to find an earlier thread. See [Phase 10 verification](docs/PHASE-10.md#verification-on-this-branch) for offline checks.
+
 ## Provider settings
 
 Open the server link and select **Provider settings** from Library or **More → Settings**. Connections supports ChatGPT via Codex, Claude via Claude Code, Grok CLI, five API providers and custom HTTPS endpoints. Use **Test connection** for account checks and model suggestions. In Text and Images, **Load models** fills a native dropdown for the selected provider with text models or image models, matching the tab. Custom models with unknown output types appear in both lists. You can also type a model ID. Text, Images and Jobs store server-wide task defaults. See [connection setup, key storage and job recovery](TOOLS.md#provider-settings).
@@ -131,7 +135,7 @@ python "$S/repository/selftest.py"
 python -m unittest discover -s "$S/scripts"
 python -m unittest discover -s .agents/skills/manuscript-preprocessor/scripts
 python tests/check.py
-node tests/manuscript.mjs  # Node 22.18+ for this test only
+node tests/manuscript.mjs
 python tests/providers.py
 python tests/disk.py --browser
 node tests/production.mjs
@@ -149,6 +153,8 @@ python tests/scenes.py
 python tests/batches.py
 python tests/reader.py
 python tests/external.py
+npm ci --prefix assistant --ignore-scripts
+python tests/assistant.py
 ```
 
 Tests use a loopback HTTPS fixture, mock provider responses and disposable projects. The HTTPS fixture needs the openssl command. The [blank template](web/blank.json) and [demo](web/example.json) document the JSON format. After editing the bundled skill, run `python studio_skill.py` to rebuild the planner rules in web/ and commit the result. The [MIT license](LICENSE) covers the distributed software and example. Keep personal work in its own repository.

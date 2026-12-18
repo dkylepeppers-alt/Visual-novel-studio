@@ -1,5 +1,21 @@
 # Private project bridge
 
+## Project assistant storage and inference
+
+The local server persists conversations by disk project in SQLite. The panel retrieves the latest 50 turns first. Load older conversations expands the window in groups of 50 up to 500 turns. Up to four prior successful exchanges with matching scope, revision and settings supply context. Deleting a conversation leaves saved project revisions and undo records intact. Keep the database private.
+
+The server rebuilds enabled Illustrator guidance from the bundled skill and checks its digest against the browser selection. Project files cannot supply rules. The catalog also offers hashed manuscript heading and beat guidance. History requires matching guidance, frame and reference selections. Visual turns never enter follow-up context. Vision detection uses a conservative model-name check. Choose up to eight local raster images per turn (32 MB encoded total). Studio checks the owner, version and digest and sends each image with every analysis call in its segment, including the continuation after a frame inspection. CLI profiles accept text only.
+
+Frame evidence respects split offsets in UTF-16 units and handles LF, CRLF and CR. Invalid offsets block transmission. The server checks the analysis settings revision before each model call and rejects Agent replies that edit unselected fields. Stop retains usage reported by an in-flight call. A running turn occupies one shared generation slot with image jobs and structured analysis. When every slot is busy, Send fails before any provider call. Stop releases the slot at once, although an in-flight call can still finish. Local production checks read the project job list without submitting or retrying jobs.
+
+Studio sends bounded segments in manifest order, with up to 12 frames and 25 references per segment. A short excerpt of the preceding findings provides continuity. Studio records each completed segment and validates all proposals before saving any change. A merge may name the adjacent selected frame in the next segment. Reference facts follow the Assets rules: stale facts are omitted, a saved record correction replaces the latest ongoing value and temporary or changed facts keep their own values. Failed or stopped analysis requires a new request. The server retains used run IDs after conversation deletion to prevent replays.
+
+The Node worker uses Pi to request selected frame details. Studio handles analysis credentials, provider calls, validation and revision writes. Usage reflects provider reports. Missing costs are unknown. Check your provider before retrying interrupted requests.
+
+Assistant image jobs use the Phase 7 request builders and scheduler. The server resolves media from the saved revision and records the run, batch and job IDs in the queue admission transaction. The conversation shows job states on reconnect. Stop cancels unclaimed work. If the server exits between a successful save and batch admission, the conversation reports the missing submission at restart. A lost response never triggers automatic resubmission. Use Queue to reconcile an uncertain charge or retrieve a completed result. Undo preserves receipts and takes. The inverse patch restores every field of the frames it covers, including prompt, notes and brief edits made in the same turn. Job registration checks accept a take held by a frame before the change retired it.
+
+Storyboard suggestions reuse the planner and sentence placement tools in Node. The model supplies frame IDs and sentence starts. Studio computes actual changes locally, checks pending work during the save transaction and stores a private inverse patch. Undo checks frame order, affected values and storyboard history. Resolve an overlap or request a new comparison if these have changed.
+
 ## Local manuscript structure
 
 The optional vns/1 field `structure` uses version 1. The working manuscript remains in `manuscript`. File sources retain names, decoded UTF-8 including BOM, SHA-256 and offsets in their original concatenation with two LF separators. The draft uses normalized LF only when edited. Exports and disk snapshots include originals and prior drafts, increasing storage use. Treat backups as private even after deleting text in the import editor.

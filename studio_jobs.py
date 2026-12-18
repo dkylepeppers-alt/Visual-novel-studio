@@ -132,6 +132,9 @@ class Jobs:
                 for outcome in ("failed","expired","canceled"):
                     db.execute("UPDATE jobs SET terminal=? WHERE state='failed' AND error=?",
                                (outcome, "Provider task "+outcome+"."))
+            # Assistant turns share generation capacity. studio_assistant owns this table.
+            db.execute("""CREATE TABLE IF NOT EXISTS assistant_runs(
+                project TEXT, run TEXT, thread TEXT, state TEXT, content TEXT, PRIMARY KEY(project,run))""")
             db.execute("""CREATE TABLE IF NOT EXISTS holds(
                 token TEXT PRIMARY KEY, project TEXT, targets TEXT, created INTEGER)""")
             columns={r[1] for r in db.execute("PRAGMA table_info(jobs)")}
@@ -379,7 +382,8 @@ class Jobs:
     @staticmethod
     def capacity(db,settings):
         busy=db.execute("""SELECT (SELECT COUNT(*) FROM jobs WHERE state='running') +
-                         (SELECT COUNT(*) FROM analysis_runs WHERE state IN ('running','pausing','cancelling'))""").fetchone()[0]
+                         (SELECT COUNT(*) FROM analysis_runs WHERE state IN ('running','pausing','cancelling')) +
+                         (SELECT COUNT(*) FROM assistant_runs WHERE state='running')""").fetchone()[0]
         if busy>=settings.defaults.concurrency:
             raise HTTPException(409,"All generation slots are busy. Check Generation history.")
 
