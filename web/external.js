@@ -21,7 +21,7 @@ export function reviewCard(item,btn,esc){
   <label hidden>Edited ${esc(key)}<textarea data-edit="${i}">${esc(file[key])}</textarea></label></div>`).join(''):
   `<div class=changes><div>Studio<pre>${value(studio)}</pre></div><div>File<pre>${value(file)}</pre></div></div>`
  return `<article class=external><h3>${esc(path)}</h3><small>${esc(item.change)} · ${esc(reason||kind)}</small>
- ${diff}${ticket?`<select aria-label="Resolution"><option value="">Choose resolution</option>
+ ${diff}${kind==='take'?btn('previewTake','Preview take',ticket):''}${ticket?`<select aria-label="Resolution"><option value="">Choose resolution</option>
  <option value="keep">Keep Studio</option>${kind?'<option value="use">Use file</option>':''}
  ${text?'<option value="edit">Edit merged</option>':''}</select>${btn('applyExternal','Apply',ticket)}`:''}</article>`
 }

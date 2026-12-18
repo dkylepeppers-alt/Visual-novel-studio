@@ -181,6 +181,10 @@ After each save and at startup Studio regenerates readable projections of the cu
 
 ## External changes
 
+Opening a linked project reuses media and snapshot checksums when file identity, size and timestamps match. **Check for changes** and CLI status rehash protected files. Studio opens regular files without following links and reports a directory replacing a file as unsafe. Apply claims the reviewed file before publication and rejects stale bytes, unreviewed brief fields and inconsistent prompt history or flags.
+
+After installation, **Production directory** only shows the path and installed version. Explicit updates refresh unchanged instruction templates using recorded installation hashes. Preserve custom instructions separately before updating if Studio reports a conflict.
+
 Use the local server environment and the directory printed by **Production directory**. For example:
 
 ```sh

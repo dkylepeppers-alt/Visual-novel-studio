@@ -2,6 +2,8 @@
 from contextlib import closing
 from io import BytesIO
 import json
+import hashlib
+import os
 from pathlib import Path
 import re
 import time
@@ -10,7 +12,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from PIL import Image
 
-from studio_disk import build, dump, file_digest, sha, sniff, MEDIA_LIMIT, SAFE, MANAGED
+from studio_disk import build, dump, file_digest, sha, sniff, MEDIA_LIMIT, SAFE, MANAGED, regular
 import studio_skill
 
 TEXT_LIMIT = 256 * 1024
@@ -27,7 +29,7 @@ def safe(root, path):
     return False
 
 
-def bundle(store, key):
+def bundle(store, key, update=False):
     """Install trusted files only. Never interpret or follow project-supplied instructions."""
     with store.lock(key), closing(store.connect()) as db, db:
         if unsafe_paths(store.folder(key)):
@@ -39,6 +41,10 @@ def bundle(store, key):
                           (str(key),)).fetchone()
         version = studio_skill.build()["version"]
         root = store.folder(key)
+        if last and not update:
+            return dict(previous=None, version=last[0], directory=str(root))
+        db.execute("CREATE TABLE IF NOT EXISTS template_files(project TEXT, path TEXT, digest TEXT, PRIMARY KEY(project,path))")
+        templates = dict(db.execute("SELECT path,digest FROM template_files WHERE project=?", (str(key),)))
         source = studio_skill.ROOT
         files = {SKILL / p.relative_to(source / SKILL): p for p in (source / SKILL).rglob("*")
                  if p.is_file() and "__pycache__" not in p.parts and not p.is_symlink() and p.suffix != ".pyc"}
@@ -48,10 +54,14 @@ def bundle(store, key):
             dest = root / name
             if not safe(root, dest):
                 raise HTTPException(409, "Unsafe bundle path. Remove links before updating.")
-            if dest.exists() and (not last or name in (Path("AGENTS.md"), Path("START-HERE-AI.md"))) and dest.read_bytes() != src.read_bytes():
+            digest = file_digest(dest)
+            if (not last or len(name.parts) == 1) and digest not in (None, sha(src.read_bytes()), templates.get(str(name))):
                 raise HTTPException(409, f"Preserve or relocate the existing {name} before installing.")
         for name, src in files.items():
-            store.write(root / name, src.read_bytes())
+            content = src.read_bytes()
+            store.write(root / name, content)
+            if len(name.parts) == 1:
+                db.execute("INSERT OR REPLACE INTO template_files VALUES (?,?,?)", (str(key), str(name), sha(content)))
         previous = last[0] if last else None
         db.execute("INSERT INTO skill_updates VALUES (?,?,?,?)", (str(key), previous, version, time.time()))
         return dict(previous=previous, version=version, directory=str(root))
@@ -104,7 +114,7 @@ def payload(root, path, limit):
     target = root / path
     if not safe(root, target):
         raise ValueError("Links and special files are not accepted")
-    with target.open("rb") as stream:
+    with regular(target) as stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise ValueError(f"File exceeds {limit} bytes")
@@ -119,6 +129,8 @@ def describe(root, row, files, data, revision, db, key):
     path = row["path"]
     parts = path.split("/")
     result = dict(path=path, digest=row["found"], change=row["change"], studio=row["baseline"], file=row["found"])
+    if row["found"] == "unsafe":
+        return dict(result, reason="Expected a regular file", change="unsafe")
     expected = files.get(path)
     take = (len(parts) == 4 and parts[0] == "scenes" and parts[2] == "takes"
             and SAFE.fullmatch(parts[3]) and Path(path).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"))
@@ -176,24 +188,46 @@ def describe(root, row, files, data, revision, db, key):
         return dict(result, reason="Invalid file: " + str(exc)[:150])
 
 
-def protected(db, key, root):
-    """Immutable files live outside the projection tree."""
-    expected = {"revisions/" + d + "/project.json": d for d, in db.execute(
-        "SELECT digest FROM key_scans WHERE project=?", (str(key),))}
+def protected(db, key, root, full):
+    """Reuse checks only for the same open file identity and unchanged metadata."""
+    def inspect(name, initial=False):
+        try:
+            with regular(root / name) as stream:
+                info = os.fstat(stream.fileno())
+                stamp = str((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+                row = db.execute("SELECT digest,original FROM integrity_cache WHERE project=? AND path=? AND stamp=?",
+                                 (str(key), name, stamp)).fetchone()
+                if row and not full and (not initial or row[1]):
+                    return tuple(row)
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                original = None
+                if initial and digest == expected[name]:
+                    stream.seek(0)
+                    original = sha(json.loads(stream.read())["manuscript"].encode())
+                db.execute("INSERT OR REPLACE INTO integrity_cache VALUES (?,?,?,?,?)",
+                           (str(key), name, stamp, digest, original))
+                return digest, original
+        except FileNotFoundError:
+            return None, None
+        except OSError:
+            return "unsafe", None
+
+    revisions = [d for d, in db.execute("SELECT digest FROM key_scans WHERE project=? ORDER BY rowid", (str(key),))]
+    expected = {"revisions/" + d + "/project.json": d for d in revisions}
     expected.update({"media/" + d: d for d, in db.execute(
         "SELECT digest FROM media_verified WHERE project=?", (str(key),))})
-    first = db.execute("SELECT digest FROM key_scans WHERE project=? ORDER BY rowid LIMIT 1", (str(key),)).fetchone()
-    if first:
-        initial = root / "revisions" / first[0] / "project.json"
-        if file_digest(initial) == first[0]:
-            expected["manuscript/original.md"] = sha(json.loads(initial.read_bytes())["manuscript"].encode())
     seen = {p.relative_to(root).as_posix() for folder in ("media", "revisions")
             for p in (root / folder).rglob("*") if p.is_file()}
-    for name in sorted(seen | expected.keys()):
-        actual = file_digest(root / name)
+    initial = next(iter(expected), None) if revisions else None
+    names = sorted(seen | expected.keys())
+    for name in names:
+        actual, original = inspect(name, name == initial)
+        if original:
+            expected["manuscript/original.md"] = original
+            names.append("manuscript/original.md")
         if expected.get(name) != actual:
             yield dict(path=name, reason="Read-only file", studio=expected.get(name), file=actual,
-                       change="deleted" if not actual else "edited" if name in expected else "added")
+                       change="unsafe" if actual == "unsafe" else "deleted" if not actual else "edited" if name in expected else "added")
 
 
 def observations(db, root, key):
@@ -214,14 +248,15 @@ def observations(db, root, key):
                        change="deleted" if found is None else "edited" if path in base else "added")
 
 
-def review(store, key, ticket=None):
+def review(store, key, ticket=None, full=False):
     with store.lock(key), closing(store.connect()) as db:
         root = store.folder(key)
         revision = store.current(db, key)[0]
         unsafe = unsafe_paths(root)
         if unsafe:
             return dict(revision=revision, changes=[dict(path=p, reason="Remove link or special file", change="unsafe") for p in unsafe])
-        changes = [] if ticket else list(protected(db, key, root))
+        with db:
+            changes = [] if ticket else list(protected(db, key, root, full))
         try:
             _, raw = store.read(key)
         except HTTPException:
@@ -278,39 +313,55 @@ def validate_change(original, candidate, item):
         require(re.fullmatch(r"v[1-9][0-9]*", str(take.get("version"))) and
                 all(t.get("version") != take["version"] for t in takes))
     else:
+        def mark_changed():
+            flag = "prompt-changed-since-master"
+            if old.get("master") is not None and flag not in (old.get("review") or []):
+                old["review"] = [*(old.get("review") or []), flag]
+
+        def date(record):
+            stamp = record["date"]
+            require(isinstance(stamp, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", stamp))
+            return stamp
+
         for field in item["file"]:
             if field.startswith("brief."):
                 name = field.split(".")[1]
-                if (old.get("plan") or {}).get("brief"):
-                    previous, changed = old["plan"]["brief"], (new.get("plan") or {}).get("brief")
-                else:
-                    previous = old.get("brief") or {}
-                    changed = new.get("brief")
-                require(isinstance(changed, dict))
-                text(changed.get(name))
-                if previous:
-                    previous.pop(name, None)
-                    changed.pop(name, None)
-                    previous.pop("manual", None)
-                    changed.pop("manual", None)
+                holder, edited = old, new
+                if (old.get("plan") or {}).get("brief") is not None:
+                    holder, edited = old["plan"], new["plan"]
+                if holder.get("brief") is None:
+                    holder["brief"] = dict(instant="", focal="", framing="", camera="", positions="", cast=[],
+                                           location=None, lighting="", props=[], flags=[], assumptions=[])
+                previous, changed = holder["brief"], edited["brief"]
+                text(changed[name])
+                previous[name] = changed[name]
+                names = list(dict.fromkeys([*(previous.get("manual") or {}).get("fields", []), name]))
+                previous["manual"] = dict(fields=names, provenance="manual", date=date(changed["manual"]))
+                mark_changed()
                 continue
-            value = new.pop(field, None)
-            old.pop(field, None)
+            value = new[field]
             if kind == "reference" and field == "prompt":
-                require(isinstance(value, dict) and set(value) == {"text","provenance"} and value["provenance"] == "manual")
-                value = value["text"]
+                text(value["text"])
+                old[field] = dict(text=value["text"], provenance="manual")
+                continue
             text(value)
-        if kind == "scene" and not old.get("brief") and not (old.get("plan") or {}).get("brief") and any(
-                k.startswith("brief.") for k in item["file"]):
-            brief = new.pop("brief")
-            require(set(brief) <= {"instant","framing","camera","lighting","focal","positions",
-                                   "location","cast","props","flags","assumptions","manual"})
-            require(not any(brief.get(k) for k in ("location","cast","props","flags","assumptions")))
-            old.pop("brief", None)
-        generated = ("review", "prompts", "prompt_source") if kind == "prompt" else ("review",) if kind == "scene" else ()
-        for key in generated:
-            old.pop(key, None)
-            new.pop(key, None)
+            if kind == "prompt" and old.get("prompt") != value:
+                # Mirror scenes.setPrompt, including its 50-entry history and take version references.
+                prompt = old.get("prompt") or ""
+                info = old.get("prompt_source") or dict(version=int(bool(prompt.strip())), provenance="manual")
+
+                def next_version():
+                    return max([0, info["version"], *(x["version"] for x in old.get("prompts") or [])]) + 1
+
+                if prompt.strip():
+                    prior = dict(text=prompt, version=info["version"] or next_version(), provenance=info["provenance"],
+                                 job=info.get("job") or None, instruction=info.get("instruction") or None,
+                                 date=info.get("date") or None)
+                    old["prompts"] = [*(old.get("prompts") or []), prior][-50:]
+                old["prompt_source"] = dict(provenance="manual", version=next_version(), job=None,
+                                            instruction=None, date=date(new["prompt_source"]))
+                mark_changed()
+            old[field] = value
     require(dump(original) == dump(candidate))
 
 
@@ -333,27 +384,53 @@ def resolve(store, key, revision, ticket, raw=None, token=None):
                 validate_change(json.loads(store.read(key)[1]), validate(raw), item)
             except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
                 raise HTTPException(422, "Invalid reviewed change.") from None
-            result = store.save(raw, key, revision, token, guard=lambda: check_file(root, path, found))
-        else:
-            result = dict(id=str(key), revision=revision)
-        _, current = store.read(key)
-        files = build(store, key, current, json.loads(current), db)
-        if path in files:
-            ok = store.disk.replace(root, target, files[path], found)
-            if ok:
-                with db:
-                    db.execute("INSERT OR REPLACE INTO projection_files VALUES (?,?,?)",
-                               (str(key), path, sha(files[path])))
-        else:
-            # Retain incoming files outside the projection, even when declining a take.
+        # Claim the exact file before publication. A later writer owns the newly created path.
+        held = None
+        if found is not None:
             held, ok = store.disk.hold(root, target, found)
-            if ok:
-                archive = root / ".studio-inbox"
-                archive.mkdir(mode=0o700, exist_ok=True)
-                held.replace(archive / (found + target.suffix))
-        store.disk.project(key)
-        result["resolved"] = ok
-        return result
+            if not ok:
+                raise HTTPException(409, STALE)
+
+        def guard():
+            check_file(root, path, None)
+            if held and file_digest(held) != found:
+                raise HTTPException(409, STALE)
+
+        try:
+            guard()
+            result = (store.save(raw, key, revision, token, guard=guard) if raw is not None
+                      else dict(id=str(key), revision=revision))
+            _, current = store.read(key)
+            files = build(store, key, current, json.loads(current), db)
+            if path in files:
+                ok = store.disk.replace(root, target, files[path], None)
+                if ok:
+                    with db:
+                        db.execute("INSERT OR REPLACE INTO projection_files VALUES (?,?,?)",
+                                   (str(key), path, sha(files[path])))
+            else:
+                ok = file_digest(target) is None
+            if held:
+                if path in files and file_digest(held) == found:
+                    held.unlink()
+                else:
+                    archive = root / ".studio-inbox"
+                    archive.mkdir(mode=0o700, exist_ok=True)
+                    held.replace(archive / (held.name + target.suffix))
+            store.disk.project(key)
+            result["resolved"] = ok
+            return result
+        finally:
+            if held and held.exists():
+                try:
+                    os.link(held, target)
+                except FileExistsError:
+                    # Retain displaced bytes if a writer already recreated the path.
+                    keep = root / ".studio-conflicts"
+                    keep.mkdir(mode=0o700, exist_ok=True)
+                    held.replace(keep / (held.name + "-" + target.name))
+                else:
+                    held.unlink()
 
 
 def check_file(root, path, digest):
@@ -369,7 +446,7 @@ def cli(directory, update):
     store = Projects(path.parent.parent)
     key = UUID(path.name)
     if update:
-        print(json.dumps(bundle(store, key)))
+        print(json.dumps(bundle(store, key, update=True)))
     else:
-        for item in review(store, key)["changes"]:
+        for item in review(store, key, full=True)["changes"]:
             print(json.dumps({k: item[k] for k in ("path", "change", "reason") if k in item}))

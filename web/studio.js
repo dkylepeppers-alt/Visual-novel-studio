@@ -71,6 +71,7 @@ async function api(path,method='GET',body){
 }
 // Phase 1B. Reserve every image the revision needs, upload only those the server lacks, then publish.
 async function diskSave(fork){
+ if(!fork&&pendingDisk(p))throw Error('Finish pending verification in Library or reopen the published copy.')
  const link=!fork&&diskLink()
  const pack=await exported(true)
  const saved=await publish(link,pack)
@@ -101,10 +102,12 @@ async function publish(link,{blob,media},ticket='',incoming=[]){
                     :await api('projects?staging='+key+(auth&&'&'+auth),'POST',blob)
  return response.json()
 }
+const pendingKey=q=>'vns.pending.'+server.library+'.'+q.key
+const pendingDisk=q=>JSON.parse(localStorage.getItem(pendingKey(q))||'null')
 function migrationList(){
  const box=$('#migration')
  box.innerHTML=books.map((q,i)=>`<article><label><input type=checkbox value="${i}"> ${esc(q.title)}</label>
-  <p>${external.summary(q,images)}</p><b>${diskLink(q)?'Save revision':'New disk project'}</b>
+  <p>${external.summary(q,images)}</p><b>${pendingDisk(q)?'Published · '+esc(pendingDisk(q).id):diskLink(q)?'Save revision':'New disk project'}</b>
   <p data-result></p></article>`).join('')+btn('previewMove','Preview')+'<span id=moveReady></span>'
  box.onchange=()=>{$('#moveReady').replaceChildren()}
 }
@@ -119,7 +122,9 @@ async function migrateSelection(move){
   for(const input of selected){
    const q=books[+input.value],result=input.closest('article').querySelector('[data-result]')
    try{
-    const link=diskLink(q)
+    const link=diskLink(q),pending=pendingDisk(q)
+    if(pending?.external)throw Error('Reopen the published disk copy from Settings.')
+    if(pending&&pending.rev!==q.rev)throw Error('Browser changed. Open disk copy '+pending.id+' separately.')
     if(move&&input.dataset.link!==JSON.stringify(link))throw Error('Link changed. Preview again.')
     result.textContent=move?'Verifying disk copy…':'Checking images…'
     await hydrate(images(q))
@@ -127,10 +132,11 @@ async function migrateSelection(move){
     if(!pack.verification.ok)throw Error(pack.verification.source+' · '+pack.verification.integrity)
     if(!move){
      input.dataset.link=JSON.stringify(link)
-     result.textContent='Ready · '+pack.media.size+' local images · '+pack.blob.size+' snapshot bytes'
+     result.textContent=pending?'Retry verification · '+pending.id:'Ready · '+pack.media.size+' local images · '+pack.blob.size+' snapshot bytes'
      continue
     }
-    const saved=await publish(link,pack)
+    const saved=pending?.saved||await publish(link,pack)
+    if(!pending)localStorage.setItem(pendingKey(q),JSON.stringify({saved,id:saved.id,rev:q.rev}))
     for(const sha of pack.media.keys()){
      const bytes=await (await api('projects/'+saved.id+'/media/'+sha)).blob()
      if(await digest(bytes)!==sha)throw Error('Disk image mismatch · '+saved.id)
@@ -143,6 +149,7 @@ async function migrateSelection(move){
        compareMap(disk.verification,expected).length||String(external.counts(q,images))!==String(external.counts(disk,images)))
      throw Error('Disk verification mismatch · '+saved.id+' · '+verified.source)
     linkDisk(saved,q)
+    localStorage.removeItem(pendingKey(q))
     input.checked=false
     input.closest('article').querySelector('b').textContent='Save revision'
     result.textContent='Verified · revision '+saved.revision+' · '+saved.id.slice(0,8)
@@ -153,10 +160,12 @@ async function migrateSelection(move){
 }
 
 let reviewed=null
-async function scanChanges(show=false){
+const mergeDrafts=new Map()
+const draftKey=(link,item)=>JSON.stringify([link.id,item.path,item.digest])
+async function scanChanges(show=false,full=false){
  const project=p,link=project&&diskLink(project)
  if(!link||!server)return
- const list=await (await api('projects/'+link.id+'/external')).json()
+ const list=await (await api('projects/'+link.id+'/external'+(full?'?full=true':''))).json()
  if(project!==p)return
  $('#changesNotice')?.remove()
  if(list.changes.length&&view!=='Settings'){
@@ -168,11 +177,40 @@ async function scanChanges(show=false){
  if(!show)return
  reviewed={...list,key:p.key,rev:p.rev,id:link.id}
  box.innerHTML=list.changes.map(item=>external.reviewCard(item,btn,esc)).join('')||'No external changes.'
+ // Only text survives a refresh. A new comparison always needs a new decision.
+ for(const item of list.changes){
+  const draft=mergeDrafts.get(draftKey(link,item))
+  if(!draft||!item.ticket)continue
+  const card=box.querySelector('[data-id="'+item.ticket+'"]').closest('article')
+  card.querySelectorAll('textarea').forEach((area,i)=>{
+   area.value=draft[Object.keys(item.file)[i]]??area.value
+  })
+ }
+ box.oninput=e=>{
+  if(!e.target.matches('textarea'))return
+  const card=e.target.closest('article')
+  const item=list.changes.find(x=>x.ticket===card.querySelector('[data-act=applyExternal]').dataset.id)
+  const draft=Object.fromEntries(Object.keys(item.file).map((key,i)=>[key,card.querySelector('[data-edit="'+i+'"]').value]))
+  mergeDrafts.set(draftKey(link,item),draft)
+ }
  box.onchange=e=>{
   if(e.target.tagName==='SELECT')for(const label of e.target.closest('article').querySelectorAll('label'))label.hidden=e.target.value!=='edit'
  }
 }
+async function previewTake(ticket){
+ const link=diskLink(),item=reviewed?.changes.find(x=>x.ticket===ticket&&x.kind==='take')
+ if(!item||reviewed.id!==link.id)throw Error('Review again.')
+ const blob=await (await api('projects/'+link.id+'/external/'+ticket)).blob()
+ if(!RASTER.has(blob.type)||await digest(blob)!==item.digest)throw Error('Image changed. Review again.')
+ const img=document.createElement('img')
+ img.alt='Incoming take'
+ img.style.maxWidth='100%'
+ img.src=URL.createObjectURL(blob)
+ try{await img.decode()}finally{URL.revokeObjectURL(img.src)}
+ $('#externalReview [data-id="'+ticket+'"][data-act=previewTake]').replaceWith(img)
+}
 async function applyExternal(ticket){
+ if(pendingDisk(p))throw Error('Resolve the pending disk save first.')
  const link=diskLink(),item=reviewed?.changes.find(x=>x.ticket===ticket)
  const card=$('#externalReview [data-id="'+ticket+'"]')?.closest('article')
  if(!item||!card||reviewed.rev!==p.rev||reviewed.key!==p.key||link.id!==reviewed.id||link.revision!==reviewed.revision)
@@ -202,9 +240,15 @@ async function applyExternal(ticket){
    const pack=await exported(true,q,true,media)
    if(!pack.verification.ok)throw Error(pack.verification.integrity)
    saved=await publish(link,pack,ticket,media)
-   await save(q,media)
+   localStorage.setItem(pendingKey(q),JSON.stringify({id:saved.id,revision:saved.revision,external:true}))
+   try{await save(q,media)}catch{
+    draw()
+    throw Error('Disk revision saved. Browser changes kept. Reopen the published copy separately.')
+   }
   }
   linkDisk({id:saved.id,revision:saved.revision})
+  localStorage.removeItem(pendingKey(q))
+  if(saved.resolved)mergeDrafts.delete(draftKey(link,item))
   draw()
   toast(saved.resolved?'Resolution saved':'Disk saved. File changed again. Review it.')
  }finally{await scanChanges(true)}
@@ -1011,9 +1055,11 @@ function draw(){
    <div class=row>${btn('diskSave',link?'Save revision':'Save to disk','','primary')}${link?btn('diskFork','Save as new project'):''}</div>
    ${btn('providers','Provider settings')}
    <p>Disk saves upload each new image once and keep it as a separate file. No provider requests are made.</p></section>`
+  const pending=pendingDisk(p)
+  if(pending)html+=`<section><h2>Published disk copy</h2><p>${pending.external?'Browser changes kept separately.':'Verification pending in Library.'} ${esc(pending.id)}</p>${btn('diskOpen','Reopen published copy',pending.id)}</section>`
   if(link)html+=`<section><h2>Production directory</h2>
    <p>Install assistant instructions and the bundled skill in this disk project. Update skill replaces the bundled files.</p>
-   <div class=row>${btn('bundle','Production directory')}${btn('bundle','Update skill')}</div><p id=bundleResult></p>
+   <div class=row>${btn('bundle','Production directory')}${btn('updateSkill','Update skill')}</div><p id=bundleResult></p>
    <h2>External changes</h2>${btn('scanChanges','Check for changes')}<div id=externalReview></div></section>
    <section><h2>Disk storage</h2><p>Revisions and image files kept for this project on the server.</p>${btn('diskStorage','Check disk storage')}<div id=diskStorage></div></section>`
  }
@@ -1776,7 +1822,8 @@ async function act(action,id,blob){
  if(action==='compare'){compare(p.frames[idx],photo);return}
  if(action==='migration')return migrationList()
  if(action==='previewMove'||action==='moveSelected')return migrateSelection(action==='moveSelected')
- if(action==='scanChanges')return scanChanges()
+ if(action==='scanChanges')return scanChanges(false,true)
+ if(action==='previewTake')return previewTake(id)
  if(action==='reviewExternal'){
   if(view!=='Settings'){
    if(dirty&&!confirm('Discard unsaved changes?'))return
@@ -1787,8 +1834,8 @@ async function act(action,id,blob){
   return
  }
  if(action==='applyExternal')return applyExternal(id)
- if(action==='bundle'){
-  const result=await (await api('projects/'+diskLink().id+'/bundle','POST')).json()
+ if(action==='bundle'||action==='updateSkill'){
+  const result=await (await api('projects/'+diskLink().id+'/bundle'+(action==='updateSkill'?'?update=true':''),'POST')).json()
   $('#bundleResult').textContent='Skill '+(result.previous?result.previous+' → ':'')+result.version+' · '+result.directory
   return
  }

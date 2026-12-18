@@ -12,8 +12,9 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -39,12 +40,44 @@ def sha(content):
     return hashlib.sha256(content).hexdigest()
 
 
+@contextmanager
+def directory_fd(path):
+    """Pin every component, starting at the filesystem root (private homes are resolved)."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for name in path.absolute().parts[1:]:
+            if name == "..":
+                raise ValueError("Unsafe path")
+            child = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def regular(path):
+    with directory_fd(path.parent) as parent:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("Expected a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                yield stream
+        finally:
+            os.close(fd)
+
+
 def file_digest(path):
     try:
-        with open(path, "rb") as stream:
+        with regular(path) as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
     except FileNotFoundError:
         return None
+    except OSError:
+        return "unsafe"
 
 
 def sniff(content):
@@ -371,6 +404,8 @@ class Disk:
             db.execute("CREATE TABLE IF NOT EXISTS project_keys(project TEXT, key TEXT, PRIMARY KEY(project, key))")
             db.execute("""CREATE TABLE IF NOT EXISTS media_verified(
                 project TEXT, digest TEXT, size INTEGER, mtime INTEGER, PRIMARY KEY(project, digest))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS integrity_cache(
+                project TEXT, path TEXT, stamp TEXT, digest TEXT, original TEXT, PRIMARY KEY(project,path))""")
             db.execute("""CREATE TABLE IF NOT EXISTS projection_text(
                 project TEXT, path TEXT, digest TEXT, content BLOB, PRIMARY KEY(project, path))""")
             db.execute("""CREATE TABLE IF NOT EXISTS projection_files(
@@ -612,6 +647,9 @@ class Disk:
                 target, want = root / path, sha(content)
                 current = file_digest(target)
                 if path in base and current != base[path]:
+                    if want == base[path] and (path.endswith("/scene.json") or path.startswith("references/")):
+                        changes.append(("INSERT OR REPLACE INTO projection_text VALUES (?,?,?,?)",
+                                        (str(key), path, want, content)))
                     conflict(path, "edited" if current else "deleted", current)
                 elif path not in base and current is not None and current != want:
                     conflict(path, "unknown", current)
@@ -718,8 +756,9 @@ class Disk:
                 if digest in scanned or not HEX.match(digest):
                     continue
                 try:
-                    found = json.loads(path.read_bytes()).get("key")
-                except (ValueError, AttributeError):
+                    with regular(path) as stream:
+                        found = json.loads(stream.read()).get("key")
+                except (ValueError, AttributeError, OSError):
                     found = None
                 if isinstance(found, str) and found:
                     db.execute("INSERT OR IGNORE INTO project_keys VALUES (?,?)", (str(key), found))

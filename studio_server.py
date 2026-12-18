@@ -200,7 +200,11 @@ class Projects:
         with closing(self.connect()) as db:
             rev, digest = self.current(db, key)
         path = self.folder(key) / "revisions" / digest / "project.json"
-        content = path.read_bytes() if path.is_file() else None
+        try:
+            with external.regular(path) as stream:
+                content = stream.read(LIMIT + 1)
+        except OSError:
+            content = None
         if content is None or hashlib.sha256(content).hexdigest() != digest:
             raise HTTPException(409, "Disk revision missing or modified. Save a separate copy.")
         return rev, content
@@ -268,6 +272,8 @@ class Projects:
                     with db:
                         self.disk.release(db, token)
                     raise
+            if guard:
+                return result
             try:
                 self.disk.project(key)
             except Exception:
@@ -374,12 +380,12 @@ def create_app(home, token, port):
         return Response(content, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/projects/{key}/external")
-    def external_changes(key: UUID):
-        return external.review(store, key)
+    def external_changes(key: UUID, full: bool = False):
+        return external.review(store, key, full=full)
 
     @app.post("/api/projects/{key}/bundle")
-    def bundle(key: UUID):
-        return external.bundle(store, key)
+    def bundle(key: UUID, update: bool = False):
+        return external.bundle(store, key, update)
 
     @app.get("/api/projects/{key}/external/{ticket}")
     def incoming(key: UUID, ticket: str):
