@@ -1030,7 +1030,7 @@ function draw(){
  if(view==='Assets'&&assetTab==='Reference images')html+=batchTools('references')+ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
- if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc)
+ if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance)
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
  if(view==='Settings'&&!server)html+='<p>For provider settings, start studio_server.py and open its private link.</p>'
@@ -1718,6 +1718,18 @@ async function chatAction(action,id){
   return
  }
  const frames=assistant.scope(p)
+ if(action==='chatCheck'){
+  if(!frames.length)throw Error('Select frames to check.')
+  const jobs=await (await api('jobs?project='+encodeURIComponent(project.key))).json()
+  const now=assistant.scope(project)
+  if(!box.isConnected||project!==p||frames.length!==now.length||frames.some((f,i)=>f!==now[i]))return
+  const report=assistant.diagnostics(frames,jobs,problems)
+  $('#chatChecks').innerHTML=report.map(r=>`<article><strong>${esc(r.id)}</strong>
+   <p>${esc(r.issues.join(' · ')||'No frame issues detected')}</p>
+   ${r.jobs.map(j=>`<p>${esc(j)}</p>`).join('')}</article>`).join('')+
+   (report.some(r=>r.jobs.length)?'<p>Check existing jobs in Queue before retrying. No jobs submitted.</p>':'')
+  return
+ }
  if(action==='chatFind'){
   const asset=p.assets[$('#chatAsset').value]
   if(!asset)throw Error('Choose a reference.')
@@ -1728,10 +1740,16 @@ async function chatAction(action,id){
  const message=$('#chatText').value.trim(),mode=$('#chatMode').value
  if(action==='chatSend'&&(!frames.length||!message))throw Error('Select frames and enter a request.')
  if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')
+ const fields=mode==='Agent'?[...box.querySelectorAll('[data-field]:checked')].map(x=>x.value):[]
+ if(action==='chatSend'&&mode==='Agent'&&!fields.length)throw Error('Choose which fields Agent may edit.')
+ const selection={settings:settings.revision,skill:box.querySelector('#chatSkill:checked')?.value||'',
+  missing:$('#chatMissing').checked,ids:frames.map(f=>f.id),fields}
+ const localRevision=project.rev
  const before=await api('projects/'+link.id)
  if(Number(before.headers.get('X-Studio-Revision'))!==link.revision||
     compareMap(await manifest(project),(await prepare(await before.json(),null)).parsed).length)
   throw Error('Save your edits to disk or reopen the latest disk copy first.')
+ if(!box.isConnected||p!==project||p.rev!==localRevision||dirty)throw Error('Project changed. Try again.')
  const run=uid(),status=$('#chatStatus')
  let timer
  try{
@@ -1740,7 +1758,7 @@ async function chatAction(action,id){
    status.innerHTML='Working… '+btn('chatStop','Stop',run)
    timer=setInterval(()=>box.refresh().catch(()=>{}),1500)
    result=await api(path,'POST',json({run,thread,mode,message,revision:link.revision,
-    settings:settings.revision,missing:$('#chatMissing').checked,ids:frames.map(f=>f.id)}))
+    ...selection}))
    if($('#chatText')?.value.trim()===message)$('#chatText').value=''
   }else if(action==='chatApply'){
    const indices=[...box.querySelectorAll('[data-turn="'+id+'"] [data-accept]:checked')].map(x=>+x.value)
@@ -1756,7 +1774,8 @@ async function chatAction(action,id){
     if(Number(response.headers.get('X-Studio-Revision'))!==saved.revision)throw Error()
     const {q,media,parsed}=await prepare(await response.json(),null)
     if(compareMap(parsed,await manifest(q)).length)throw Error()
-    q.key=project.key;q.rev=project.rev
+    if(p!==project||p.rev!==localRevision||dirty)throw Error()
+    q.key=project.key;q.rev=localRevision
     await save(q,media)
     linkDisk(saved,q)
     localStorage.removeItem(pendingKey(q))

@@ -4,9 +4,11 @@
 
 ## Assistant
 
-After [setup](README.md#project-assistant), save your latest changes to disk. Open **More → Assistant**. Frame scope starts on the current frame. Select individual frames or All frames and optionally restrict the selection to frames without masters. Reference use searches bindings locally.
+After [setup](README.md#project-assistant), save your latest changes to disk. Open **More → Assistant**. Frame scope starts on the current frame. Select individual frames or All frames and optionally restrict the selection to frames without masters. For indexed manuscripts, Select by chapter replaces the checked frames. Select frames that span chapters manually. Reference use searches bindings locally. Check production locally lists frame issues and related active, failed or uncertain image jobs from recent Queue history. It makes no provider calls. Check Queue before retrying.
 
-Use **Ask** for answers without edits. **Review** shows suggestions so you can choose which to save. **Agent** immediately saves eligible changes to prompts, notes and shot briefs in the selected frames. Locked or approved frames are protected. Undo creates another revision and refuses to overwrite later changes to the same fields.
+Use **Ask** for answers without edits. **Review** shows suggestions so you can choose which to save. In **Agent**, tick the fields you want to allow. Send immediately saves eligible changes to prompts, notes and shot briefs in the selected frames. Locked or approved frames are protected. Undo creates another revision and refuses to overwrite later changes to the same fields.
+
+Tick **Include Illustrator** to send the bundled binding, expression and prompt writing rules. The conversation shows the version used.
 
 **Send** can make up to four text calls to the configured analysis provider. It shares the request, selected frame text, source evidence, bindings and matching conversation history. No images are sent. Stop cannot retract a submitted call. Refresh to check progress after reconnecting.
 

@@ -1,6 +1,6 @@
 # Phase 10 · Project assistant
 
-**Implementation branch, in progress.** The disk project assistant supports text conversations, frame selection, local reference lookup, Ask, selective Review, Agent edits and undo. Edits cover prompts, notes and shot brief fields. Visual inspection, chapter selection, storyboard and reference changes, skill discovery, generation, production diagnostics and full job recovery remain planned.
+**Implementation branch, in progress.** The disk project assistant supports text conversations, frame selection, local reference lookup, Ask, selective Review, Agent edits and undo. Edits cover prompts, notes and shot brief fields. Chapter shortcuts select whole frames. Split frames share only their exact manuscript excerpt. Agent writes require explicit field selection. Local diagnostics list frame issues and related image jobs. Stop retains reported usage and can block a pending Agent save. The bundled Illustrator rules are opt-in and versioned per turn. Visual inspection, storyboard and reference changes, a broader skill catalog, generation, assisted repairs and full job recovery remain planned.
 
  Deliver one implementation PR after [Phase 9](PHASE-9.md). Track delivery in the [integration roadmap](INTEGRATION-PLAN.md#10-project-assistant).
 

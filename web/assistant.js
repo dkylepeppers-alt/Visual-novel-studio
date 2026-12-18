@@ -1,6 +1,21 @@
 // Transcripts live on the local server. Keep only the current selection in this tab.
 const current = new Map()
-export function panel(p, index, link, settings, btn, esc){
+export function chapterFrames(p,ids){
+ const selected=new Set(ids)
+ const chapters=p.structure.chapters,passages=p.structure.passages
+ const first=new Map(passages.map(x=>[x.id,x.first]))
+ const ranges=chapters.map((c,i)=>[first.get(c.first),first.get(chapters[i+1]?.first)??Infinity,c.id])
+ return p.frames.map(({source_lines:[a,b]})=>ranges.some(([lo,hi,id])=>selected.has(id)&&a>=lo&&b<hi))
+}
+export function diagnostics(frames,jobs,problems){
+ return frames.map(f=>{
+  const assets=new Set(f.inputs.map(x=>x.asset).filter(Boolean))
+  const related=jobs.filter(j=>['failed','unknown','interrupted','recoverable','running','queued','paused'].includes(j.state)&&
+   ((j.task==='scenes'&&j.target===f.id)||(j.task==='references'&&assets.has(j.target))))
+  return {id:f.id,issues:problems(f),jobs:related.map(j=>[j.task,j.target,j.state,j.id].join(' · '))}
+ })
+}
+export function panel(p, index, link, settings, btn, esc, skill){
  if(!settings)return '<p>Open the local server link to use Assistant.</p>'
  if(!link)return '<p>Save this project to disk first.</p>'+btn('go','Settings','Settings')
  const profile=settings.defaults.analysis
@@ -10,16 +25,23 @@ export function panel(p, index, link, settings, btn, esc){
  <div class=row>${btn('chatNew','New conversation')}${btn('chatDelete','Delete conversation')}</div>
  <div id=chatLog></div>
  <label>Mode<select id=chatMode><option>Ask</option><option>Review</option><option>Agent</option></select></label>
+ <fieldset id=chatFields hidden><legend>Allow Agent to edit</legend>
+ ${['prompt','notes','instant','framing','camera','lighting'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</fieldset>
  <p>Ask reads. Review previews edits. Agent saves eligible prompt, note and shot brief changes immediately. No renders.</p>
  <details><summary>Frame scope · <span id=chatCount></span></summary>
  <div class=row>${btn('chatAll','All frames')}${btn('chatNone','Clear')}</div>
+ ${p.structure?.chapters?.length?`<details><summary>Select by chapter</summary>
+ ${p.structure.chapters.map(c=>`<label><input type=checkbox data-chapter value="${esc(c.id)}"> ${esc(c.title)}</label>`).join('')}
+ <p>Changing chapters replaces frame selection. Cross-chapter frames require manual selection.</p></details>`:''}
  ${p.frames.map((f,i)=>`<label><input type=checkbox data-scope value="${i}" ${i===index?'checked':''}> ${esc(f.id)} · ${esc(f.title)}</label>`).join('')}
  </details>
  <label><input type=checkbox id=chatMissing> Only frames without masters</label>
+ ${skill?`<label><input id=chatSkill type=checkbox value="${esc(skill.digest)}"> Include Illustrator v${esc(skill.version)} rules for bindings, expressions and concise prompts</label>`:''}
  <label>Request<textarea id=chatText rows=4 maxlength=6000 placeholder="Check continuity across these frames"></textarea></label>
  <p>Send shares selected frame text, source lines, bindings and matching conversation context with the analysis profile. Up to four model calls.</p>
  <div class=row>${btn('chatSend','Send','','primary')}${btn('chatRefresh','Refresh')}</div>
  <p role=status id=chatStatus></p>
+ ${btn('chatCheck','Check production locally')}<div id=chatChecks role=status></div>
  <details><summary>Reference use · local lookup</summary>
  <label>Reference<select id=chatAsset>${p.assets.map((a,i)=>`<option value="${i}">${esc(a.label||a.id)}</option>`).join('')}</select></label>
  ${btn('chatFind','Find in selected frames')}<div id=chatMatches></div></details></section>`
@@ -39,7 +61,18 @@ export function mount(p,link,api,btn,esc){
  const count=()=>{$('#chatCount').textContent=scope(p).length+' selected'}
  count()
  box.onchange=e=>{
+  if(e.target===$('#chatMode'))$('#chatFields').hidden=e.target.value!=='Agent'
+  if(e.target?.matches('[data-chapter]')){
+   const mask=chapterFrames(p,[...box.querySelectorAll('[data-chapter]:checked')].map(x=>x.value))
+   box.querySelectorAll('[data-scope]').forEach((el,i)=>el.checked=mask[i])
+  }else if(!e.target||e.target.matches('[data-scope]')){
+   box.querySelectorAll('[data-chapter]').forEach(el=>el.checked=false)
+  }
   count()
+  if(!e.target||e.target.matches('[data-scope],[data-chapter],#chatMissing,#chatAsset')){
+   $('#chatChecks').textContent=''
+   $('#chatMatches').textContent=''
+  }
   if(e.target===thread){choose(thread.value);render()}
  }
  let rows=[]
@@ -50,7 +83,7 @@ export function mount(p,link,api,btn,esc){
    const costs=r.usage.map(x=>x.cost)
    const cost=costs.length&&costs.every(x=>x!=null)?'$'+costs.reduce((s,x)=>s+Number(x),0):'cost unknown'
    const tokens=r.usage.every(x=>x.tokens!=null)&&r.usage.length?r.usage.reduce((s,x)=>s+x.tokens,0)+' tokens':'tokens unknown'
-   return `<article data-turn="${esc(r.run)}"><small>${esc(r.mode)} · v${r.revision} · ${esc(r.state)} · ${r.usage.length} calls · ${tokens} · ${cost}</small>
+   return `<article data-turn="${esc(r.run)}"><small>${esc(r.mode)}${r.skillVersion?' · Illustrator v'+esc(r.skillVersion):''} · v${r.revision} · ${esc(r.state)} · ${r.usage.length} calls · ${tokens} · ${cost}</small>
     <p><b>${esc(r.message)}</b></p><p style="white-space:pre-wrap">${esc(r.answer||r.progress||'Working…')}</p>
     <details><summary>Scope · ${r.ids.length} frames</summary>${esc(r.ids.join(', '))}</details>
     ${(r.applied||r.edits||[]).map((x,i)=>`<section><label>${pending&&!x.blocked?`<input type=checkbox value="${i}" data-accept>`:''}

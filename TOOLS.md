@@ -4,6 +4,10 @@
 
 The local server persists conversations by disk project in SQLite. The panel retrieves the latest 50 turns. Up to four prior successful exchanges with matching scope, revision and settings supply context. Deleting a conversation leaves saved project revisions and undo records intact. Keep the database private.
 
+The server rebuilds enabled Illustrator guidance from the bundled skill and checks its digest against the browser selection. Project files cannot supply rules. History is filtered by the same rules digest.
+
+Frame evidence respects split offsets in UTF-16 units and handles LF, CRLF and CR. Invalid offsets block transmission. The server checks the analysis settings revision before each model call and rejects Agent replies that edit unselected fields. Stop retains usage reported by an in-flight call. Local production checks read the project job list without submitting or retrying jobs.
+
 The Node worker uses Pi to request selected frame details. Studio handles analysis credentials, provider calls, validation and revision writes. Usage reflects provider reports. Missing costs are unknown. Check your provider before retrying interrupted requests.
 
 ## Local manuscript structure

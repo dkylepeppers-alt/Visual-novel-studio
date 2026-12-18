@@ -41,7 +41,7 @@ The server binds to 127.0.0.1 on port 8080 by default. Changing `--port` changes
 
 ## Project assistant
 
-For the optional text assistant, install Node.js 22.19+ alongside Python in Debian. From the repository root run `npm ci --prefix assistant --ignore-scripts`. Start the local server as above and configure the analysis profile. Save to disk, then open **More → Assistant**. [Using Assistant](START-HERE.md#assistant) covers selection, edits and undo. Sending a request can incur provider charges.
+For the optional text assistant, install Node.js 22.19+ alongside Python in Debian. From the repository root run `npm ci --prefix assistant --ignore-scripts`. Start the local server as above and configure the analysis profile. Save to disk, then open **More → Assistant**. Optionally include bundled Illustrator guidance. Select chapters or individual frames, check production issues locally and restrict Agent to chosen fields. [Using Assistant](START-HERE.md#assistant) covers selection, edits and undo. Sending a request can incur provider charges.
 
 ## Provider settings
 

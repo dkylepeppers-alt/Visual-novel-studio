@@ -8,6 +8,7 @@ from uuid import uuid4
 import backend
 from backend import call
 import disk
+from studio_assistant import evidence, source_map
 
 
 def reply(edits=()):
@@ -23,6 +24,10 @@ def mock(value):
 
 
 def check():
+    source = source_map("🌙\r\nleft 🌄 door right\rnext")
+    frame = dict(id="F", inputs=[], source_lines=[2, 2], sourceStart=12, sourceEnd=16)
+    assert evidence(frame, source)["passage"] == "door"
+    assert evidence(dict(frame, source_lines=[3, 3], sourceStart=23, sourceEnd=27), source)["passage"] == "next"
     with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model:
         api = base + "/api/projects"
         saved, _ = disk.save(api, disk.project(), disk.blobs())
@@ -33,12 +38,16 @@ def check():
         def ask(mode, value, status=200, revision=1, ids=None):
             run = str(uuid4())
             data = dict(run=run, thread=thread, mode=mode, message="Check the door", ids=ids or ["F002"],
-                        revision=revision, settings=0)
+                        revision=revision, settings=0, fields=["prompt", "lighting"] if mode=="Agent" else [])
             model.side_effect = [mock(v) for v in value]
             call(url, json.dumps(data).encode(), status)
             return url + "/" + run
 
         before = call(project)
+        invalid = dict(run=str(uuid4()), thread=thread, mode="Ask", message="Check rules",
+                       ids=["F002"], revision=1, settings=0, skill="0"*64)
+        call(url, json.dumps(invalid).encode(), 409)
+        assert not model.called
         ask("Ask", [dict(inspect=["F002"]), reply()])
         assert model.call_count == 2
         assert "F001" not in model.call_args.args[1].text
@@ -48,6 +57,17 @@ def check():
         ask("Agent", [reply([edit(target="F001")])], ids=["F001"])
         assert "Checked F002" not in model.call_args.args[1].text
         assert json.loads(call(url))[0]["edits"][0]["blocked"] == "Approved"
+        ask("Agent", [reply([edit("notes", "unauthorized")])], 422)
+        def stop_during_call(*args, **kwargs):
+            run = json.loads(call(url))[0]["run"]
+            call(url + "/" + run + "/stop", b"")
+            return mock(reply([edit()]))
+        model.side_effect = stop_during_call
+        payload = dict(run=str(uuid4()), thread=thread, mode="Agent", fields=["prompt"],
+                       ids=["F002"], revision=1, settings=0, message="Change prompt")
+        call(url, json.dumps(payload).encode(), 409)
+        stopped = json.loads(call(url))[0]
+        assert stopped["state"] == "Stopped" and stopped["usage"][0]["cost"] == "0.01"
         preview = ask("Review", [reply([edit(), edit("notes", "skip this")])])
         stale = ask("Review", [reply([edit()])])
         assert call(project) == before
@@ -93,13 +113,33 @@ def browser():
         click("Save to disk")
         expect(page.locator("[data-act=diskSave]")).to_have_text("Save revision")
         more("Assistant")
+        assert page.evaluate("""async () => {
+          const {chapterFrames}=await import('/assistant.js')
+          const structure={chapters:[{id:'A',first:'one'},{id:'B',first:'two'}],
+            passages:[{id:'one',first:1},{id:'two',first:4}]}
+          const frames=[[1,3],[3,4],[4,6]].map(source_lines=>({source_lines}))
+          return chapterFrames({structure,frames},['B'])
+        }""") == [False, False, True]
+        click("Check production locally")
+        expect(page.locator("#chatChecks")).to_contain_text("Missing master")
+        expect(page.locator("#chatChecks")).not_to_contain_text("F02")
+        assert not model.called
+        assert page.evaluate("""async () => {
+          const {diagnostics}=await import('/assistant.js')
+          const frames=[{id:'F01',inputs:[{asset:'A'}]}]
+          const jobs=['A','B'].map(target=>({task:'references',target,state:'unknown',id:'job'}))
+          return diagnostics(frames,jobs,()=>[])[0].jobs
+        }""") == ["references · A · unknown · job"]
         page.locator("#chatMode").select_option("Review")
+        page.locator("#chatSkill").check()
         page.locator("#chatText").fill("Revise this prompt")
         model.return_value = mock(reply([edit(target="F01")]))
         click("Send")
         card = page.locator("#chatLog article").last
         try:
             expect(card).to_contain_text("A blue door")
+            expect(card).to_contain_text("Illustrator v")
+            assert "binding_order" in model.call_args.args[1].text
             for width in (320, 360, 390, 412, 1080):
                 page.set_viewport_size({"width": width, "height": 800})
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
@@ -109,11 +149,13 @@ def browser():
             click("Undo edits")
             expect(card).to_contain_text("undone")
             page.locator("#chatMode").select_option("Agent")
+            page.locator('[data-field][value=notes]').check()
             page.locator("#chatText").fill("Update notes")
             model.return_value = mock(reply([edit("notes", "<b>note</b>", "F01")]))
             click("Send")
             expect(card).to_contain_text("<b>note</b>")
             expect(card).to_contain_text("Undo edits")
+            assert "binding_order" not in model.call_args.args[1].text
             assert not errors, errors
         except Exception:
             print(page.locator("main").inner_text()[-800:], page.locator("output").inner_text(), errors)
