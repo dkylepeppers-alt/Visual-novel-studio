@@ -96,7 +96,11 @@ def references(project, frame, minimum=0):
         else:
             asset, name = assets.get(item['asset']), item['asset']
             require(asset, 'Unknown reference '+item['asset'])
-        m = RASTER.fullmatch(asset.get('src') or '')
+        src = asset.get('src')
+        if not src and asset.get('sha256'):
+            src = next((x['src'] for x in embedded_images(project)
+                        if x.get('sha256') == asset['sha256'] and x.get('src')), None)
+        m = RASTER.fullmatch(src or '')
         require(m, 'Reference '+name+' needs an embedded PNG, JPEG or WebP image')
         raw = base64.b64decode(m[2], validate=True)
         h = sha256(raw).hexdigest()

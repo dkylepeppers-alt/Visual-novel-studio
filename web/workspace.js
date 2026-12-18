@@ -15,7 +15,7 @@ export function navigation(view){
 }
 export function tools(view,button){
  return ['Queue','History','Diagnostics','Settings'].map(v=>button('go',v,v,v===view?'primary':'')).join('')+
-  button('export','Export project')
+  button('export','Export project')+button('readingCopy','Export reading copy')
 }
 
 const dialog=document.querySelector('#preview')

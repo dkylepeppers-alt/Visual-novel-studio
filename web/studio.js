@@ -1,3 +1,5 @@
+import * as reading from './reader.js'
+import {compare as compareMap,manifest,portable,report} from './integrity.js'
 import * as engine from './analysis.js'
 import {combine,normalizeLines,readSources,revise,structure} from './manuscript.js'
 import * as production from './production.js'
@@ -68,7 +70,7 @@ async function api(path,method='GET',body){
 async function diskSave(fork){
  const link=!fork&&diskLink()
  const key=link?link.id:uid()
- const {blob,media}=await exported(true)
+ const {blob,media,verification}=await exported(true)
  if(blob.size>server.limit)throw Error('Over the disk snapshot limit. Use Export project.')
  let token=''
  if(media.size){
@@ -89,6 +91,7 @@ async function diskSave(fork){
  const saved=await response.json()
  linkDisk(saved)
  draw()
+ showReport('Check export',verification)
  toast('Saved to disk · revision '+saved.revision)
 }
 // Download images a disk revision references and this device lacks. The project is already open.
@@ -99,7 +102,10 @@ async function diskMedia(id,key){
  const required=new Set(listed.filter(x=>!linked(x)).map(x=>x.sha256))
  const store=()=>db.transaction('media').objectStore('media')
  const absent=[]
- for(const sha256 of need)if(!await request(store().get(sha256)))absent.push(sha256)
+ for(const sha256 of need){
+  const rec=await request(store().get(sha256))
+  if(!rec||await digest(rec.blob)!==sha256)absent.push(sha256)
+ }
  let failed=0
  for(const sha256 of absent){
   try{
@@ -116,6 +122,12 @@ async function diskMedia(id,key){
     for(const [id,value] of kept)if($(id)&&value!=null)$(id).value=value
    }
   }catch{if(required.has(sha256))failed++}
+ }
+ if(restoreReport?.key===key){
+  const result=restoreReport.result
+  if(failed){result.ok=false;result.integrity=failed+' disk images unavailable'}
+  else result.integrity=restoreReport.integrity
+  showRestoreReport()
  }
  if(failed)toast(failed+' image'+(failed===1?'':'s')+' could not be downloaded. Check Disk storage.')
 }
@@ -154,14 +166,15 @@ function decode(b64){
  return out
 }
 // Retired frames keep their media for undo and restore.
-const allFrames=q=>[...q.frames,...(q.storyboard?.retired||[]).map(r=>r.frame)]
+const allFrames=q=>[...q.frames,...(q.storyboard?.retired||[]).map(r=>r.frame),
+ ...(q.storyboard?.undo||[]).flatMap(u=>u.kind==='structure'?[...u.before,...u.after]:[])]
 function images(q){
  // The asset itself is the current master. Extra takes and an unsynced master are stored beside it.
  const out=[]
  for(const a of q.assets||[]){
   out.push(a)
   if(!a||typeof a!=='object')continue
-  const extra=x=>x&&typeof x==='object'&&x!==a&&(!x.sha256||x.sha256!==a.sha256)
+  const extra=x=>x&&typeof x==='object'&&x!==a
   if(extra(a.master))out.push(a.master)
   for(const t of a.takes||[])if(extra(t?.image))out.push(t.image)
  }
@@ -174,7 +187,10 @@ async function extract(q){
   const m=typeof x.src==='string'&&x.src.match(DATA)
   if(!m)continue
   const blob=new Blob([decode(m[2])],{type:m[1]}),sha256=await digest(blob)
-  if(x.sha256&&x.sha256!==sha256)throw Error('Image hash mismatch')
+  if(x.sha256&&x.sha256!==sha256)throw Error('Image hash mismatch · '+x.sha256)
+  // CLI asset-map.csv rows carry decimal byte counts as text.
+  const bytes=typeof x.bytes==='string'&&/^[0-9]+$/.test(x.bytes)?Number(x.bytes):x.bytes
+  if(bytes!=null&&bytes!==blob.size||x.type&&x.type!==blob.type)throw Error('Image size or type mismatch · '+sha256)
   Object.assign(x,{sha256,bytes:blob.size,type:m[1]});delete x.src
   media.set(sha256,{sha256,blob})
  }
@@ -328,30 +344,12 @@ function problems(f){
  }
  return out
 }
-function prose(chars,start,end){
- // A frame may split a sentence immediately before a literal Markdown marker.
- const atLineStart=start===0||chars[start-1]==='\n'
- return chars.slice(start,end).join('').split('\n').map((line,i)=>{
-  if(i===0&&!atLineStart)return esc(line)
-  const match=line.match(heading)
-  return match?'<strong>'+esc(match[1])+'</strong>':esc(line)
- }).join('\n')
-}
 function reader(frames=p.frames,marks=null){
- const lines=normalizeLines(p.manuscript).split('\n'),chars=Array.from(normalizeLines(p.manuscript))
- const starts=[0]
- for(const line of lines)starts.push(starts.at(-1)+Array.from(line).length+1)
- let offset=0,html=''
- for(const f of frames){
-  const [line,col]=f.insert_after||[f.source_lines[1],null]
-  const prefix=p.numbered?(lines[line-1]?.match(/^\s*\d+\s*\|/)?.[0]||''):''
-  const pos=(starts[line-1]??chars.length)+(col==null?Array.from(lines[line-1]||'').length:col+prefix.length)
-  const end=Math.max(offset,Math.min(pos,chars.length))
-  const art=marks?.has(f.id)?`<span class=planmark>▲ ${esc(f.id)} · ${esc(planner.KIND[marks.get(f.id)])} · ${esc(f.title)}</span>`:f.master?photo(f.master,f.title):''
-  html+='<span class=prose>'+prose(chars,offset,end)+'</span><span class=anchor></span>'+art
-  offset=end
- }
- return '<div class=reader>'+html+'<span class=prose>'+prose(chars,offset)+'</span></div>'
+ return reading.render(p,frames,(f,i)=>{
+  if(marks?.has(f.id))return `<span class=planmark>▲ ${esc(f.id)} · ${esc(planner.KIND[marks.get(f.id)])} · ${esc(f.title)}</span>`
+  if(marks)return f.master?photo(f.master,f.title):''
+  return reading.illustration(f,i,photo)
+ },!marks)
 }
 // Keep the last loaded settings if a reload fails, so generation controls stay usable.
 async function refreshSettings(){
@@ -868,7 +866,7 @@ function draw(){
  <span>Open a Studio backup or frame list as a new copy. Export from Settings before clearing browser data. For a disk snapshot, select its project.json together with every file in the project's media folder.</span></div>
  ${server?`<details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
  <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
- if(view==='Reader')html+=reader()
+ if(view==='Reader')html=`<h1 class=readingTitle>${esc(p.title)}</h1>`+reading.options(p)+reader()
  if(view==='Storyboard')html+=structPanel()+'<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div>
   <div class=row>${btn('structMove','Move anchor',x.id)}${btn('structSplit','Split frame',x.id)}${i<p.frames.length-1?btn('structMerge','Merge with next',x.id):''}${SC.structuralBlock(x).length?btn('frameUnlock','Unlock',x.id):btn('frameLock','Lock',x.id)}</div></article>`)).join('')+'</div>'
  if(['Scenes','History'].includes(view)){
@@ -900,6 +898,8 @@ function draw(){
   if(link)html+=`<section><h2>Disk storage</h2><p>Revisions and image files kept for this project on the server.</p>${btn('diskStorage','Check disk storage')}<div id=diskStorage></div></section>`
  }
  $('main').innerHTML=html
+ if(view==='Reader')reading.connect(p,photo)
+ showRestoreReport()
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
  restoreReferenceForms(keptForms)
  if($("#passage"))excerpt()
@@ -925,15 +925,19 @@ function dataURL(blob){
  return new Promise((ok,fail)=>{reader.onload=()=>ok(reader.result);reader.onerror=()=>fail(reader.error);reader.readAsDataURL(blob)})
 }
 async function exported(disk=false){
- // Embed each stored image once. Assets always carry their bytes; repeated frame images refer by SHA-256.
+ // Embed each stored digest once, including retired frames and structural undo history.
  // A disk revision lists raster images by digest only. Their bytes go to media files. SVG stays embedded.
- const q=structuredClone(p),nonce=uid().replaceAll('-',''),seen=new Set(),parts=[],cache=new Map(),media=new Map()
- const mark=(x,always)=>{
+ const saved=await request(db.transaction('projects').objectStore('projects').get(p.key))
+ if(!saved||saved.rev!==p.rev)throw Error('Changed in another tab. Reopen this project before exporting.')
+ const q=portable(saved,disk),nonce=uid().replaceAll('-',''),seen=new Set(),parts=[],cache=new Map(),media=new Map()
+ const expected=await manifest(saved)
+ q.verification=expected
+ const mark=x=>{
   if(disk&&x?.sha256&&RASTER.has(x.type)){delete x.src;if(!linked(x)||urls.get(x.sha256))media.set(x.sha256,x.bytes);return}
-  if(x?.sha256&&urls.get(x.sha256)&&(always||!seen.has(x.sha256))){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}
+  if(x?.sha256&&urls.get(x.sha256)&&!seen.has(x.sha256)){x.src='__vns_'+nonce+'_'+x.sha256+'__';seen.add(x.sha256)}
  }
  q.assets.forEach(a=>{
-  mark(a,true)
+  mark(a)
   if(a.master)mark(a.master={...a.master})
   ;(a.takes||[]).forEach(t=>{if(t?.image)mark(t.image={...t.image})})
  })
@@ -949,24 +953,39 @@ async function exported(disk=false){
  for(const m of json.matchAll(new RegExp('__vns_'+nonce+'_([0-9a-f]{64})__','g'))){
   if(!cache.has(m[1])){
    const rec=await request(db.transaction('media').objectStore('media').get(m[1]))
+   if(!rec||await digest(rec.blob)!==m[1])throw Error('Stored image hash mismatch · '+m[1])
    cache.set(m[1],new Blob([await dataURL(rec.blob)]))
   }
   parts.push(json.slice(last,m.index),cache.get(m[1]));last=m.index+m[0].length
  }
  parts.push(json.slice(last))
  const blob=new Blob(parts,{type:'application/json'})
- return disk?{blob,media}:blob
+ // Portable exports must stand alone. Disk snapshots can resolve the reserved local files.
+ let verification
+ try{
+  const serialized=JSON.parse(await blob.text())
+  const restored=await prepare(serialized,[],!disk)
+  verification=report(expected,restored.parsed,await manifest(restored.q))
+  if(!serialized.verification||compareMap(serialized.verification,expected).length){
+   verification.ok=false
+   verification.source+=' · Missing or changed verification map'
+  }
+ }catch(e){verification={ok:false,source:'Could not restore this export',integrity:e.message}}
+ if(disk)return {blob,media,verification}
+ showReport('Check export',verification)
+ return blob
 }
 // A standalone disk snapshot lists raster images by digest. Take their bytes from the matching media files.
 // Only names that are digests count. Check size, type and hash, and report every problem before importing.
-async function companion(q,files,media){
+async function companion(q,files,media,isolated){
  const have=new Set(media.map(m=>m.sha256)),local=sha256=>request(db.transaction('media').objectStore('media').get(sha256))
  const records=new Map()
  // Drive-linked images are accounted for by their link. Every other listed image must arrive with the file.
  for(const x of images(q))if(x.sha256&&!x.src&&!linked(x)&&!have.has(x.sha256))records.set(x.sha256,x)
  const missing=[],corrupt=[],found=[]
  for(const [sha256,x] of records){
-  if(await local(sha256))continue
+  const rec=!isolated&&await local(sha256)
+  if(rec&&await digest(rec.blob)===sha256)continue
   const f=files.find(f=>f.name===sha256)
   if(!f){missing.push(sha256);continue}
   const head=new Uint8Array(await f.slice(0,12).arrayBuffer()),ascii=String.fromCharCode(...head)
@@ -977,16 +996,44 @@ async function companion(q,files,media){
  if(missing.length||corrupt.length)throw Error(`Nothing imported. ${missing.length} image file${missing.length===1?' is':'s are'} missing and ${corrupt.length} ${corrupt.length===1?'is':'are'} damaged. Select project.json with every file in its media folder.`)
  return found
 }
-async function install(q,files=[]){
- if(Array.isArray(q))q={format:'vns/1',title:'Imported manifest',manuscript:'',assets:[],frames:q,queue:[],provider:'SpicyAPI'}
+let restoreReport=null
+function showRestoreReport(){
+ if(p&&view==='Storyboard'&&restoreReport?.key===p.key&&p.rev===restoreReport.rev)showReport('Restore project',restoreReport.result)
+}
+function showReport(title,result){
+ $('#transferReport')?.remove()
+ const box=document.createElement('aside')
+ box.id='transferReport'
+ box.setAttribute('role','status')
+ box.className=result.ok?'verified':'mismatch'
+ const bold=document.createElement('b')
+ bold.textContent=title
+ box.append(bold,document.createElement('br'),result.source,document.createElement('br'),result.integrity)
+ $('main').prepend(box)
+ if(title==='Check export')box.scrollIntoView({block:'start'})
+}
+async function prepare(input,files,isolated=false){
+ const q=portable(input)
+ if(!Array.isArray(q.frames)||!Array.isArray(q.assets))throw Error('Expected a Studio project')
+ const media=await extract(q)
+ const parsed=await manifest(q)
  check(q)
  q.structure=await structure(q.manuscript,q.structure)
- const media=await extract(q)
- // A disk copy downloads its images after opening. Any other restore must be complete first.
- if(files)media.push(...await companion(q,files,media))
+ if(files)media.push(...await companion(q,files,media,isolated))
+ return {q,media,parsed}
+}
+async function install(input,files=[],verify=false){
+ if(Array.isArray(input))input={format:'vns/1',title:'Imported manifest',manuscript:'',assets:[],frames:input,queue:[],provider:'SpicyAPI'}
+ const {q,media,parsed}=await prepare(input,files)
  q.key=uid();q.rev=0
  try{localStorage.setItem('vns-local-'+q.key,'1')}catch{/* Unknown history requires a server hold. */}
  await save(q,media);view='Storyboard';idx=0
+ if(verify){
+  const stored=await request(db.transaction('projects').objectStore('projects').get(q.key))
+  const result=report(input.verification,parsed,await manifest(stored))
+  restoreReport={key:q.key,rev:q.rev,result,integrity:result.integrity}
+  if(!files)result.integrity='Checking disk images…'
+ }
  Object.assign(sub,{Story:'Manuscript',Assets:null});recordFilter='all';focus=null
 }
 const heading=/^\uFEFF? {0,3}#{1,6}[ \t]+(.+?)\s*$/
@@ -1657,9 +1704,17 @@ async function act(action,id,blob){
   return
  }
  if(action==='copy'){await navigator.clipboard.writeText($('#prompt').value);toast('Copied');return}
- if(action==='export'){
+ if(action==='export'||action==='readingCopy'){
   const link=document.createElement('a')
-  link.href=URL.createObjectURL(await exported());link.download='project.studio.json';link.click()
+  const copy=action==='readingCopy'
+  const file=copy?await reading.readingCopy(p,async image=>{
+   if(!image.sha256)return null
+   const rec=await request(db.transaction('media').objectStore('media').get(image.sha256))
+   if(!rec)return null
+   if(await digest(rec.blob)!==image.sha256)throw Error('Stored image hash mismatch')
+   return dataURL(rec.blob)
+  }):await exported()
+  link.href=URL.createObjectURL(file);link.download=copy?'reading-copy.html':'project.studio.json';link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);return
  }
  if(p&&await planAction(action,id))return
@@ -1738,7 +1793,7 @@ async function act(action,id,blob){
   if(action==='demo')await install(await (await fetch('./example.json')).json())
   if(action==='diskOpen'){
    const response=await api('projects/'+id)
-   await install(await response.json(),null)
+   await install(await response.json(),null,true)
    linkDisk({id,revision:Number(response.headers.get('X-Studio-Revision'))})
    // Images arrive after the text. Editing can start now.
    diskMedia(id,p.key).catch(e=>toast(e.message))
@@ -1746,7 +1801,7 @@ async function act(action,id,blob){
   if(action==='import'){
    const chosen=blob.filter(f=>/\.json$/i.test(f.name)||f.type==='application/json')
    if(chosen.length!==1)throw Error('Select one project .json file, plus its media files for a disk snapshot.')
-   await install(JSON.parse(await chosen[0].text()),blob.filter(f=>f!==chosen[0]))
+   await install(JSON.parse(await chosen[0].text()),blob.filter(f=>f!==chosen[0]),true)
   }
   if(action==='create'){
    const story=await (await fetch('./blank.json')).json()

@@ -89,6 +89,11 @@ def images(data):
     for frame in frames(data):
         found.append(frame.get("master"))
         found.extend(t.get("image") for t in frame.get("takes") or [] if isinstance(t, dict))
+    for entry in (data.get("storyboard") or {}).get("undo") or []:
+        if isinstance(entry,dict) and entry.get("kind")=="structure":
+            for frame in [*entry["before"], *entry["after"]]:
+                found.append(frame.get("master"))
+                found.extend(t.get("image") for t in frame.get("takes") or [] if isinstance(t,dict))
     return [x for x in found if isinstance(x, dict)]
 
 

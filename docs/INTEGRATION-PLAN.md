@@ -16,8 +16,8 @@ Update this roadmap and the affected guides in every implementation PR, includin
 | 1B | Delivered in [PR #19](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/19) | [Content-addressed media files](PHASE-1B.md), save reservations, collection, readable projections with external-edit detection and snapshot restore with media. Verified on main; Debian PRoot testing remains. |
 | 5 | Merged in [PR #21](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/21). Implemented in [PHASE-5.md](PHASE-5.md) | Reference takes, approved dependencies, locks and the phone workspace. The README checks pass on main at `037cdb2`. Debian PRoot testing remains before Phase 5 is marked delivered. |
 | 6 | Merged in [PR #22](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/22). Implemented in [PHASE-6.md](PHASE-6.md) | Scene editor panels, brief-driven prompts with provenance, rewrites, reference resolution with the previous frame, render settings and limits, structural edits and the custom image adapter. The README checks pass on main at `7c8e6aa`. Debian PRoot testing remains before Phase 6 is marked delivered. |
-| 7 | Started, planned in [PHASE-7.md](PHASE-7.md) | [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25) implements persistent batches, controls, recovery and cost totals. Main verification remains. |
-| 8 | Started, planned in [PHASE-8.md](PHASE-8.md) | Reader hides draft controls and frames without masters. Alternate takes in Reader, round-trip export checks and a reading copy remain. |
+| 7 | Merged and verified on main at `210a69c`. See [PHASE-7.md](PHASE-7.md) | [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25) implements persistent batches, controls, recovery and cost totals. Physical Debian PRoot testing remains. |
+| 8 | Implemented on the [Phase 8](PHASE-8.md) branch | Reader options, alternate takes, offline HTML and source-based export checks. Merge and main verification remain. |
 | 9 | Planned in [PHASE-9.md](PHASE-9.md) | Library migration to disk, production directories and external edit reconciliation |
 | 10 | Planned in [PHASE-10.md](PHASE-10.md) | Scoped project assistant with previewed change sets |
 
@@ -152,7 +152,7 @@ Show passage, anchor, cast, location, wardrobe, expressions, framing, ordered re
 
 ## 7. Persistent queue and costs
 
-**Implemented on the [Phase 7](PHASE-7.md) branch in [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25).** Batch selection, immutable requests, shared scheduling, pause, resume, cancel pending, saved-input checks, automatic status polling after restart, recovery and separate estimate and charge totals are available. The server can work without a tab. The original browser project retries activity checks after connection failures and preserves open selections during collection. Submitted scenes require an online merge check. Restart recovery validates staged images and can finish local saves without a task ID. Malformed downloads without charge evidence or a pollable task require reconciliation. Each batch is limited to 128 MiB including encoded inputs. Linked disk revision changes invalidate pending jobs conservatively. Browser edits affect pending requests after sync. Physical Debian PRoot testing and verification on main remain.
+**[Phase 7](PHASE-7.md) merged in [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25).** Batch selection, immutable requests, shared scheduling, pause, resume, cancel pending, saved-input checks, automatic status polling after restart, recovery and separate estimate and charge totals are available. The server can work without a tab. The original browser project retries activity checks after connection failures and preserves open selections during collection. Submitted scenes require an online merge check. Restart recovery validates staged images and can finish local saves without a task ID. Malformed downloads without charge evidence or a pollable task require reconciliation. Each batch is limited to 128 MiB including encoded inputs. Linked disk revision changes invalidate pending jobs conservatively. Browser edits affect pending requests after sync. Studio tests passed on main at `210a69c`. Physical Debian PRoot testing remains.
 
 Validate references, submit on explicit user action, monitor, download, register a new take and await review. Support selected jobs, missing references or frames, pausing, resuming, cancellation of pending work, retries, ordering, concurrency and restart recovery. Reconcile uncertain submissions before retrying to prevent duplicate charges.
 
@@ -160,7 +160,9 @@ Record provider, model, quote, reported cost, task ID, timestamps, settings, sub
 
 ## 8. Reader and export
 
-**Planned in [PHASE-8.md](PHASE-8.md).** One implementation PR. The section below keeps the original goals.
+**Implemented on the [Phase 8](PHASE-8.md) branch.** Reader now offers chapter jumps, device font size and temporary take selection. A self-contained HTML copy uses the same anchors and selected masters. New project exports and disk snapshots include SHA-256 section maps. The browser verifies an in-memory restore and reports differences by section and item. Legacy files report import integrity separately. The CLI resolves repeated asset bytes by digest. Embedded images accept decimal byte counts from CSV and still require matching sizes and supplied hashes. Disk downloads can refresh the restore report only for the original project revision.
+
+**Remaining checks and limits.** Merge and verify on main. Test on physical Android with Debian PRoot. Reading copies require local master bytes. Large JSON backups need memory for a temporary restore. Missing required media still blocks import or export. A comparison warning alone does not block downloading.
 
 Hide missing illustration placeholders in reading mode. Preserve the illustrated manuscript order, inline anchors and alternate takes. Test portable round trips, including media and approval history.
 

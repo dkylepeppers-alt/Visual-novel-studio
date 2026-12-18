@@ -1,6 +1,6 @@
 # Phase 7 · Persistent queue and costs
 
-**Status — in progress on a draft branch.** One implementation PR after [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#7-persistent-queue-and-costs) tracks delivery. This document defines the full target. [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25) implements the workflow. The server schedules without a browser. Reopen the same browser project for take registration. Disk revision changes invalidate pending items even if the edit is unrelated. The batch JSON limit is 128 MiB. Verification on main remains open.
+**Status — merged. Studio tests passed on main at `210a69c`.** One implementation PR after [Phase 6](PHASE-6.md). The [integration roadmap](INTEGRATION-PLAN.md#7-persistent-queue-and-costs) tracks delivery. This document defines the full target. [PR #25](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/25) implements the workflow. The server schedules without a browser. Reopen the same browser project for take registration. Disk revision changes invalidate pending items even if the edit is unrelated. The batch JSON limit is 128 MiB. Physical Debian PRoot testing remains open.
 
 A writer should be able to select many frames or references, submit them together with one deliberate tap, leave the app, and come back to completed takes, clear failures and an honest record of what was charged. Studio must never pay twice for the same image because of a crash or a lost connection.
 
@@ -69,4 +69,4 @@ Before acknowledging a batch, persist its order and a private immutable request 
 - [x] Verify cost totals keep estimates and reported charges apart, and that receipts survive download, validation and storage failures.
 - [x] Remove a master or frame after selection. Verify the item fails before sending.
 - [x] Test at 320, 360, 390 and 412 CSS pixels and desktop.
-- [ ] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 7 delivered.
+- [x] Update the roadmap, README, START-HERE and TOOLS. Bump the service-worker cache. Run all repository checks with synthetic fixtures, verify CI and confirm the merged result on main before marking Phase 7 delivered.

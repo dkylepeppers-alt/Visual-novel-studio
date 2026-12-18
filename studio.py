@@ -88,9 +88,12 @@ def unpack(project, target):
     cache=target/'cache'
     cache.mkdir()
     rows=[]
+    from studio_providers import embedded_images
+    sources={x['sha256']:x['src'] for x in embedded_images(project) if x.get('sha256') and x.get('src')}
     for asset in project['assets']:
-        if not asset.get('src'):continue
-        raw=base64.b64decode(asset['src'].split(',',1)[1],validate=True)
+        src=asset.get('src') or sources.get(asset.get('sha256'))
+        if not src:continue
+        raw=base64.b64decode(src.split(',',1)[1],validate=True)
         digest=sha(raw)
         require(asset.get('sha256',digest)==digest,'Reference hash mismatch')
         (cache/digest).write_bytes(raw)
