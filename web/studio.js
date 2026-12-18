@@ -506,7 +506,7 @@ function scene(f){
  const [a,b]=f.source_lines,lines=SC.excerpt(p,f)
  const at=S.fromReader(p.manuscript,f,p.numbered),near=S.context(p,{position:'after',start:at,end:at},160),place=SC.where(p,f)
  const flags=SC.flags(p,f)
- return `<section class=framehead><small>${esc(f.id)} · ${esc(place.chapter||'No chapter')}${place.scene?' · '+esc(place.scene):''} · lines ${esc(a)}–${esc(b)}${f.locked?' · Locked':''}</small>
+ return `<section class=framehead>${btn('openFrameChat','Ask Assistant',f.id)}<small>${esc(f.id)} · ${esc(place.chapter||'No chapter')}${place.scene?' · '+esc(place.scene):''} · lines ${esc(a)}–${esc(b)}${f.locked?' · Locked':''}</small>
  <div class=prose>${esc(lines.length>600?lines.slice(0,600)+'…':lines)}</div>
  <p class=insertion><span>…${esc(near.before.slice(-120))}</span><mark>▲ ${esc(f.id)}</mark><span>${esc(near.after.slice(0,120))}…</span></p>
  ${flags.length?`<div class=flags>${flags.map(x=>`<p>${esc(SC.FLAG_TEXT[x]||x)} ${x===SC.FLAGS.reference?'':btn('flagClear','Mark reviewed',x)}</p>`).join('')}</div>`:''}
@@ -1030,7 +1030,7 @@ function draw(){
  if(view==='Assets'&&assetTab==='Reference images')html+=batchTools('references')+ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
- if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance)
+ if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo)
  if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings')html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
  if(view==='Settings'&&!server)html+='<p>For provider settings, start studio_server.py and open its private link.</p>'
@@ -1703,6 +1703,24 @@ async function chatAction(action,id){
  if(!box||!link)return
  const path='projects/'+link.id+'/assistant'
  const thread=$('#chatThread').value
+ if(action==='chatFrame'){
+  const i=p.frames.findIndex(f=>f.id===id)
+  if(i<0)throw Error('Frame no longer active.')
+  idx=i;view='Scenes';draw();return
+ }
+ if(action==='chatReference'){view='Assets';sub.Assets='Reference images';draw()
+  const row=[...document.querySelectorAll('details[data-ref]')].find(x=>x.querySelector('[data-act=openRefChat]')?.dataset.id===id)
+  if(row){row.open=true;row.scrollIntoView()}
+  return
+ }
+ if(action==='chatEligible'||action==='chatDeselect'){
+  box.querySelectorAll('[data-turn="'+id+'"] [data-accept]').forEach(x=>x.checked=action==='chatEligible')
+  return
+ }
+ if(action==='chatProject'){
+  box.querySelectorAll('[data-scope],[data-reference]').forEach(x=>x.checked=true)
+  $('#chatMissing').checked=false;box.onchange({});return
+ }
  if(action==='chatRefresh')return box.refresh()
  if(action==='chatNew')return box.newChat()
  if(action==='chatDelete'){
@@ -1733,16 +1751,19 @@ async function chatAction(action,id){
  if(action==='chatFind'){
   const asset=p.assets[$('#chatAsset').value]
   if(!asset)throw Error('Choose a reference.')
-  $('#chatMatches').textContent=frames.flatMap(f=>f.inputs.filter(i=>i.asset===asset.id)
-   .map(i=>f.id+' · @image'+i.slot+' · '+i.role)).join(' / ')||'No matches'
+  $('#chatMatches').textContent='Master '+(asset.sha256||'missing')+' · '+(frames.flatMap(f=>f.inputs.filter(i=>i.asset===asset.id)
+   .map(i=>f.id+' · @image'+i.slot+' · '+i.role+' · '+(i.digest||'unversioned'))).join(' / ')||'No matches')
   return
  }
  const message=$('#chatText').value.trim(),mode=$('#chatMode').value
- if(action==='chatSend'&&(!frames.length||!message))throw Error('Select frames and enter a request.')
+ const refs=assistant.references(p).map(a=>a.id)
+ if(action==='chatSend'&&(!(frames.length||refs.length)||!message))throw Error('Select frames or references and enter a request.')
  if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')
  const fields=mode==='Agent'?[...box.querySelectorAll('[data-field]:checked')].map(x=>x.value):[]
  if(action==='chatSend'&&mode==='Agent'&&!fields.length)throw Error('Choose which fields Agent may edit.')
  const selection={settings:settings.revision,skill:box.querySelector('#chatSkill:checked')?.value||'',
+  refs,images:[...box.querySelectorAll('[data-picture]:checked')].map(x=>JSON.parse(x.value)),
+  guides:Object.fromEntries([...box.querySelectorAll('[data-guide]:checked')].map(x=>[x.dataset.guide,x.value])),
   missing:$('#chatMissing').checked,ids:frames.map(f=>f.id),fields}
  const localRevision=project.rev
  const before=await api('projects/'+link.id)
@@ -1755,6 +1776,7 @@ async function chatAction(action,id){
  try{
   let result
   if(action==='chatSend'){
+   box.querySelectorAll('[data-picture],[data-guide],#chatSkill').forEach(x=>x.checked=false)
    status.innerHTML='Working… '+btn('chatStop','Stop',run)
    timer=setInterval(()=>box.refresh().catch(()=>{}),1500)
    result=await api(path,'POST',json({run,thread,mode,message,revision:link.revision,
@@ -1791,6 +1813,17 @@ async function chatAction(action,id){
 }
 
 async function act(action,id,blob){
+ if(['openRefChat','openChapterChat','openFrameChat'].includes(action)){
+  view='Assistant';draw()
+  const box=$('#assistant')
+  if(!box)return
+  box.querySelectorAll('[data-scope]').forEach(x=>x.checked=action==='openFrameChat'&&p.frames[x.value].id===id)
+  box.querySelectorAll('[data-reference]').forEach(x=>x.checked=action==='openRefChat'&&p.assets[x.value].id===id)
+  const chapter=[...box.querySelectorAll('[data-chapter]')].find(x=>x.value===id)
+  if(action==='openChapterChat'&&chapter){chapter.checked=true;box.onchange({target:chapter})}
+  else box.onchange({})
+  return
+ }
  if(action.startsWith('chat'))return chatAction(action,id)
  if(action.startsWith('batch'))return batchAction(action,id)
  if(action==='swipe'){

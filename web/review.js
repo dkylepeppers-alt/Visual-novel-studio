@@ -54,7 +54,7 @@ export function chapters(p,settings){
  const rows=s.chapters.map(ch=>{
   const list=s.passages.filter(x=>x.chapter===ch.id)
   const moved=list.filter(x=>changed.has(x.id)).length
-  return `<label class=check><input type=checkbox class=chapterPick value="${esc(ch.id)}"> <span>${esc(ch.id)} · ${esc(ch.title)} · ${plural(list.length,'passage')}${moved?' · '+moved+' changed':''} · ${plural(cited.get(ch.id)?.size||0,'record')}</span></label>`
+  return `<label class=check><input type=checkbox class=chapterPick value="${esc(ch.id)}"> <span>${esc(ch.id)} · ${esc(ch.title)} · ${plural(list.length,'passage')}${moved?' · '+moved+' changed':''} · ${plural(cited.get(ch.id)?.size||0,'record')}</span></label><button data-act=openChapterChat data-id="${esc(ch.id)}">Ask Assistant</button>`
  }).join('')
  return `<section><h2>Chapters</h2>${rows}
  ${settings?`<label>Analyze<select id=runKind>${Object.entries(runKinds).map(([k,[label]])=>`<option value="${k}">${esc(label)}</option>`).join('')}</select></label>

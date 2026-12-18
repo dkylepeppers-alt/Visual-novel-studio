@@ -1,10 +1,15 @@
 // Reuse the browser's versioning and integrity rules. This process never loads Pi.
+import {applyText} from '../web/references.js'
 import {setPrompt, changed, briefOf, blankBrief} from '../web/scenes.js'
 import {images,manifest} from '../web/integrity.js'
 import {readFileSync} from 'node:fs'
 const {project, edits, run} = JSON.parse(readFileSync(0, 'utf8'))
 const now = new Date().toISOString()
 for (const {id,field,after} of edits) {
+  if(field==='referencePrompt'){
+    applyText(project.assets.find(a=>a.id===id),after,run)
+    continue
+  }
   const frame = project.frames.find(f=>f.id===id)
   if (field==='prompt') setPrompt(frame, after, {provenance:'rewrite',job:run}, now)
   else if (field==='notes') frame.notes=after

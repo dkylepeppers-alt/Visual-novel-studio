@@ -91,6 +91,45 @@ def check():
         print("PASS Pi tools, scopes, approvals, partial apply, stale previews, Agent, undo, external edits and deletion")
 
 
+def visual():
+    with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.call") as provider:
+        api = base + "/api/projects"
+        saved, _ = disk.save(api, disk.project(), disk.blobs())
+        project = api + "/" + saved["id"]
+        url = project + "/assistant"
+        caps = json.loads(call(url+"/capabilities"))
+        assert not caps["vision"] and "outline" in caps["guides"]
+        data = dict(run=str(uuid4()), thread=str(uuid4()), mode="Ask", ids=[], refs=["R1"],
+                    images=[dict(task="references", id="R1", version="master", digest=disk.sha(disk.A))],
+                    revision=1, settings=0, message="Check this reference")
+        call(url, json.dumps(data).encode(), 422)
+        endpoint = base+"/api/settings"
+        defaults = json.loads(call(endpoint))["defaults"]
+        defaults["analysis"]["model"] = "gpt-4o"
+        call(endpoint, json.dumps(dict(revision=0, defaults=defaults, keys={}, endpoints={"custom_text":"","custom_image":""})).encode(), method="PUT")
+        data.update(settings=1)
+        call(url, json.dumps(dict(data, refs=["R2"])).encode(), 422)
+        assert not provider.called
+        def answer(value):
+            return dict(choices=[dict(message=dict(content=json.dumps(value)))], usage=dict(total_tokens=12))
+        provider.side_effect = [answer(dict(answer="Private visual detail")), answer(reply()),
+                                answer(reply([edit("referencePrompt", "Portrait", "R1")]))]
+        call(url, json.dumps(data).encode())
+        content = provider.call_args.args[3]["messages"][-1]["content"]
+        assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+        assert "data:image" not in call(url).decode()
+        data.update(run=str(uuid4()), images=[], refs=["R2"])
+        call(url, json.dumps(data).encode())
+        text = provider.call_args.args[3]["messages"][-1]["content"]
+        assert isinstance(text, str) and "Private visual detail" not in text and "Ada face" not in text
+        data.update(run=str(uuid4()), refs=["R1"], mode="Agent", fields=["referencePrompt"])
+        call(url, json.dumps(data).encode())
+        asset = json.loads(call(project))["assets"][0]
+        assert asset["prompt"]["text"] == "Portrait" and asset["sha256"] == disk.sha(disk.A)
+        assert json.loads(call(url))[0]["usage"][0]["tokens"] == 12
+        print("PASS scoped visual transfer, reference editing and context isolation")
+
+
 def browser():
     from playwright.sync_api import sync_playwright, expect
     with tempfile.TemporaryDirectory() as home, backend.running(home) as base, patch("studio_inference.text_result") as model, sync_playwright() as pw:
@@ -166,4 +205,5 @@ def browser():
 
 if __name__ == "__main__":
     check()
+    visual()
     browser()

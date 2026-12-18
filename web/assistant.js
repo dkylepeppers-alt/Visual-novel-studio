@@ -15,19 +15,19 @@ export function diagnostics(frames,jobs,problems){
   return {id:f.id,issues:problems(f),jobs:related.map(j=>[j.task,j.target,j.state,j.id].join(' · '))}
  })
 }
-export function panel(p, index, link, settings, btn, esc, skill){
+export function panel(p, index, link, settings, btn, esc, skill, photo){
  if(!settings)return '<p>Open the local server link to use Assistant.</p>'
  if(!link)return '<p>Save this project to disk first.</p>'+btn('go','Settings','Settings')
  const profile=settings.defaults.analysis
  return `<section id=assistant>
- <p>Text only · ${esc(profile.provider)} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</p>
+ <p>Analysis · ${esc(profile.provider)} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</p>
  <label>Conversation<select id=chatThread></select></label>
  <div class=row>${btn('chatNew','New conversation')}${btn('chatDelete','Delete conversation')}</div>
  <div id=chatLog></div>
  <label>Mode<select id=chatMode><option>Ask</option><option>Review</option><option>Agent</option></select></label>
  <fieldset id=chatFields hidden><legend>Allow Agent to edit</legend>
- ${['prompt','notes','instant','framing','camera','lighting'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</fieldset>
- <p>Ask reads. Review previews edits. Agent saves eligible prompt, note and shot brief changes immediately. No renders.</p>
+ ${['prompt','notes','instant','framing','camera','lighting','referencePrompt'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</fieldset>
+ <p>Ask reads. Review previews edits. Agent saves eligible prompt, note and shot brief and reference changes immediately.</p>
  <details><summary>Frame scope · <span id=chatCount></span></summary>
  <div class=row>${btn('chatAll','All frames')}${btn('chatNone','Clear')}</div>
  ${p.structure?.chapters?.length?`<details><summary>Select by chapter</summary>
@@ -35,10 +35,23 @@ export function panel(p, index, link, settings, btn, esc, skill){
  <p>Changing chapters replaces frame selection. Cross-chapter frames require manual selection.</p></details>`:''}
  ${p.frames.map((f,i)=>`<label><input type=checkbox data-scope value="${i}" ${i===index?'checked':''}> ${esc(f.id)} · ${esc(f.title)}</label>`).join('')}
  </details>
+ <details><summary>References</summary>
+ ${p.assets.map((a,i)=>a.archived?'':`<label><input type=checkbox data-reference value="${i}"> ${esc(a.label||a.id)}</label>`).join('')}
+ </details>
+ ${btn('chatProject','Whole project')}
  <label><input type=checkbox id=chatMissing> Only frames without masters</label>
  ${skill?`<label><input id=chatSkill type=checkbox value="${esc(skill.digest)}"> Include Illustrator v${esc(skill.version)} rules for bindings, expressions and concise prompts</label>`:''}
+ <div id=chatGuides></div>
+ <p id=chatCapability>Checking model capabilities…</p>
+ <details><summary>Inspect images this turn</summary>
+ <p>Checked images go to ${esc(profile.provider)} · ${esc(settings.profiles[profile.provider]?.base)} with the first call only.</p>
+ ${[['scenes',p.frames],['references',p.assets]].flatMap(([task,items])=>items.map((item,i)=>{
+  const shots=[['master',item.master||item],...(item.takes||[]).map(t=>[t.version,t.image])]
+  return `<div hidden data-owner="${task}" data-index="${i}">${shots.map(([version,image])=>image?.sha256?
+   `<label><input type=checkbox disabled data-picture value="${esc(JSON.stringify({task,id:item.id,version,digest:image.sha256}))}"> ${esc(item.id)} · ${esc(version)}<span class=thumb>${photo(image)}</span></label>`:'').join('')}</div>`
+ })).join('')}</details>
  <label>Request<textarea id=chatText rows=4 maxlength=6000 placeholder="Check continuity across these frames"></textarea></label>
- <p>Send shares selected frame text, source lines, bindings and matching conversation context with the analysis profile. Up to four model calls.</p>
+ <p>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the analysis profile. Up to four model calls.</p>
  <div class=row>${btn('chatSend','Send','','primary')}${btn('chatRefresh','Refresh')}</div>
  <p role=status id=chatStatus></p>
  ${btn('chatCheck','Check production locally')}<div id=chatChecks role=status></div>
@@ -52,13 +65,25 @@ export function scope(p){
   .filter(f=>!document.querySelector('#chatMissing').checked||!f.master)
 }
 
+export function references(p){
+ return [...document.querySelectorAll('[data-reference]:checked')].map(x=>p.assets[+x.value])
+}
+
 export function mount(p,link,api,btn,esc){
  const box=document.querySelector('#assistant')
  if(!box)return
  const $=s=>box.querySelector(s),thread=$('#chatThread')
  const path='projects/'+link.id+'/assistant'
  const choose=id=>{current.set(link.id,id);thread.value=id}
- const count=()=>{$('#chatCount').textContent=scope(p).length+' selected'}
+ const count=()=>{
+  const frames=scope(p),refs=references(p)
+  $('#chatCount').textContent=frames.length+' frames · '+refs.length+' references'
+  for(const row of box.querySelectorAll('[data-owner]')){
+   const scene=row.dataset.owner==='scenes'
+   row.hidden=!(scene?frames:refs).includes((scene?p.frames:p.assets)[row.dataset.index])
+   if(row.hidden)row.querySelectorAll('input').forEach(x=>x.checked=false)
+  }
+ }
  count()
  box.onchange=e=>{
   if(e.target===$('#chatMode'))$('#chatFields').hidden=e.target.value!=='Agent'
@@ -73,7 +98,7 @@ export function mount(p,link,api,btn,esc){
    $('#chatChecks').textContent=''
    $('#chatMatches').textContent=''
   }
-  if(e.target===thread){choose(thread.value);render()}
+  if(e.target===thread){box.querySelectorAll('[data-picture]').forEach(x=>x.checked=false);choose(thread.value);render()}
  }
  let rows=[]
  function render(){
@@ -85,11 +110,14 @@ export function mount(p,link,api,btn,esc){
    const tokens=r.usage.every(x=>x.tokens!=null)&&r.usage.length?r.usage.reduce((s,x)=>s+x.tokens,0)+' tokens':'tokens unknown'
    return `<article data-turn="${esc(r.run)}"><small>${esc(r.mode)}${r.skillVersion?' · Illustrator v'+esc(r.skillVersion):''} · v${r.revision} · ${esc(r.state)} · ${r.usage.length} calls · ${tokens} · ${cost}</small>
     <p><b>${esc(r.message)}</b></p><p style="white-space:pre-wrap">${esc(r.answer||r.progress||'Working…')}</p>
-    <details><summary>Scope · ${r.ids.length} frames</summary>${esc(r.ids.join(', '))}</details>
+    <p>${esc(r.provider)} · ${esc(r.model)} · ${esc(Object.entries(r.guideVersions||{}).map(([k,v])=>k+' '+v).join(', '))}</p>
+    <details><summary>Scope · ${r.ids.length} frames · ${r.refs?.length||0} references${(r.published||r.revision)!==link.revision?' · stale evidence':''}</summary>
+    ${r.ids.map(id=>btn('chatFrame',id,id)).join('')}${(r.refs||[]).map(id=>btn('chatReference',id,id)).join('')}
+    ${esc((r.images||[]).map(x=>x.id+' '+x.version).join(', ')||'Text only')}</details>
     ${(r.applied||r.edits||[]).map((x,i)=>`<section><label>${pending&&!x.blocked?`<input type=checkbox value="${i}" data-accept>`:''}
      ${esc(x.id)} · ${esc(x.field)} ${esc(x.blocked)}</label><p>${esc(x.reason)}</p>
      <p>Before · ${esc(x.before)}</p><p>After · ${esc(x.after)}</p></section>`).join('')}
-    ${pending?btn('chatApply','Apply selected',r.run):''}
+    ${pending?btn('chatEligible','Select eligible',r.run)+btn('chatDeselect','Select none',r.run)+btn('chatApply','Apply selected',r.run):''}
     ${r.state==='applied'?btn('chatUndo','Undo edits',r.run):''}
     ${r.state==='running'?btn('chatStop','Stop',r.run):''}</article>`
   }).join('')||'<p>New conversation</p>'
@@ -107,5 +135,11 @@ export function mount(p,link,api,btn,esc){
  box.refresh=refresh
  box.newChat=()=>{current.set(link.id,crypto.randomUUID());return refresh()}
  box.querySelector('[data-act=chatSend]').disabled=true
- refresh().then(()=>{box.querySelector('[data-act=chatSend]').disabled=false}).catch(e=>$('#chatStatus').textContent=e.message)
+ async function capabilities(){
+  const caps=await (await api(path+'/capabilities')).json()
+  $('#chatCapability').textContent=caps.tools+' tools · '+(caps.vision?'Vision available':'Text only · vision unavailable or unverified')
+  if(caps.vision)box.querySelectorAll('[data-picture]').forEach(x=>x.disabled=false)
+  $('#chatGuides').innerHTML=Object.entries(caps.guides).map(([k,v])=>`<label><input type=checkbox data-guide="${esc(k)}" value="${esc(v.digest)}"> ${esc(v.name)} · ${esc(v.version)}</label>`).join('')
+ }
+ Promise.all([refresh(),capabilities()]).then(()=>{box.querySelector('[data-act=chatSend]').disabled=false}).catch(e=>$('#chatStatus').textContent=e.message)
 }

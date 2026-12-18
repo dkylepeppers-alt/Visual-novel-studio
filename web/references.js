@@ -444,7 +444,7 @@ export function render(project,{btn,photo}){
   <label>Prompt<textarea data-refprompt="${esc(key)}">${esc(prompt)}</textarea></label>
   <p>${count?`Use @image1${count>1?' through @image'+count:''} in this order.`:'This prompt uses no reference images.'} Provenance · ${esc(asset?.prompt?.provenance||'manual')}</p>
   <label>Framing preset<select data-preset="${esc(key)}">${[['free','Use prompt'],['face','Face'],['figure','Figure']].map(([v,l])=>`<option value="${v}" ${preset===v?'selected':''}>${l}</option>`).join('')}</select></label>
-  <div class=row>${btn('refDraft','Draft prompt',key)}${btn('refSave','Save reference',key,'primary')}</div>
+  <div class=row>${asset?btn('openRefChat','Ask Assistant',asset.id):''}${btn('refDraft','Draft prompt',key)}${btn('refSave','Save reference',key,'primary')}</div>
   <div class=row><button data-act=refGenerate data-id="${esc(key)}" ${block?'disabled':''}>Generate reference</button><label class=file>Upload take<input type=file data-file=refUpload data-id="${esc(key)}" accept="image/png,image/jpeg,image/webp"></label></div>
   <p>Generate reference and Upload take add a take. Neither one changes the master.</p>
   <h3>Takes</h3>${asset&&asset.takes.length>1?btn('refCompare','Compare takes',asset.id,'primary'):''}

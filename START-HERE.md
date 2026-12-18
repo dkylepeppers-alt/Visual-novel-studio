@@ -10,7 +10,7 @@ Use **Ask** for answers without edits. **Review** shows suggestions so you can c
 
 Tick **Include Illustrator** to send the bundled binding, expression and prompt writing rules. The conversation shows the version used.
 
-**Send** can make up to four text calls to the configured analysis provider. It shares the request, selected frame text, source evidence, bindings and matching conversation history. No images are sent. Stop cannot retract a submitted call. Refresh to check progress after reconnecting.
+**Send** can make up to four text calls to the configured analysis provider. It shares the request, selected frame text, source evidence, bindings and matching conversation history. Images stay local unless checked under **Inspect images this turn**. Check the destination before sending. To edit a reference prompt, select the asset under **References** and allow **referencePrompt** in Agent. Open **Ask Assistant** directly from a chapter, reference or scene. Whole project includes all active references. Stop cannot retract a submitted call. Refresh to check progress after reconnecting.
 
 ## Connect providers on Android
 
