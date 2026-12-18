@@ -190,7 +190,7 @@ python studio.py skill-update "$PROJECT"
 
 Status lists paths and reasons. The updater installs the repository templates and bundled skill and records version transitions in SQLite. Existing plan provenance is unchanged. Keep custom instructions separate from bundled files. See [START-HERE-AI.md](templates/START-HERE-AI.md) for allowed paths and fields. Incoming images are archived in .studio-inbox after review. Studio stores accepted bytes by digest and generates a new take record.
 
-On open or **Check for changes**, the server compares files against their baselines. Review uses the published revision. Each Apply checks the revision and reviewed file digest or absence under the publication lock. Unresolved files remain on disk. Save local edits first. Review again if another editor changes the file. Links and special files must be removed before review. Status and skill updates require the server dependencies. No provider calls are needed.
+On open or **Check for changes**, the server compares files against their baselines. Review uses the published revision. Each Apply checks the revision and reviewed file digest or absence under the publication lock. Unresolved files remain on disk. Studio keeps the last written scene and reference JSON in SQLite, so accepting a prompt leaves a pending brief reviewable. The server rejects unrelated changes to the submitted project. Save local edits first. Review again if another editor changes the file. Links and special files must be removed before review. Status and skill updates require the server dependencies. No provider calls are needed.
 
 ## Reader and verification
 

@@ -371,6 +371,8 @@ class Disk:
             db.execute("CREATE TABLE IF NOT EXISTS project_keys(project TEXT, key TEXT, PRIMARY KEY(project, key))")
             db.execute("""CREATE TABLE IF NOT EXISTS media_verified(
                 project TEXT, digest TEXT, size INTEGER, mtime INTEGER, PRIMARY KEY(project, digest))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS projection_text(
+                project TEXT, path TEXT, digest TEXT, content BLOB, PRIMARY KEY(project, path))""")
             db.execute("""CREATE TABLE IF NOT EXISTS projection_files(
                 project TEXT, path TEXT, digest TEXT, PRIMARY KEY(project, path))""")
             # Digests Studio is about to write, committed before any replacement. After an interrupted refresh,
@@ -597,6 +599,11 @@ class Disk:
                                 (str(key), path, change, current, base.get(path), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))))
 
             def clean(path, digest):
+                # A prompt change also changes scene metadata. Keep the last written JSON so
+                # an unresolved brief or reference edit can still be compared to its own base.
+                if path.endswith("/scene.json") or path.startswith("references/"):
+                    changes.append(("INSERT OR REPLACE INTO projection_text VALUES (?,?,?,?)",
+                                    (str(key), path, digest, files[path])))
                 changes.append(("INSERT OR REPLACE INTO projection_files VALUES (?,?,?)", (str(key), path, digest)))
                 changes.append(("DELETE FROM projection_conflicts WHERE project=? AND path=?", (str(key), path)))
 
@@ -642,6 +649,8 @@ class Disk:
                 db.execute("DELETE FROM projection_conflicts WHERE project=?", (str(key),))
                 for sql, args in changes:
                     db.execute(sql, args)
+                db.execute("DELETE FROM projection_text WHERE project=? AND path NOT IN "
+                           "(SELECT path FROM projection_files WHERE project=?)", (str(key), str(key)))
                 db.execute("DELETE FROM projection_intents WHERE project=?", (str(key),))
         return revision
 

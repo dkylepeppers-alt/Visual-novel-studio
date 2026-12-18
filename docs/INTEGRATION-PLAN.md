@@ -168,7 +168,7 @@ Hide missing illustration placeholders in reading mode. Preserve the illustrated
 
 ## 9. Migration and external agents
 
-**Implemented on the [Phase 9](PHASE-9.md) branch.** Library previews selected projects, saves through the existing reservation flow and checks the disk copy against the browser manifest before linking. Production directories include instructions and the versioned skill. External changes are reviewed one file at a time against the published revision and the reviewed digest. New raster takes stay unselected. The CLI supports status and skill updates.
+**Implemented on the [Phase 9](PHASE-9.md) branch.** Library previews selected projects, saves through the existing reservation flow and checks the disk copy against the browser manifest before linking. Production directories include instructions and the versioned skill. External changes are reviewed one file at a time against the published revision and the reviewed digest. Unresolved JSON edits retain their original comparison base when other files are accepted. New raster takes stay unselected. The CLI supports status and skill updates.
 
 **Remaining checks and limits.** Verify on physical Android with Debian PRoot, merge and check main. Text imports are limited to the documented fields. Read-only damage requires recovery from a backup. The original goals follow.
 

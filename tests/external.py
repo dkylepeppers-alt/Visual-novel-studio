@@ -44,6 +44,24 @@ def server_checks():
         assert prompt.read_text() == "third"
         call(choice(), b"")
         assert prompt.read_bytes() == original and not scan()
+        # A simultaneous brief survives a prompt update that changes scene metadata.
+        scene = folder / "scenes/F001/scene.json"
+        scene.write_text(json.dumps(dict(json.loads(scene.read_bytes()),brief={"lighting":"warm"})))
+        prompt.write_text("first proposal")
+        proposal = json.loads(call(url))
+        frame = proposal["frames"][0]
+        frame.update(prompt="first proposal",prompt_source={"version":2,"provenance":"manual"})
+        frame["selected"] = "v2"
+        call(choice(), json.dumps(proposal).encode(), 422, method="PUT")
+        frame["selected"] = json.loads(call(url))["frames"][0]["selected"]
+        reserved = disk.reserve(api, saved["id"], disk.blobs())
+        applied = json.loads(call(choice()+"&token="+reserved["token"], json.dumps(proposal).encode(), method="PUT"))
+        assert applied["resolved"] and applied["revision"] == 2
+        pending = scan()["scenes/F001/scene.json"]
+        assert pending["file"] == {"brief.lighting":"warm"}, pending
+        call(url+"/external/"+pending["ticket"]+"?revision=1", b"", 409)
+        call(url+"/external/"+pending["ticket"]+"?revision=2", b"")
+        assert not scan()
         prompt.write_bytes(b"a"*262145)
         scene = folder / "scenes/F001/scene.json"
         scene.write_text('{"id":"F001","master":true}')
@@ -152,11 +170,17 @@ def browser_checks():
 
         def resolve(path, choice, merged=None):
             card = page.locator("article.external").filter(has_text=path)
+            expect(card.locator("select")).to_be_visible()
+            assert card.locator(f'option[value="{choice}"]').count(), card.inner_text()
             card.locator("select").select_option(choice)
             if merged:
                 card.locator("textarea").fill(merged)
             card.get_by_role("button",name="Apply").click()
-            expect(card).to_have_count(0)
+            try:
+                expect(card).to_have_count(0)
+            except AssertionError:
+                print("Apply failed", path, page.locator("output").inner_text())
+                raise
 
         resolve("prompt.md","edit","merged")
         resolve("scene.json","use")
