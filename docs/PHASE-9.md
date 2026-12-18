@@ -1,6 +1,6 @@
 # Phase 9 · Migration and external agents
 
-**Status — implemented on the Phase 9 branch.** One implementation PR after [Phase 8](PHASE-8.md). The [integration roadmap](INTEGRATION-PLAN.md#9-migration-and-external-agents) tracks delivery. Merge, verification on main and a physical Android test remain. See [the file contract](../templates/START-HERE-AI.md) and [terminal commands](../TOOLS.md#external-changes). Browser and server regression coverage lives in tests/external.py.
+Merged in [PR #27](https://github.com/dkylepeppers-alt/Visual-novel-studio/pull/27). [Main CI passed](https://github.com/dkylepeppers-alt/Visual-novel-studio/actions/runs/50324131317). One implementation PR after [Phase 8](PHASE-8.md). The [integration roadmap](INTEGRATION-PLAN.md#9-migration-and-external-agents) tracks delivery. Physical Android testing remains open. See [the file contract](../templates/START-HERE-AI.md) and [terminal commands](../TOOLS.md#external-changes). Browser and server regression coverage lives in tests/external.py.
 
 A writer with an existing browser library should be able to move every project onto disk without losing anything, then let Codex, Claude Code or another assistant work in a project directory while Studio notices and reconciles whatever those assistants change.
 
