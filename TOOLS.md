@@ -30,7 +30,7 @@ Run Python commands from the Studio checkout after installing requirements.txt. 
 
 ## Provider settings
 
-The local server shows connections and task profiles on the **Settings** page, reached from Library or More → Settings. Connections are grouped by brand: Claude (Claude Code CLI or Anthropic API), ChatGPT (Codex CLI or OpenAI API), Grok (Grok CLI or xAI API), NanoGPT, SpicyAPI and Custom endpoint. A card reads *subscription CLI installed* when the CLI is on the server PATH. Only **Test sign-in** confirms the account. Browser-only hosting keeps manual editing, project export and the existing project render preference. Server preferences are separate from exported projects.
+The local server shows connections and task profiles on the **Settings** page, reached from Library or Settings. Connections are grouped by brand: Claude (Claude Code CLI or Anthropic API), ChatGPT (Codex CLI or OpenAI API), Grok (Grok CLI or xAI API), NanoGPT, SpicyAPI and Custom endpoint. A card reads *subscription CLI installed* when the CLI is on the server PATH. Only **Test sign-in** confirms the account. Browser-only hosting keeps manual editing, project export and the existing project render preference. Server preferences are separate from exported projects.
 
 **Load models** checks the saved connection for the selected task and lists only models of that task's type: text models for the Assistant and prompt rewrites, image models for references and scenes. NanoGPT and xAI publish separate catalogs (`/image-models`; `/language-models` and `/image-generation-models`), and SpicyAPI filters `/models` by `modality`. Text lists include only chat models, never embedding, rerank or classifier models. Video and audio models appear in neither list. Other catalogs are filtered by their declared output modality or type. OpenAI's listing has no type, so IDs such as `gpt-image-*` and `dall-e-*` count as image models, and embedding, speech, transcription, moderation and video models are left out of text. Declared output modalities take precedence over model type. Otherwise, embedding, audio, video, speech, transcription, rerank and moderation types appear in neither picker, in any letter case. Custom models with missing or unrecognized types remain visible in both. Save credential or endpoint changes first. Lists last until Settings is reopened. The selected ID persists after **Save settings**. Enter an ID manually if the catalog is incomplete.
 
@@ -101,7 +101,7 @@ A comparison is stored until it is committed or another change lands. Committing
 
 ### Storyboard planning
 
-**Scenes → Storyboard → Plan illustrations** runs in the browser (`web/storyboard.js`). Opening, previewing and applying a plan make no provider, server or network requests. It reads the committed records in vns/1 `production`, the outline in `structure`, the frame list in `frames` and the bundled rules resource `web/illustrator-rules.json`. A project without production records can still be planned by hand.
+**Storyboard → Plan illustrations** runs in the browser (`web/storyboard.js`). Opening, previewing and applying a plan make no provider, server or network requests. It reads the committed records in vns/1 `production`, the outline in `structure`, the frame list in `frames` and the bundled rules resource `web/illustrator-rules.json`. A project without production records can still be planned by hand.
 
 Candidates come from active beat and anchor records and from explicit changes: location, wardrobe and object-owner facts with scope `change`, character facts whose field names an entrance, arrival, exit or departure, and event facts about knowledge. A beat's type comes from its field when the field names a type (arrival, action, reveal, reaction, turning, place, outfit, transfer, insert, blocking or dialogue), else from keywords in the field and value. Candidates in the same sentence of one passage and the same timeline are one visible instant unless one is a reaction. Combine refuses a reaction with its cause and proposals from different timelines. Manual frames are never grouped and go right after their exact quote. Committed manual edits in a record win over its extracted facts, as in the production workspace. Wardrobe, ownership, lighting, expression and gaze come only from the frame's own timeline. Sparse selects turning points, reveals and place changes, one per type in a narrative scene. Balanced adds decisive actions, reactions, arrivals, wardrobe changes, transfers and knowledge changes, one per type in a passage. Detailed adds entrances, inserts, blocking and intermediate actions. Dialogue is never selected. Custom ranks by type weight, visible change and uncovered scenes, breaking ties by source order, and stops at the target and any chapter allocation. Protected and pinned frames are reserved first and count toward the target and their chapter's allocation.
 
@@ -224,7 +224,7 @@ Studio accepts decimal byte counts from asset-map.csv for embedded images in CLI
 
 The Reader and the standalone HTML use `web/reader.js` and the storyboard coordinate conversion. Line and code-point anchors map to offsets in the original UTF-16 string. Newlines are normalized only for display. Matching anchors preserve manifest order. Chapter navigation uses the rebuilt passage index. Font size stays in browser preferences. Switching takes does not write to the project.
 
-**More → Export reading copy** embeds locally verified master bytes as data URLs in a script-free HTML file. The file contains no production fields. Frame titles and alternative images stay out of the markup. Original image files can still contain their own metadata. A linked master without local bytes prevents creating a self-contained copy.
+**Settings → Export reading copy** embeds locally verified master bytes as data URLs in a script-free HTML file. The file contains no production fields. Frame titles and alternative images stay out of the markup. Original image files can still contain their own metadata. A linked master without local bytes prevents creating a self-contained copy.
 
 Portable vns/1 exports and new disk snapshots carry `verification` with `version: 1`, `algorithm: SHA-256` and a `sections` map. Studio hashes the saved source before writing the file. Each hash covers compact UTF-8 JSON with recursively sorted object keys, original array order and exact strings. The manuscript section hashes the JSON string. The independent structure checksum hashes the raw manuscript text. The map includes ordered frame and asset IDs, individual records, queue, structure, production, storyboard draft and undo history, and remaining project metadata. Device keys, browser revisions, credentials, server configuration and the map itself are excluded. Server receipts stay private. Job IDs and costs on takes remain portable.
 
@@ -232,7 +232,7 @@ Studio verifies embedded image bytes against SHA-256 and compares their digest r
 
 ## Backups
 
-Choose More → Export project. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
+Choose Settings → Export project. Store the JSON privately in Drive or open it directly on another device. For an existing clean private Git checkout, the following creates a new snapshot commit locally. Inspect the remote and its visibility yourself before pushing. Each snapshot includes embedded images and can be large.
 
 **Restore project** accepts a portable export alone. For a disk revision copied off the server, select its `project.json` together with every file from the project's `media/` directory. Only files named by their digest are used. Studio checks type, size and digest and imports nothing until every image listed is present and intact, or already stored in this browser. An image record with a Drive ID needs no file: its link stands in for the bytes, so the metadata-only pack form still restores alone, exports and saves to disk. A disk save keeps such records as they are and uploads their bytes only when this browser has them.
 
@@ -242,15 +242,15 @@ python studio.py snapshot ../private/project.studio.json ../private/story-vault
 
 ## Rendering
 
-**Manual** works entirely in the browser. Copy the prompt, attach references in the displayed order in your preferred tool and import the resulting image in Scenes → Editor. The queue is a plan. Provider preferences travel with exports. Explicit CLI arguments determine what runs.
+**Manual** works entirely in the browser. Copy the prompt, attach references in the displayed order in your preferred tool and import the resulting image in Storyboard → Editor. The queue is a plan. Provider preferences travel with exports. Explicit CLI arguments determine what runs.
 
-**CLI rendering** works the same way for every provider. Choose More → Export project, then name a frame and a new take ID. The provider defaults to the project's render preference in Settings; `--provider` overrides it. Use a separate private state directory per project. Receipts and downloaded takes (`take-F001-v1-01.png`) are written there.
+**CLI rendering** works the same way for every provider. Choose Settings → Export project, then name a frame and a new take ID. The provider defaults to the project's render preference in Settings; `--provider` overrides it. Use a separate private state directory per project. Receipts and downloaded takes (`take-F001-v1-01.png`) are written there.
 
 ```sh
 python studio_render.py F001 v1 --project ../private/project.studio.json --state ../private/state
 ```
 
-That default `check` action runs offline. It validates the prompt, @image tags, slot order and reference hashes, and sends nothing. Add `--action submit` to send the request. That uploads the references and can incur a charge. Then import the downloaded image in Scenes → Editor for review. Repeating a submit for the same take is refused; use a new take ID for a new render. After a timeout or lost connection, use `--action resume` for a known SpicyAPI task, or check provider records and use `--action retry`. A retry resends the identical request, and SpicyAPI's idempotency key means a replay is never charged twice.
+That default `check` action runs offline. It validates the prompt, @image tags, slot order and reference hashes, and sends nothing. Add `--action submit` to send the request. That uploads the references and can incur a charge. Then import the downloaded image in Storyboard → Editor for review. Repeating a submit for the same take is refused; use a new take ID for a new render. After a timeout or lost connection, use `--action resume` for a known SpicyAPI task, or check provider records and use `--action retry`. A retry resends the identical request, and SpicyAPI's idempotency key means a replay is never charged twice.
 
 **SpicyAPI** (`spicy`) is the default. Put SPICYAPI_API_KEY in your shell environment. It renders Seedream 5.5 Edit at 16:9, 3k, PNG and needs at least one reference. Submissions go straight to createTask, and the held amount is printed and saved in the receipt. Spend caps on your SpicyAPI key are the simplest budget guard. Quoting is optional: run `--action quote` to see the exact price first, then `--action submit --ceiling "$MAX_USD"` to bind the task to that quote and maximum. A quote expires after five minutes.
 
@@ -284,3 +284,7 @@ python .vn/vn.py validate
 ```
 
 See [the production guide](.agents/skills/visual-novel-illustrator/repository/GUIDE.md) for dashboard patches, checksums, validation and releases.
+
+### Assistant workspace
+
+The first Send uses the existing staged disk publisher before submitting the turn. Only Send contacts the text model. Opening the panel can retrieve a model catalog and local capabilities. An unlinked project uses `GET /api/assistant/capabilities`. A browser without the server retains manual editing, reading and both exports.

@@ -970,8 +970,26 @@ async function updateBadge(){
  }catch{badge.textContent='?'}
  if(badge.isConnected)badgeTimer=setTimeout(updateBadge,10000)
 }
+let scopeRef='',scopeChapters=[],dockProject=null
+function followScope(){
+ const box=$('#assistant')
+ if(!box)return
+ const frames=[...box.querySelectorAll('[data-scope]')]
+ const refs=[...box.querySelectorAll('[data-reference]')]
+ let chapter
+ for(const x of box.querySelectorAll('[data-chapter]')){
+  x.checked=scopeChapters.includes(x.value)
+  if(x.checked)chapter=x
+ }
+ for(const x of refs)x.checked=p.assets[x.value].id===scopeRef
+ for(const x of frames)x.checked=!scopeRef&&!chapter&&+x.value===idx
+ box.onchange({target:chapter})
+}
 function renderDock(){
  const dock=$('#dock')
+ if(p?.key!==dockProject||['History','Scenes'].includes(view)){scopeRef='';scopeChapters=[]}
+ const draft=dockProject===p?.key?$('#chatText')?.value:''
+ dockProject=p?.key
  const show=p&&(view==='Assistant'||(wide.matches&&!['Settings','Queue'].includes(view)))
  dock.hidden=!show
  if(!show){dock.replaceChildren();return}
@@ -979,7 +997,11 @@ function renderDock(){
  dock.classList.toggle('rail',rail)
  dock.innerHTML=(wide.matches?btn('dock',rail?'Expand Assistant':'Collapse Assistant'):'')+
   (rail?'':assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo))
- if(!rail)assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
+ if(!rail){
+  assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
+  followScope()
+  if(draft&&$('#chatText'))$('#chatText').value=draft
+ }
 }
 let shown=null
 function draw(){
@@ -1751,11 +1773,22 @@ async function chatSaved({saved,project,localRevision,link}){
   toast('Saved disk revision '+saved.revision)
  }catch{throw Error('Disk saved. Use Settings → Reopen published copy to recover separately.')}
 }
+async function firstSave(project){
+ if(pendingDisk(project)||dirty)throw Error('Finish the pending save first.')
+ const create=async()=>{
+  if(diskLink(project))throw Error('Another tab saved this project. Reopen Assistant.')
+  const saved=await publish(null,await exported(true))
+  linkDisk(saved,project)
+  return saved
+ }
+ return navigator.locks? navigator.locks.request(pendingKey(project),create):create()
+}
 async function chatAction(action,id,blob){
  if(action==='chatSaved')return chatSaved(blob)
- const box=$('#assistant'),link=diskLink(),project=p
- if(!box||!link)return
- const path='projects/'+link.id+'/assistant'
+ const box=$('#assistant'),project=p
+ if(!box)return
+ let link=diskLink(),path=link&&'projects/'+link.id+'/assistant'
+ if(!link&&action==='chatDelete')throw Error('No saved conversation yet.')
  const thread=$('#chatThread').value
  if(action==='chatFrame'){
   const i=p.frames.findIndex(f=>f.id===id)
@@ -1838,6 +1871,12 @@ async function chatAction(action,id,blob){
   guides:Object.fromEntries([...box.querySelectorAll('[data-guide]:checked')].map(x=>[x.dataset.guide,x.value])),
   missing:$('#chatMissing').checked,ids:frames.map(f=>f.id),fields}
  const localRevision=project.rev
+ if(!link){
+  if(action!=='chatSend')throw Error('Send a request to start a conversation.')
+  link=await firstSave(project)
+  path='projects/'+link.id+'/assistant'
+  box.attach(link)
+ }
  const before=await api('projects/'+link.id)
  if(Number(before.headers.get('X-Studio-Revision'))!==link.revision||
     compareMap(await manifest(project),(await prepare(await before.json(),null)).parsed).length)
@@ -1892,6 +1931,12 @@ async function chatAction(action,id,blob){
 }
 
 async function act(action,id,blob){
+ if(action==='quick'){
+  const text=$('#chatText')
+  text.value=id
+  text.focus()
+  return
+ }
  if(action==='dock'){
   if(view==='Assistant'){view='Storyboard';collapsed=true;draw()}
   else{collapsed=!collapsed;renderDock()}
@@ -1902,6 +1947,8 @@ async function act(action,id,blob){
  if(['openRefChat','openChapterChat','openFrameChat'].includes(action)){
   if(!discard())return
   if(server)await refreshSettings()
+  scopeRef=action==='openRefChat'?id:''
+  scopeChapters=action==='openChapterChat'?[id]:[]
   view='Assistant';draw()
   const box=$('#assistant')
   if(!box)return
@@ -2369,6 +2416,11 @@ document.onchange=e=>{
  if(t.id==='structOption'&&struct){
   struct.choice=+t.value;struct.preview=null;draw()
  }
+ if(t.matches('.chapterPick')){
+  scopeRef=''
+  scopeChapters=[...document.querySelectorAll('.chapterPick:checked')].map(x=>x.value)
+  followScope()
+ }
  if(t.id==='passage')excerpt()
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,t.dataset.id||'',['text','import'].includes(t.dataset.file)?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
@@ -2384,6 +2436,11 @@ document.onchange=e=>{
 }
 // Opening a record reads its citations from GET entities/{type}/{id}/evidence.
 document.addEventListener('toggle',e=>{
+ if(e.target.open&&e.target.matches('details[data-ref]')){
+  scopeChapters=[]
+  scopeRef=e.target.querySelector('[data-act=openRefChat]')?.dataset.id||''
+  followScope()
+ }
  if(e.target.dataset?.panel){if(e.target.open)panels.add(e.target.dataset.panel);else panels.delete(e.target.dataset.panel);return}
  const box=e.target
  if(!server||!box.open||!box.dataset?.record||!p)return

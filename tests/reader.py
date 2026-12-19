@@ -60,7 +60,7 @@ def run():
             t.get_by_role("button",name=label,exact=True).first.click()
 
         def more(t,label):
-            t.locator("#more").click()
+            click(t,"Settings")
             click(t,label)
 
         def export(t):
@@ -119,6 +119,7 @@ def run():
         download.value.save_as(reading)
         copy.goto(reading.as_uri())
         expect(copy.locator("script,button,input,select,a")).to_have_count(0)
+        click(t,"Reader")
         assert copy.locator(".reader .prose").all_text_contents()==t.locator(".reader .prose").all_text_contents()
         assert copy.locator("img").evaluate_all("a=>a.map(i=>i.src)")==[image("red")["src"],image("green")["src"]]
         widths(copy)
@@ -140,6 +141,7 @@ def run():
         t.context.set_offline(True)
         t.reload()
         click(t,"Open story")
+        click(t,"Reader")
         expect(t.locator(".reader img")).to_have_count(2)
         assert export(t)["verification"]==original["verification"]
 
@@ -197,6 +199,7 @@ def run():
         report=delayed.locator("#transferReport")
         expect(report).to_contain_text("Checking disk images")
         delayed.once("dialog",lambda d:d.accept())
+        delayed.locator(".actions",has=delayed.locator("[data-act=frameUnlock]")).first.locator("summary").click()
         click(delayed,"Unlock")
         expect(report).to_have_count(0)
         delayed.evaluate("window.releaseMedia()")

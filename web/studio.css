@@ -229,3 +229,8 @@ header:has(#projectBar:not([hidden]))>:is(img,strong){display:none}
  #dock{position:sticky;top:122px;align-self:start;height:calc(100dvh - 122px);overflow:auto;width:100%;padding:14px;border-left:1px solid var(--line);margin:0}
  #dock.rail button{writing-mode:vertical-rl}
 }
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.quick button{font-size:14px;padding:8px}
+#dock input,#dock textarea,#dock select{min-width:0}
+#dock img{max-width:100%}
+.queueSheet{max-height:calc(100dvh - 205px);overflow:auto;overscroll-behavior:contain}

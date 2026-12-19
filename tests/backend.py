@@ -441,7 +441,6 @@ def browser_check():
         click("Back to library")
         click("Try demo")
         assert TOKEN not in page.url
-        click("More ▾")
         click("Settings")
         click("Save to disk")
         expect(page.locator("output")).to_contain_text("revision 1")
@@ -455,7 +454,6 @@ def browser_check():
           const key=Object.keys(localStorage).find(k=>k.startsWith('vns.disk.'))
           localStorage.setItem(key.replace('vns.disk.', 'vns.pending.'),localStorage.getItem(key))
         }""")
-        click("More ▾")
         click("Settings")
         page.fill('[name=concurrency]',"6")
         assert page.evaluate("!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
@@ -478,7 +476,6 @@ def browser_check():
         click("Open copy")
         expect(page.locator("h1")).to_have_text("Storyboard")
         expect(page.locator("article > img.shot")).to_have_count(1)
-        click("More ▾")
         click("Settings")
         expect(page.locator("#provider")).to_have_value("Manual")
         expect(page.locator("main")).to_contain_text("v2")

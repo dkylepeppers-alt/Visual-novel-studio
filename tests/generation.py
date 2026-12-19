@@ -305,7 +305,7 @@ def browser_check():
         row.get_by_role("button",name="Generate reference",exact=True).click()
         expect(page.locator("output")).to_contain_text("Take added",timeout=8500)
         expect(page.locator("article img")).to_have_count(1,timeout=8500)
-        click("Scenes")
+        click("Storyboard")
         click("Edit scene")
         click("Draft prompt")
         # Phase 6. The draft waits beside the prompt. Nothing replaces the prompt until Use draft.
@@ -346,11 +346,9 @@ def browser_check():
         click("Save scene")
         click("Generate scene")
         expect(page.locator("output")).to_contain_text("New take",timeout=8500)
-        click("More ▾")
         click("History")
         expect(page.locator("article img")).to_have_count(1)
         expect(page.get_by_text("Select master",exact=True)).to_have_count(1)
-        click("More ▾")
         click("Queue")
         expect(page.locator("#jobList article")).to_have_count(4)
         expect(page.locator("#jobList summary").first).to_contain_text("$0.07 reported")
@@ -412,7 +410,7 @@ def browser_check():
         expect(page.locator("#draftPreview")).to_contain_text("0 new records")
         click("Commit to production records")
         # A selected chapter run from Chapters, limited to one category.
-        click("Chapters")
+        click("Story bible")
         page.locator(".chapterPick").first.check()
         page.select_option("#runKind","location")
         click("Analyze selected chapters")
@@ -420,7 +418,7 @@ def browser_check():
         click("Save production draft")
         click("Preview changes")
         click("Commit to production records")
-        click("Overview")
+        click("Story bible")
         expect(page.locator(".counts")).to_contain_text("Locations · 1")
         assert len(calls)==7 and not errors,errors
         browser.close()

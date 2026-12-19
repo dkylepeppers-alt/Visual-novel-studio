@@ -50,8 +50,7 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     t.goto(base + '/#studio=' + backend.TOKEN)
 
     def click(name, scope=None):
-        if name in ['Diagnostics', 'Settings'] and t.locator('#more').is_visible():
-            t.locator('#more').click()
+        if name=='Library':t.locator('#switcher summary').click()
         (scope or t).get_by_role('button', name=name, exact=True).first.click()
 
     def export():
@@ -72,14 +71,14 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     t.locator('#engine > summary').click()
     click('Start structured analysis')
     click('Save production draft')
-    for tab in ['Manuscript', 'Overview', 'Chapters', 'Timeline', 'Issues', 'Analysis']:
+    for tab in ['Manuscript', 'Story bible', 'Timeline', 'Issues', 'Analysis']:
         click(tab)
         wide()
     click('Preview changes')
     expect(t.locator('#draftPreview')).to_contain_text('4 new records')
     click('Commit to production records')
     expect(t.locator('#draftRecords')).to_contain_text('This draft is committed')
-    click('Overview')
+    click('Story bible')
     expect(t.locator('.counts')).to_contain_text('Open issues · 1')
     click('Characters · 2')
     expect(t.locator('h1')).to_have_text('Assets')
@@ -130,7 +129,7 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     expect(t.locator('main')).to_contain_text('Ada hands Bea the key')
 
     # Phase 4 hand-off.
-    click('Overview')
+    click('Story bible')
     with t.expect_download() as d:
         click('Export hand-off')
     handoff = json.loads(d.value.path().read_text())
@@ -151,9 +150,9 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     expect(t.locator('output')).to_contain_text('Revision saved')
     click('Issues')
     expect(t.locator('main')).to_contain_text('Stale citations')
-    click('Chapters')
+    click('Story bible')
     expect(t.locator('main')).to_contain_text('1 changed')
-    click('Diagnostics')
+    click('Issues')
     expect(t.locator('main')).to_contain_text('Check anchor after manuscript revision')
     revised = export()
     assert revised['manuscript'].count('dropped') == 1 and revised['structure']['history'][0]['text'] == text
@@ -199,7 +198,8 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     assert held
     click('Library')
     click('Open story', t.locator('article', has_text='Other copy'))
-    expect(t.locator('.readingTitle')).to_have_text('Other copy')
+    expect(t.locator('.project small')).to_have_text('Other copy')
+    expect(t.locator('h1')).to_have_text('Assistant')
     for route in held:
         route.continue_()
     t.unroute('**/api/entities?project=*')

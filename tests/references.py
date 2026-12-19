@@ -139,8 +139,6 @@ def browser(base):
 
         def click(name, scope=None):
             box = scope or t
-            if name in ["History", "Diagnostics", "Settings", "Queue"] and t.locator("#more").is_visible():
-                t.locator("#more").click()
             box.get_by_role("button", name=name, exact=True).first.click()
 
         def wide():
@@ -214,7 +212,7 @@ def browser(base):
         click("Lock", face_row)
         click("Select master", face_row)
         expect(t.locator("output")).to_contain_text("Unlock")
-        click("Scenes")
+        click("Storyboard")
         assert t.locator("text=Reference updated · review").count() == 3
         with t.expect_download() as download:
             click("Settings")
@@ -232,7 +230,7 @@ def browser(base):
             click("Assets")
             click("Reference images")
             wide()
-            click("Scenes")
+            click("Storyboard")
             click("Editor")
             wide()
         click("Assets")

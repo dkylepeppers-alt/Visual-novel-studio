@@ -240,8 +240,6 @@ def browser():
         expect(choice).not_to_be_checked()
         expect(page.locator("#quote0")).to_have_text("No estimate")
         click("Close selection")
-        if page.locator("#more").is_visible():
-            page.locator("#more").click()
         click("Queue")
         expect(page.locator("#jobList .batch")).to_contain_text("8 / 8 complete",timeout=20000)
         widths()
@@ -257,8 +255,6 @@ def browser():
         page.reload()
         click("Open story")
         until(lambda: len(saved()["assets"][0]["takes"])==1)
-        if page.locator("#more").is_visible():
-            page.locator("#more").click()
         click("Queue")
         expect(page.locator("#jobList .batch").first).to_contain_text("1 / 1 complete",timeout=15000)
         until(lambda: len(saved()["assets"][0]["takes"])==1)
