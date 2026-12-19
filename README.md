@@ -79,7 +79,7 @@ From the repository root, with Python 3 installed, run
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for one or more UTF-8 Markdown or text files, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin. Committed production records open read-only here. Reviewing and changing them needs the local server.
+Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for one or more UTF-8 Markdown or text files, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin. **Delete story** on a Library card removes that browser copy after you confirm, together with images no other story in the browser uses. Disk copies, exported files and server job history stay. Studio refuses while the story has queued, running, paused or unresolved jobs, and offline when it has submitted work the server has not been asked about. Committed production records open read-only here. Reviewing and changing them needs the local server.
 
 ## Workspace
 
@@ -87,7 +87,7 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 
 | Destination | What you can do |
 | --- | --- |
-| Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
+| Library | Import a manuscript, restore a JSON copy, reopen or delete a story or browse connected disk projects |
 | Story | Manuscript, Story bible, Timeline, Issues and Analysis. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
 | Assets | Review production records in Characters, Locations, Wardrobes and Objects. **Reference images** builds masters for the reference plan: draft a prompt, upload or generate a take, compare takes, select a master, lock it and record approval. Dependent references wait for an approved master. |
 | Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. Each card’s **⋯** menu offers **Move anchor**, **Split frame**, **Merge with next** and **Lock** or **Unlock**, previewed first and undoable. Approved, locked or pinned frames need **Unlock** first. Merging frames with possible server work requires a connection. Undo keeps subsequent renders and edits. |
@@ -154,6 +154,7 @@ python tests/storyboard.py
 python tests/scenes.py
 python tests/batches.py
 python tests/reader.py
+python tests/library.py
 python tests/external.py
 npm ci --prefix assistant --ignore-scripts
 python tests/assistant.py
