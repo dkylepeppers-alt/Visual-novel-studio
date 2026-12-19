@@ -19,7 +19,7 @@ from uuid import uuid4
 from PIL import Image
 from fastapi import HTTPException
 from studio_accounts import COMMANDS, check_account, cli_environment
-from studio_settings import Image as ImageProfile, LIMITS
+from studio_settings import Image as ImageProfile, LIMITS, task_profile
 
 # Seconds between provider status checks. Tests shorten it.
 POLL = 5
@@ -145,7 +145,7 @@ REWRITE = ("Rewrite the supplied image prompt as the writer's instruction asks. 
 
 
 def text_result(settings, job, note=None, *, system=None, response_format=None):
-    profile=getattr(settings.defaults,job.task)
+    profile=task_profile(settings.defaults,job.task)
     name,model=profile.provider,profile.model.strip()
     instruction = system or (
         "Analyze this manuscript for an illustrated novel. Return an editable production outline with "
@@ -162,7 +162,7 @@ def text_result(settings, job, note=None, *, system=None, response_format=None):
         answer=cli_text(name,model,instruction+"\n\n"+job.text)
         reported=None
     else:
-        require(model,"Set a text model ID in Provider settings.")
+        require(model,"Set a text model ID in Settings.")
         content = job.text
         if pictures:
             content = [{"type":"text","text":job.text}]

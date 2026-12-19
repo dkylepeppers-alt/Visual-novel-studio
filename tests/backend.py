@@ -64,7 +64,48 @@ def call(url, data=None, status=200, headers=AUTH, method=None):
         return raw
 
 
+def assistant_profile_check():
+    """Phase 11A. Older settings keep their analysis model for the Assistant and prompt rewrites."""
+    import studio_settings
+    with tempfile.TemporaryDirectory() as folder:
+        legacy = json.loads(studio_settings.Settings().model_dump_json())
+        del legacy["defaults"]["assistant"], legacy["defaults"]["prompts_same"]
+        legacy["defaults"]["analysis"].update(provider="grok", model="grok-4")
+        legacy["defaults"]["prompts"].update(provider="claude", model="sonnet")
+        file = Path(folder)/"providers.json"
+        def write(path, data):
+            path.write_bytes(data)
+            path.chmod(0o600)
+        write(file, json.dumps(legacy).encode())
+        with patch.dict(os.environ, VNS_KEY_FILE=str(Path(folder)/"master.key")):
+            prefs = studio_settings.Preferences(Path(folder), write)
+            loaded = prefs.read()
+            public = loaded.public()
+        assert file.read_bytes().startswith(b"VNS1")
+        d = loaded.defaults
+        assert (d.assistant.provider, d.assistant.model, d.prompts_same) == ("grok", "grok-4", False)
+        assert studio_settings.task_profile(d, "analysis") is d.assistant
+        assert studio_settings.task_profile(d, "prompts").model == "sonnet"
+        fresh = studio_settings.Defaults()
+        assert fresh.prompts_same and studio_settings.task_profile(fresh, "prompts") is fresh.assistant
+        assert {"claude", "chatgpt", "grok"} <= set(public["profiles"])
+        assert all(public["profiles"][n]["source"] in ("cli", "missing") for n in ("claude", "chatgpt", "grok"))
+        assert public["vision"] == studio_settings.VISION
+        # A hidden prompts profile on a custom endpoint does not block saving while it follows the Assistant.
+        data = json.loads(studio_settings.Settings().model_dump_json())
+        data["defaults"]["prompts"]["provider"] = "custom_text"
+        studio_settings.Settings.model_validate(data)
+        data["defaults"]["prompts_same"] = False
+        try:
+            studio_settings.Settings.model_validate(data)
+            raise AssertionError("custom prompts profile without endpoint accepted")
+        except ValueError:
+            pass
+    print("PASS assistant profile migration, task routing, CLI presence and vision pattern")
+
+
 def settings_check(base,home):
+    assistant_profile_check()
     import studio_settings
     import studio_accounts
     from types import SimpleNamespace
@@ -80,7 +121,8 @@ def settings_check(base,home):
         response=call(api,json.dumps(payload).encode(),status,method="PUT")
         assert b"demo-secret" not in response
         return json.loads(response)
-    payload["defaults"]["analysis"].update(provider="chatgpt",model="test-model")
+    payload["defaults"]["assistant"].update(provider="chatgpt",model="test-model")
+    payload["defaults"]["prompts_same"]=False
     payload["defaults"]["prompts"].update(provider="claude",model="sonnet")
     payload["defaults"]["concurrency"]=3
     saved=put()
@@ -91,6 +133,9 @@ def settings_check(base,home):
     assert b"demo-secret" not in call(api)
     put(409)
     payload.update(revision=1,keys={})
+    for task in ("assistant", "prompts"):
+        with patch.dict(payload["defaults"][task],provider="openai",model="  "):
+            put(422)
     for field,value in [("concurrency",0),("retries",999),("reference_limit",11)]:
         with patch.dict(payload["defaults"],{field:value}):
             put(422)
@@ -304,46 +349,55 @@ def browser_check():
             page.get_by_role("button", name=name, exact=True).first.click()
 
         page.goto(base + "/#studio=" + TOKEN)
-        click("Provider settings")
-        expect(page.locator("#providers")).to_be_visible()
-        page.select_option('[name=connection]',"custom_text")
+        def card(brand):
+            page.locator(f"details.connection:has(summary b:text-is('{brand}')) > summary").click()
+
+        status = page.locator(".prefFooter [role=status]")
+        click("Settings")
+        expect(page.locator("#providerSettings #connections")).to_be_visible()
+        # Brand-first text providers: Claude, ChatGPT and Grok before the others.
+        labels = page.locator("[name=assistant_provider] optgroup").evaluate_all("g=>g.map(x=>x.label)")
+        assert labels[:3] == ["Claude", "ChatGPT", "Grok"], labels
+        card("Custom endpoint")
         page.fill('[name=custom_text_base]',"https://example.org/v1")
         page.fill('[name=custom_text_key]',"fictional-test-key")
-        click("Text")
-        page.select_option('[name=analysis_provider]',"chatgpt")
-        page.fill('[name=analysis_model]',"sample-model")
+        page.select_option('[name=assistant_provider]',"chatgpt")
+        expect(page.locator("[data-task=assistant] [data-capability]")).to_contain_text("subscription CLIs do not accept images")
+        page.fill('[name=assistant_model]',"sample-model")
+        page.uncheck('[name=prompts_same]')
         page.select_option('[name=prompts_provider]',"claude")
         page.fill('[name=prompts_model]',"sonnet")
-        click("Images")
         page.select_option('[name=scenes_aspect]',"9:16")
-        click("Jobs")
         page.fill('[name=concurrency]',"2")
         click("Save settings")
-        expect(page.locator("#providers [role=status]")).to_have_text("Settings saved")
-        click("Connections")
+        expect(status).to_have_text("Settings saved")
+        # Open connection cards stay open after saving.
         expect(page.locator('[name=custom_text_key]')).to_have_value("")
         with patch("studio_settings.catalog",return_value=dict(provider="custom_text",kind="text",models=["demo-id"],note="Catalog reached")):
-            click("Test connection")
-            expect(page.locator('#catalog')).to_contain_text("1 text model suggestions")
-        click("Close")
-        click("Provider settings")
-        click("Text")
-        expect(page.locator('[name=analysis_provider]')).to_have_value("chatgpt")
+            page.click('[data-test=custom_text]')
+            expect(page.locator('[data-catalog=custom_text]')).to_contain_text("1 text model suggestions")
+        click("Back to library")
+        click("Settings")
+        expect(page.locator('[name=assistant_provider]')).to_have_value("chatgpt")
         expect(page.locator('[name=prompts_model]')).to_have_value("sonnet")
-        page.select_option('[name=analysis_provider]',"custom_text")
-        picker=page.locator('select#analysis_list')
+        page.select_option('[name=assistant_provider]',"custom_text")
+        click("Save settings")
+        expect(status).to_contain_text("Enter a model ID")
+        picker=page.locator('select#assistant_list')
         assert picker.count()==1, "Missing native model picker"
         with patch("studio_settings.catalog",return_value=dict(provider="custom_text",kind="text",models=["demo-id"],note="Catalog reached")):
-            page.click('[data-load="analysis"]')
+            page.click('[data-load="assistant"]')
             picker.select_option("demo-id")
-        expect(page.locator('[name=analysis_model]')).to_have_value("demo-id")
+        expect(page.locator('[name=assistant_model]')).to_have_value("demo-id")
+        # Leaving with unsaved changes asks first.
+        page.once("dialog", lambda d: d.dismiss())
+        click("Back to library")
+        expect(page.locator('[name=assistant_model]')).to_have_value("demo-id")
         click("Save settings")
-        expect(page.locator("#providers [role=status]")).to_have_text("Settings saved")
-        click("Close")
-        click("Provider settings")
-        click("Text")
-        expect(page.locator('[name=analysis_model]')).to_have_value("demo-id")
-        click("Images")
+        expect(status).to_have_text("Settings saved")
+        click("Back to library")
+        click("Settings")
+        expect(page.locator('[name=assistant_model]')).to_have_value("demo-id")
         expect(page.locator('[name=scenes_aspect]')).to_have_value("9:16")
         page.route("**/api/settings/spicy/models?*",lambda r:r.fulfill(json=dict(provider="spicy",kind="image",models=["image-id"],note="Fixture")))
         page.select_option('[name=scenes_provider]',"spicy")
@@ -362,25 +416,29 @@ def browser_check():
         page.select_option('[name=references_provider]',"nano")
         page.click('[data-load="references"]')
         expect(page.locator('#references_list option')).to_have_text(["Choose a model","image-only"])
-        click("Text")
         page.select_option('[name=prompts_provider]',"nano")
         expect(page.locator('#prompts_list option')).to_have_text(["Load models first"])
         page.click('[data-load="prompts"]')
         expect(page.locator('#prompts_list option')).to_have_text(["Choose a model","text-only"])
         assert kinds==["image","text"], kinds
-        click("Images")
         page.fill('[name=references_model]',"bytedance/seedream-5.5/text-to-image")
         page.select_option('[name=references_provider]',"spicy")
-        click("Text")
         page.select_option('[name=prompts_provider]',"claude")
         page.fill('[name=prompts_model]',"sonnet")
-        click("Images")
         click("Save settings")
-        expect(page.locator("#providers [role=status]")).to_have_text("Settings saved")
+        expect(status).to_have_text("Settings saved")
         expect(page.locator('[name=scenes_model]')).to_have_value("manual-id")
-        click("Jobs")
         expect(page.locator('[name=concurrency]')).to_have_value("2")
-        click("Close")
+        # Discarding unsaved edits on the way out shows the saved values next time.
+        page.fill('[name=concurrency]',"5")
+        page.once("dialog", lambda d: d.accept())
+        click("Back to library")
+        click("Settings")
+        expect(page.locator('[name=concurrency]')).to_have_value("2")
+        # Appearance moved from the header into Settings.
+        page.select_option('#theme',"dark")
+        assert page.evaluate("document.documentElement.dataset.theme")=="dark"
+        click("Back to library")
         click("Try demo")
         assert TOKEN not in page.url
         click("More ▾")
@@ -392,6 +450,26 @@ def browser_check():
         expect(page.locator("output")).to_contain_text("Saved on this device")
         click("Save revision")
         expect(page.locator("output")).to_contain_text("revision 2")
+        # Simulate an interrupted disk publication and dismiss the exit confirmation.
+        page.evaluate("""() => {
+          const key=Object.keys(localStorage).find(k=>k.startsWith('vns.disk.'))
+          localStorage.setItem(key.replace('vns.disk.', 'vns.pending.'),localStorage.getItem(key))
+        }""")
+        click("More ▾")
+        click("Settings")
+        page.fill('[name=concurrency]',"6")
+        assert page.evaluate("!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
+        page.evaluate("""() => {
+          window.warnings=[]
+          window.confirm=message=>window.warnings.push(message)===2
+        }""")
+        click("Reopen published copy")
+        page.wait_for_function("window.warnings.length===1")
+        assert "unsaved provider settings" in page.evaluate("window.warnings[0]")
+        expect(page.locator('[name=concurrency]')).to_have_value("6")
+        click("Reopen published copy")
+        expect(page.locator("h1")).to_have_text("Storyboard")
+        assert page.evaluate("window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
         page = browser.new_page(viewport={"width": 360, "height": 800})
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(base + "/#studio=" + TOKEN)

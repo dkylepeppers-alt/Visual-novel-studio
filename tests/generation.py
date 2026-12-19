@@ -19,6 +19,7 @@ from PIL import Image
 import backend
 import studio_inference
 from studio_settings import Settings
+import studio_settings
 
 
 def png():
@@ -72,7 +73,7 @@ def configure(base,endpoint):
     url=base+"/api/settings"
     data=json.loads(backend.call(url))
     defaults=data["defaults"]
-    for key in ("analysis","prompts"):
+    for key in ("assistant","prompts"):
         defaults[key].update(provider="custom_text",model="fiction-text")
     for key in ("references","scenes"):
         defaults[key].update(provider="custom_image",model="fiction-image")
@@ -102,6 +103,9 @@ def adapter_checks():
     from studio_jobs import Job
     settings=Settings()
     sample=Job(id=str(uuid4()),project="demo",target="frame",task="prompts",text="A pond",revision=0)
+    # Fresh settings route prompt rewrites to the Assistant profile.
+    assert studio_settings.task_profile(settings.defaults,"prompts") is settings.defaults.assistant
+    settings.defaults.prompts_same=False
     profile=settings.defaults.prompts
     profile.model="sample"
     def fake_cli(args,**kwargs):
@@ -362,7 +366,7 @@ def browser_check():
         page.fill("#analysis","Preserve these notes")
         page.select_option("#depth","Detailed")
         current=json.loads(backend.call(base+"/api/settings"))
-        current["defaults"]["analysis"].update(model="new-fiction-model",tokens=3072)
+        current["defaults"]["assistant"].update(model="new-fiction-model",tokens=3072)
         backend.call(base+"/api/settings",json.dumps(dict(revision=current["revision"],defaults=current["defaults"],
                      endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
         click("Start structured analysis")

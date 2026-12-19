@@ -1,4 +1,5 @@
 import {structure} from './manuscript.js'
+import {providerLabel as brand} from './providers.js'
 
 const kinds=['character','location','wardrobe','object','relationship','event','beat','anchor']
 const $=id=>document.getElementById(id)
@@ -9,21 +10,21 @@ const button=(action,label,id='')=>`<button data-act="engine" data-id="${action}
 const number=(id,label,min,max,value)=>`<label>${label}<input type=number id="${id}" min="${min}" max="${max}" value="${esc(value)}"></label>`
 
 function providerLabel(settings){
- const profile=settings.defaults.analysis
+ const profile=settings.defaults.assistant
  const endpoint=profile.provider==='custom_text'?' · '+settings.profiles.custom_text.base:''
- return profile.provider+' · '+(profile.model||'default')+endpoint
+ return brand(profile.provider)+' · '+(profile.model||'default')+endpoint
 }
 
 export function updateProvider(settings){
  if(!$('engineProvider'))return
  $('engineProvider').textContent=providerLabel(settings)
- $('engineReserve').textContent=settings.defaults.analysis.tokens
+ $('engineReserve').textContent=settings.defaults.assistant.tokens
 }
 
 export function panel(project,settings){
  const draft=project.productionDraft
  if(!project.manuscript.trim()||(!settings&&!draft))return ''
- const profile=settings?.defaults.analysis
+ const profile=settings?.defaults.assistant
  const o=draft?.options||{}
  // Open when a saved draft still waits for review.
  const waiting=draft&&!project.production?.runs?.includes(draft.run)

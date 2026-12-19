@@ -14,7 +14,7 @@ from fastapi import BackgroundTasks, HTTPException, Request
 from pydantic import Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from studio_settings import ASPECTS, Strict
+from studio_settings import ASPECTS, Strict, task_profile
 from studio_inference import (GAZE, OPENAI_SIZE, TerminalTask, check_limits, custom_result, effective, estimate, image_data, image_result,
                               options_of, require, spicy_result, text_result)
 
@@ -347,7 +347,7 @@ class Jobs:
         if settings.revision!=job.revision:
             raise HTTPException(409,STALE)
         check_limits(settings,job)
-        profile=effective(settings,job) if job.task in ("references","scenes") else getattr(settings.defaults,job.task)
+        profile=effective(settings,job) if job.task in ("references","scenes") else task_profile(settings.defaults,job.task)
         if db.execute("SELECT 1 FROM jobs WHERE id=?",(job.id,)).fetchone():
             raise HTTPException(409,"This request already has a receipt. Check Generation history.")
         if job.task in ("references","scenes") and db.execute(

@@ -52,13 +52,13 @@ class Analysis:
 
     def start(self,raw,background):
         settings=self.jobs.prefs.read()
-        profile=settings.defaults.analysis
+        profile=settings.defaults.assistant
         try:
             run=Run.model_validate_json(raw)
             groups=segments(run,profile.tokens)
         except ValueError:
             raise HTTPException(422,"Check manuscript passages, limits and context size. Reserve space for output and instructions.") from None
-        require(profile.model.strip() or profile.provider in COMMANDS,"Set an analysis model in Provider settings.")
+        require(profile.model.strip() or profile.provider in COMMANDS,"Set an Assistant model in Settings.")
         with self.jobs.prefs.lock(),self.jobs.db() as db:
             if settings.revision!=run.revision or self.jobs.prefs.read().revision!=run.revision:
                 raise HTTPException(409,self.stale)
@@ -156,7 +156,7 @@ class Analysis:
         with self.jobs.db() as db:
             row=db.execute("SELECT * FROM analysis_runs WHERE id=?",(key,)).fetchone()
         options=Options.model_validate_json(row["options"])
-        profile=settings.defaults.analysis
+        profile=settings.defaults.assistant
         choices=formats(profile.provider,options.format)
         system=instruction(options)
         while not self.stop(key):

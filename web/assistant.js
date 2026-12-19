@@ -1,6 +1,10 @@
 // Transcripts live on the local server. Keep only the current selection in this tab.
 import {renderProfile} from './scenes.js'
+import {textOptions,connected,readsImages,capability,providerLabel,assistantPayload} from './providers.js'
 const current = new Map()
+// Cache only successful catalogs for the current server settings revision.
+const suggestions = new Map()
+const cli = new Set(['claude','chatgpt','grok'])
 export function chapterFrames(p,ids){
  const selected=new Set(ids)
  const chapters=p.structure.chapters,passages=p.structure.passages
@@ -19,9 +23,16 @@ export function diagnostics(frames,jobs,problems){
 export function panel(p, index, link, settings, btn, esc, skill, photo){
  if(!settings)return '<p>Open the local server link to use Assistant.</p>'
  if(!link)return '<p>Save this project to disk first.</p>'+btn('go','Settings','Settings')
- const profile=settings.defaults.analysis
+ const profile=settings.defaults.assistant
  return `<section id=assistant>
- <p>Analysis · ${esc(profile.provider)} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</p>
+ <div id=chatProfile>
+ <label>Assistant model<select id=chatProvider>${textOptions(settings,profile.provider)}</select></label>
+ <label>Model ID<input id=chatModel list=chatModels maxlength=256 value="${esc(profile.model)}" placeholder="Provider default" autocapitalize=off spellcheck=false></label>
+ <datalist id=chatModels></datalist>
+ <div class=row><button type=button id=chatProfileSave disabled>Use this model</button><span id=chatConnect></span></div>
+ <p id=chatPick role=status></p>
+ <p><small id=chatActive>${esc(providerLabel(profile.provider))} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</small></p>
+ </div>
  <label>Conversation<select id=chatThread></select></label>
  <div class=row>${btn('chatNew','New conversation')}${btn('chatDelete','Delete conversation')}</div>
  <button id=chatOlder hidden>Load older conversations</button>
@@ -46,7 +57,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <div id=chatGuides></div>
  <p id=chatCapability>Checking model capabilities…</p>
  <details><summary>Inspect images this turn</summary>
- <p>Checked images go to ${esc(profile.provider)} · ${esc(settings.profiles[profile.provider]?.base)} with each call for their segment, up to four.</p>
+ <p id=chatDestination></p>
  ${[['scenes',p.frames],['references',p.assets]].flatMap(([task,items])=>items.map((item,i)=>{
   const shots=[['master',item.master||item],...(item.takes||[]).map(t=>[t.version,t.image])]
   return `<div hidden data-owner="${task}" data-index="${i}">${shots.map(([version,image])=>image?.sha256?
@@ -62,7 +73,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  })).join('')}</details>
  <p role=status id=chatAccess></p>
  <label>Request<textarea id=chatText rows=4 maxlength=6000 placeholder="Check continuity across these frames"></textarea></label>
- <p>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the analysis profile. Up to four model calls per segment of 12 frames or 25 references.</p>
+ <p>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the Assistant model. Up to four model calls per segment of 12 frames or 25 references.</p>
  <div class=row>${btn('chatSend','Send','','primary')}${btn('chatRefresh','Refresh')}</div>
  <p role=status id=chatStatus></p>
  ${btn('chatCheck','Check production locally')}<div id=chatChecks role=status></div>
@@ -93,7 +104,7 @@ function comparison(edit,esc){
   (result.retired.length?line('Retired',result.retired.join(', ')):'')
 }
 
-export function mount(p,link,api,btn,esc){
+export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  const box=document.querySelector('#assistant')
  if(!box)return
  const $=s=>box.querySelector(s),thread=$('#chatThread')
@@ -200,12 +211,80 @@ export function mount(p,link,api,btn,esc){
  box.refresh=refresh
  box.newChat=()=>{box.querySelectorAll('[data-render],[data-picture]').forEach(x=>x.checked=false);count();current.set(link.id,crypto.randomUUID());return refresh()}
  box.querySelector('[data-act=chatSend]').disabled=true
+ function applyCapabilities(caps){
+  const profile=settings.defaults.assistant
+  $('#chatActive').textContent=providerLabel(profile.provider)+' · '+(profile.model||'default model')+' · disk revision '+link.revision
+  $('#chatDestination').textContent=cli.has(profile.provider)?'Image inspection needs an API connection. Subscription CLIs accept text only.':
+   'Checked images go to '+providerLabel(profile.provider)+' · '+settings.profiles[profile.provider].base+' with each call for their segment, up to four.'
+  $('#chatCapability').textContent=(caps.warning?caps.warning+' · ':'')+caps.tools+' tools · '+(caps.vision?'Vision available':
+   cli.has(profile.provider)?'Text only · subscription CLIs do not accept images':'Text only · vision unavailable or unverified')
+  box.querySelectorAll('[data-picture]').forEach(x=>{x.disabled=!caps.vision;x.checked=false})
+  count()
+ }
  async function capabilities(){
+  const revision=settings.revision
   const caps=await (await api(path+'/capabilities')).json()
-  const profile=caps.warning?caps.warning+' · ':''
-  $('#chatCapability').textContent=profile+caps.tools+' tools · '+(caps.vision?'Vision available':'Text only · vision unavailable or unverified')
-  if(caps.vision)box.querySelectorAll('[data-picture]').forEach(x=>x.disabled=false)
+  if(revision===settings.revision)applyCapabilities(caps)
   $('#chatGuides').innerHTML=Object.entries(caps.guides).map(([k,v])=>`<label><input type=checkbox data-guide="${esc(k)}" value="${esc(v.digest)}"> ${esc(v.name)} · ${esc(v.version)}</label>`).join('')
  }
+ picker(box,api,btn,settings,next=>{
+  settings=next
+  saved(next)
+  applyCapabilities({tools:'Studio JSON',vision:readsImages(next,next.defaults.assistant)})
+ })
  Promise.all([refresh(),capabilities()]).then(()=>{box.querySelector('[data-act=chatSend]').disabled=false}).catch(e=>$('#chatStatus').textContent=e.message)
+}
+
+// Change the active profile in place so the composer, scope and permissions survive.
+function picker(box,api,btn,settings,saved){
+ const $=s=>box.querySelector(s),provider=$('#chatProvider'),model=$('#chatModel'),save=$('#chatProfileSave')
+ let loading=0,error='',saving=false
+ function cached(name){
+  const entry=suggestions.get(name)
+  return entry?.revision===settings.revision?entry.models:undefined
+ }
+ async function load(){
+  const name=provider.value,request=++loading,revision=settings.revision
+  error=''
+  show()
+  if(!connected(settings,name)||cached(name))return
+  try{
+   const data=await (await api('settings/'+name+'/models?revision='+revision+'&kind=text','POST')).json()
+   if(request!==loading||!box.isConnected)return
+   suggestions.set(name,{revision,models:data.models})
+  }catch(e){
+   if(request!==loading||!box.isConnected)return
+   error='Model list unavailable · '+e.message+' · Enter a model ID.'
+  }
+  show()
+ }
+ function show(){
+  const name=provider.value,ok=connected(settings,name),stored=settings.defaults.assistant
+  const missing=!cli.has(name)&&!model.value.trim()
+  model.placeholder=cli.has(name)?'Provider default':'Enter a model ID'
+  $('#chatModels').replaceChildren(...(cached(name)||[]).map(x=>new Option(x,x)))
+  $('#chatConnect').innerHTML=ok?'':btn('connect','Connect '+providerLabel(name)+'…',name)
+  const changed=name!==stored.provider||model.value.trim()!==stored.model
+  save.disabled=saving||!ok||!changed||missing
+  $('#chatPick').textContent=saving?'Saving…':!ok?providerLabel(name)+' is not connected.':
+   error||(missing?'Enter a model ID.':changed?'Not saved · '+capability(settings,{provider:name,model:model.value}):'')
+ }
+ provider.onchange=()=>{model.value='';load()}
+ model.oninput=()=>{error='';show()}
+ save.onclick=async()=>{
+  if(save.disabled)return
+  saving=provider.disabled=model.disabled=true
+  show()
+  try{
+   const payload=assistantPayload(settings,{provider:provider.value,model:model.value.trim()})
+   const next=await (await api('settings','PUT',new Blob([JSON.stringify(payload)],{type:'application/json'}))).json()
+   if(!box.isConnected)return
+   settings=next
+   model.value=next.defaults.assistant.model
+   saved(next)
+   load()
+  }catch(e){error=e.message}
+  finally{saving=provider.disabled=model.disabled=false;show()}
+ }
+ load()
 }

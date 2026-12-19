@@ -277,8 +277,8 @@ def install(app, store, preferences, body):
     def capabilities(key: UUID):
         with closing(store.connect()) as db:
             store.current(db, key)
-        profile = preferences.read().defaults.analysis
-        warning = "" if profile.model.strip() or profile.provider in inference.COMMANDS else "Set an analysis model before sending"
+        profile = preferences.read().defaults.assistant
+        warning = "" if profile.model.strip() or profile.provider in inference.COMMANDS else "Set an Assistant model before sending"
         return dict(vision=context.vision(profile), warning=warning, tools="Studio JSON", guides={
             k: {n: v for n, v in entry.items() if n != "text"} for k, entry in context.catalog().items()})
 
@@ -324,7 +324,7 @@ def install(app, store, preferences, body):
     def start(key, turn):
         settings = preferences.read()
         require(settings.revision == turn.settings, "Provider settings changed. Reopen Assistant.", 409)
-        profile = settings.defaults.analysis
+        profile = settings.defaults.assistant
         revision, raw = store.read(key)
         require(revision == turn.revision, "Reopen the latest disk revision.", 409)
         project = json.loads(raw)

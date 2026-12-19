@@ -5,6 +5,7 @@ from http.client import HTTPSConnection, HTTPException as TransportError
 import json
 import os
 import re
+import shutil
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -44,6 +45,9 @@ CATALOG_PATHS = {("nano", "image"): "/image-models", ("xai", "text"): "/language
 # Declared row types that can serve neither text drafting nor image generation.
 NEITHER = {"embedding", "embeddings", "audio", "video", "speech", "tts", "stt", "transcription",
            "rerank", "reranker", "moderation"}
+# Model IDs treated as image-capable. API connections only; CLIs are text-only.
+VISION = (r"(?:^|/)(?:gpt-4o|gpt-4\.1|gpt-5|o[34]|claude-(?:3|sonnet|opus|haiku)|gemini-[23]|grok-(?:[24]|vision)|qwen[^/]*-vl)"
+          r"(?:[.:-]|$)")
 OPENAI_IMAGE = re.compile(r"(?:^|[/-])(?:dall-e|gpt-image|chatgpt-image)", re.I)
 OPENAI_NOT_TEXT = re.compile(r"embed|tts|whisper|transcri|moderation|realtime|audio|speech|sora|dall-e|image"
                              r"|^(?:babbage|davinci)", re.I)
@@ -68,8 +72,12 @@ class Image(Strict):
 
 
 class Defaults(Strict):
+    # Phase 11A. The Assistant profile also runs manuscript analysis. `analysis` is the
+    # pre-11A profile, kept so older settings files load; nothing reads it now.
+    assistant: Text = Text()
     analysis: Text = Text()
     prompts: Text = Text(temperature=0.7)
+    prompts_same: bool = True
     references: Image = Image(model=SEEDREAM+"text-to-image", aspect="3:4", resolution="2k")
     scenes: Image = Image(model=SEEDREAM+"edit", aspect="16:9", resolution="3k")
     face: Literal["head and bare shoulders", "head and shoulders", "close-up"] = "head and bare shoulders"
@@ -77,6 +85,23 @@ class Defaults(Strict):
     reference_limit: int = Field(default=10, ge=1, le=10)
     concurrency: int = Field(default=1, ge=1, le=16)
     retries: int = Field(default=0, ge=0, le=10)
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_assistant(cls, data):
+        # Settings saved before Phase 11A keep their analysis model for the Assistant and
+        # their own prompt-writing profile.
+        if isinstance(data, dict) and "assistant" not in data and "analysis" in data:
+            data = dict(data, assistant=data["analysis"])
+            data.setdefault("prompts_same", False)
+        return data
+
+
+def task_profile(defaults, task):
+    """The profile a task runs on. Analysis uses the Assistant profile."""
+    if task == "analysis" or (task == "prompts" and defaults.prompts_same):
+        return defaults.assistant
+    return getattr(defaults, task)
 
 
 
@@ -111,8 +136,8 @@ class Settings(Strict):
 
     @model_validator(mode="after")
     def configured_endpoint(self):
-        for task in ("analysis", "prompts", "references", "scenes"):
-            name = getattr(self.defaults, task).provider
+        for task in ("assistant", "prompts", "references", "scenes"):
+            name = task_profile(self.defaults, task).provider
             if name in CUSTOM and not self.endpoints[name]:
                 raise ValueError
         if any(self.keys.get(name) and not self.endpoints[name] for name in CUSTOM):
@@ -134,7 +159,11 @@ class Settings(Strict):
         for name in NAMES:
             base, _, source = self.credentials(name)
             profiles[name] = dict(base=base, source=source, stored=bool(self.keys.get(name)))
-        return dict(revision=self.revision, defaults=self.defaults.model_dump(), profiles=profiles, limits=LIMITS)
+        for name, command in COMMANDS.items():
+            # Cheap presence check only. Test connection runs the login check.
+            profiles[name] = dict(base="", source="cli" if shutil.which(command[0]) else "missing", stored=False)
+        return dict(revision=self.revision, defaults=self.defaults.model_dump(), profiles=profiles, limits=LIMITS,
+                    vision=VISION)
 
 
 class Preferences:
@@ -184,6 +213,16 @@ class Preferences:
             old = self.read()
             if new.revision != old.revision:
                 raise HTTPException(409, "Settings changed elsewhere. Close and reopen to reload.")
+            # Allow unrelated edits on an unconfigured server, including legacy files.
+            for task in ("assistant", "prompts"):
+                if task == "prompts" and new.defaults.prompts_same:
+                    continue
+                profile = getattr(new.defaults, task)
+                previous = getattr(old.defaults, task)
+                activated = task == "prompts" and old.defaults.prompts_same
+                if (profile.provider not in COMMANDS and not profile.model.strip()
+                        and (activated or profile.provider != previous.provider or previous.model.strip())):
+                    raise HTTPException(422, "Enter a model ID for the selected text API.")
             for name in NAMES:
                 if name in new.keys:
                     if new.keys[name] and name in BUILTINS and os.getenv(BUILTINS[name][1]):
