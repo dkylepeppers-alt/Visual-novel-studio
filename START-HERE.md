@@ -22,7 +22,7 @@ For a storyboard revision choose a density and describe the change. Review offer
 
 ## Connect providers on Android
 
-1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. Choose **Settings** in Library. Inside a project, use **Settings**.
+1. Start the [local server](README.md#local-server-with-disk-projects) in Debian PRoot and open the printed link. With `--token-file` the link stays the same across restarts, so you can bookmark it. Opening it always loads the current version. Choose **Settings** in Library. Inside a project, use **Settings**.
 2. In **Connections**, open the Claude, ChatGPT or Grok card. For a subscription, sign in with the indicated command in the same Debian environment and user account that runs Studio, then choose **Test sign-in**. For an API key, enter the key or use an environment variable, save, then choose **Test connection**.
 3. In **Assistant and text**, choose the Assistant's provider and model. The Assistant also runs manuscript analysis. Prompt rewrites use the same model unless you clear **Same as Assistant**. In **Images**, set reference and scene profiles, resolution and framing. For each task, select a provider, tap **Load models**, then pick a **Model** or type a **Model ID**. Each picker filters by output type. A custom model with no recognized type can appear in both lists. SpicyAPI and NanoGPT work for both. Use **Jobs** for concurrency and status-check retries. Tap **Save settings**. These preferences apply across projects.
 4. Connection checks do not generate content. Back up the [encryption key](TOOLS.md#protecting-settings) separately.

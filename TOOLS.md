@@ -69,7 +69,7 @@ Save a profile before testing. A test issues a GET to the base URL plus `/models
 
 Saved keys are write-only from the browser. Leave a field blank to retain it or check **Remove stored key on save**. Changing a custom URL drops the old key. Environment keys take precedence. The server encrypts the complete settings document with Fernet and a randomly generated owner-only key. On startup it converts the previous plaintext file atomically and drops old spending fields. Old copies and backups may still contain plaintext.
 
-Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private path with `VNS_KEY_FILE` before startup. Back it up separately. A missing or mismatched key stops settings decryption. Restore the matching pair to recover. Encryption protects a copied settings file. Access to both files or the running server account can still expose credentials. Project data, job results and receipts are separate and unencrypted.
+The launch token is not a provider credential. With `--token-file` or `VNS_TOKEN_FILE` it is kept in a separate private file, for example `~/.config/visual-novel-studio/session-token`, never in settings, projects or exports. Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private path with `VNS_KEY_FILE` before startup. Back it up separately. A missing or mismatched key stops settings decryption. Restore the matching pair to recover. Encryption protects a copied settings file. Access to both files or the running server account can still expose credentials. Project data, job results and receipts are separate and unencrypted.
 
 ### Structured analysis
 

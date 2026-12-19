@@ -96,6 +96,7 @@ with tempfile.TemporaryDirectory() as home, generation.local_provider() as (endp
     r.server_gate(base, calls)
 """
 SUITES = [
+    ("launch token and token file", ["tests/launch.py"]),
     ("analysis", ["tests/analysis.py"]),
     ("production", ["tests/production.py"]),
     ("providers (loopback HTTPS)", ["tests/providers.py"]),
