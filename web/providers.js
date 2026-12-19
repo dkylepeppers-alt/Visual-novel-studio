@@ -123,7 +123,12 @@ export async function mountProviders(container,api,onSaved=()=>{}){
    ${items.map(([id])=>block(state,id)).join('')}</details>`).join('')}
   <p>Save changes before testing. A test checks the CLI sign-in or fetches a model list. It sends no story or generation request.</p></section>
   <section><h2>Assistant and text</h2><p>The Assistant also runs manuscript analysis. CLI defaults apply when no model is specified.</p>
-  ${task(state,'assistant')}${task(state,'prompts')}</section>
+  ${task(state,'assistant')}<details><summary>Advanced · manuscript analysis</summary>
+  ${number('analysis_context','Model context (tokens)',d.analysis_context,4096,2000000)}
+  ${number('analysis_target','Target segment budget',d.analysis_target,512,16000)}
+  ${select('analysis_format','Response format',['Auto','Schema','JSON','Prompt'],d.analysis_format)}
+  <small>Loading models fills in the selected model’s reported context when available. Check before saving.</small></details>
+  ${task(state,'prompts')}</section>
   <section><h2>Images</h2><p>Load models lists image models only. Use a model ID supported by your provider.</p>
   ${task(state,'references')}${task(state,'scenes')}
   <section><h3>Reference defaults</h3>
@@ -160,6 +165,14 @@ export async function mountProviders(container,api,onSaved=()=>{}){
   note.innerHTML=note.hidden?'':`${esc(providerLabel(provider))} is not connected. <button data-open="${provider}">Connect…</button>`
   const cap=find(`[data-task="${name}"] [data-capability]`)
   if(cap)cap.textContent=capability(state,{provider,model:id})
+ }
+ function detectContext(){
+  const catalog=catalogs.get(input('assistant_provider').value+':text')
+  const size=catalog?.contexts?.[input('assistant_model').value]
+  if(Number.isInteger(size)&&input('analysis_context').valueAsNumber!==size){
+   input('analysis_context').value=size
+   changed()
+  }
  }
  function showCatalog(name){
   const box2=find(`[data-catalog="${name}"]`)
@@ -205,7 +218,8 @@ export async function mountProviders(container,api,onSaved=()=>{}){
    }
   }
   for(const name of ['face','figure'])defaults[name]=input(name).value
-  for(const name of ['reference_limit','concurrency','retries'])defaults[name]=input(name).valueAsNumber
+  defaults.analysis_format=input('analysis_format').value
+  for(const name of ['analysis_context','analysis_target','reference_limit','concurrency','retries'])defaults[name]=input(name).valueAsNumber
   return {revision:state.revision,defaults,keys,endpoints}
  }
  const message=value=>{find('.prefFooter [role=status]').textContent=value}
@@ -224,8 +238,10 @@ export async function mountProviders(container,api,onSaved=()=>{}){
   if(e.target.dataset.pick){
    input(e.target.dataset.pick+'_model').value=e.target.value
    refresh(e.target.dataset.pick)
+   if(e.target.dataset.pick==='assistant')detectContext()
    return changed()
   }
+  if(e.target.name==='assistant_model')detectContext()
   if(e.target.name==='prompts_same')showSame()
   if(e.target.name?.endsWith('_provider')){
    const name=e.target.name.slice(0,-9)
@@ -250,6 +266,7 @@ export async function mountProviders(container,api,onSaved=()=>{}){
     const data=await (await api('settings/'+provider+'/models?revision='+state.revision+kind,'POST')).json()
     catalogs.set(data.provider+':'+(data.kind||'text'),data)
     showCatalog(data.provider)
+    if(b.dataset.load==='assistant')detectContext()
     for(const name in tasks)refresh(name)
     message(data.models.length?data.models.length+' '+(data.kind||'text')+' models · '+providerLabel(data.provider):'No models returned. Enter a model ID.')
    }else if(b.id==='savePrefs'){

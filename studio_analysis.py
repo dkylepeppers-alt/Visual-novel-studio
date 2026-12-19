@@ -243,6 +243,7 @@ def install_analysis(app,jobs,body,stale):
     from studio_production import install_production
     engine=Analysis(jobs,stale)
 
+    @app.post("/api/assistant/analyze",status_code=202)
     @app.post("/api/analysis",status_code=202)
     @app.post("/api/analysis/start",status_code=202)
     async def start(request: Request,background: BackgroundTasks):
@@ -250,6 +251,7 @@ def install_analysis(app,jobs,body,stale):
 
     # Production routes first: analysis/{id}/commit must not reach the run controls below.
     install_production(app,engine,body)
+    app.get("/api/assistant/analysis-status")(engine.latest)
     app.get("/api/analysis")(engine.latest)
     app.get("/api/analysis/{key}")(engine.status)
 

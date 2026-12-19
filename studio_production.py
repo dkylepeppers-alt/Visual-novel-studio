@@ -13,7 +13,7 @@ from fastapi import HTTPException, Request
 from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from studio_records import PREFIX, Strict, dump
+from studio_records import PREFIX, Strict, dump, Fact, Run, consolidate, verify
 
 KINDS = list(PREFIX)
 VISUAL = ("character", "location", "wardrobe", "object")
@@ -132,7 +132,7 @@ def validate(ws):
 
 # Reconcile a completed run with committed records. A run replaces evidence only within its scope,
 # focus and categories. Locked records and fields, manual facts and edits, statuses and references survive.
-def adopt(ws, draft):
+def adopt(ws, draft, selected=None):
     out = deepcopy(ws)
     o = draft.get("options") or {}
     scope = set(o.get("scope") or [])
@@ -145,6 +145,14 @@ def adopt(ws, draft):
 
     carried = {(t["entity"], t["start"], t["field"], t["value"]) for t in draft.get("timeline", [])}
     incoming, ids = {}, {}
+    partial = selected is not None and len(selected) < len(draft.get("entities", []))
+    if selected is not None:
+        wanted = set(selected)
+        entities = [e for e in draft["entities"] if e["id"] in wanted]
+        check(len(wanted) == len(entities) == len(selected) and wanted, "Select valid proposal IDs.")
+        citations = {(f["passage"], f["name"], f["field"]) for e in entities for f in e["facts"]}
+        draft = dict(draft, entities=entities, conflicts=[
+            c for c in draft.get("conflicts", []) if (c["passage"], c["name"], c["field"]) in citations])
     for e in draft.get("entities", []):
         if not e.get("facts"):
             continue
@@ -166,6 +174,9 @@ def adopt(ws, draft):
                 state=f["provenance"] == "explicit" and (e["id"], f["start"], f["field"], f["value"]) in carried))
     for r in out["records"]:
         if r["locked"] or r["status"] == "merged":
+            continue
+        # Rejecting or omitting a proposal cannot remove the old record's evidence.
+        if selected is not None and r["id"] not in incoming:
             continue
         before = len(r["facts"])
         kept = [f for f in r["facts"] if not replaces(r, f) or locked(r, f["field"])]
@@ -210,9 +221,10 @@ def adopt(ws, draft):
                          first["passage"], first["name"], first["field"])
     for c in draft.get("conflicts", []):
         flag(c["reason"], c["passage"], c["name"], c["field"], c.get("previous"))
-    if scope or focus or categories != set(KINDS):
+    if partial or scope or focus or categories != set(KINDS):
         recheck(out, flag)
-    out["changed"] = [p for p in out["changed"] if scope and p not in scope]
+    if not partial:
+        out["changed"] = [p for p in out["changed"] if scope and p not in scope]
     out["runs"] = ([x for x in out["runs"] if x != draft.get("run")] + [draft.get("run")])[-50:]
     out["fingerprint"] = draft.get("fingerprint")
     return out
@@ -395,6 +407,10 @@ class Source(Strict):
 
 
 class Compare(Base):
+    selected: list[str] | None = Field(default=None, min_length=1, max_length=100000)
+    fingerprint: str | None = None
+    restored: Run | None = None
+    facts: list[Fact] | None = Field(default=None, max_length=100000)
     run: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
     before: Source | None = None
     after: Source | None = None
@@ -490,8 +506,31 @@ class Production:
             with self.jobs.db() as db:
                 row = db.execute("SELECT project,result FROM analysis_runs WHERE id=? AND state='complete'",
                                  (body.run,)).fetchone()
-            check(row and row["project"] == body.project, "No completed analysis for this project.")
-            draft = json.loads(row["result"])
+            if row and row["project"] == body.project:
+                draft = json.loads(row["result"])
+            else:
+                # A portable backup has no matching run in this server. Rebuild evidence
+                # from the source, never trust imported offsets, IDs or record links.
+                src = body.restored
+                check(src and src.id == body.run and src.project == body.project and body.facts,
+                      "No completed analysis for this project.")
+                try:
+                    parts = list(src.parts())
+                    facts = []
+                    for i in range(0, len(body.facts), 1000):
+                        chunk = body.facts[i:i+1000]
+                        valid, bad = verify(dump({"facts":[f.model_dump() for f in chunk]}), parts, src.options)
+                        check(not bad and len(valid) == len(chunk), "Invalid restored evidence.")
+                        facts.extend(valid)
+                    draft = dict(run=body.run, fingerprint=src.fingerprint(), options=src.options.model_dump(),
+                                 **consolidate(facts))
+                except ValueError:
+                    raise HTTPException(422, "Invalid restored manuscript.") from None
+            if body.fingerprint is not None and body.fingerprint != draft["fingerprint"]:
+                conflict("The manuscript changed. Start a fresh analysis.")
+            base = draft["options"].get("base_revision")
+            if base is not None and base != body.revision:
+                conflict("Production records changed during analysis. Start a fresh analysis.")
             summary = "Apply analysis · " + (f"{len(draft['options'].get('scope') or [])} passages"
                                               if draft["options"].get("scope") else "whole manuscript")
         else:
@@ -502,7 +541,7 @@ class Production:
             if ws["revision"] != body.revision:
                 conflict("Production records changed. Reload them and try again.")
             if body.run:
-                proposed = adopt(ws, draft)
+                proposed = adopt(ws, draft, body.selected)
             else:
                 proposed = rebase(deepcopy(ws), [p.model_dump() for p in body.before.passages],
                                   [p.model_dump() for p in body.after.passages], body.after.manuscript)

@@ -53,13 +53,13 @@ Studio encrypts `providers.json` on first server startup after upgrading. Protec
 
 ## Generate in Studio
 
-Story → Analysis shows the latest manuscript request, elapsed time and errors even after 100 newer prompt or image requests. Cancel analysis stops local processing. A provider may still charge for a submitted request.
+Assistant → Analysis status and proposals shows the latest segmented run for this project. Check the selected passages before Send. Pause, resume, retry or cancel there. Provider charges can still apply to requests already submitted.
 
 | Location | Action | Result |
 | --- | --- | --- |
-| Story | Structured analysis | Resumable multi-request extraction, source evidence, relationships and continuity. Save production draft keeps the draft. Preview changes, then Commit to production records. |
-| Story | Analyze manuscript | Editable production notes. Save analysis keeps the original manuscript intact. |
-| Storyboard → Plan illustrations | Suggest beats | Structured analysis of the planner scope for beats and anchors only, with your instruction. Commit the draft, then preview the plan. |
+| Assistant | Analyze the story | Extract records with evidence. Accept or reject each proposal, preview the selection and commit. Save production draft keeps a portable copy. |
+| Story → Story bible | Notes | Read production notes saved by earlier versions. |
+| Assistant | Plan illustrations… | Extract beats and anchors from the chosen scope. Committing the records opens the manual storyboard preview. Only Apply changes frames. |
 | Assets → Reference images | Draft prompt | Editable prompt from the reference evidence, using the text profile |
 | Assets → Reference images | Generate reference | One new take on that reference. The master stays until you select it |
 | Assets → Reference images | Upload take | One new take from a PNG, JPEG or WebP file. The master stays until you select it |
@@ -88,7 +88,7 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 | Destination | What you can do |
 | --- | --- |
 | Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
-| Story | Manuscript, Story bible, Timeline, Issues and Analysis. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
+| Story | Manuscript, Story bible, Timeline and Issues. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
 | Assets | Review production records in Characters, Locations, Wardrobes and Objects. **Reference images** builds masters for the reference plan: draft a prompt, upload or generate a take, compare takes, select a master, lock it and record approval. Dependent references wait for an approved master. |
 | Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. Each card’s **⋯** menu offers **Move anchor**, **Split frame**, **Merge with next** and **Lock** or **Unlock**, previewed first and undoable. Approved, locked or pinned frames need **Unlock** first. Merging frames with possible server work requires a connection. Undo keeps subsequent renders and edits. |
 | Storyboard → Editor | One frame from brief to master. The header shows ID, chapter, scene, excerpt, the insertion point and review flags. **Brief** edits the shot brief and each visible person's expression and gaze. **References** offers **Resolve plan**, **Attach previous frame**, Move up and Move down. **Prompt** keeps provenance and earlier versions. **Render** saves provider, model, aspect, resolution (fixed pixel size on OpenAI) and options for this scene, flags provider limits and adds external renders up to 25 MB. **Takes** selects the master and records approval. |

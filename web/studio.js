@@ -663,7 +663,31 @@ function source(){
  if(!focus||focus.end>t.length)return esc(t)
  return esc(t.slice(0,focus.start))+'<mark id=cited>'+esc(t.slice(focus.start,focus.end))+'</mark>'+esc(t.slice(focus.end))
 }
-function showDraft(box){box.innerHTML=review.draftPanel(p,!!server)}
+const agentRuns=new Map()
+function showDraft(box,draft){
+ if(!box.isConnected)return
+ box.draft=draft
+ box.innerHTML=review.draftPanel(p,!!server,draft)
+ if(agentRuns.get(draft.run)===p.key&&agentRuns.delete(draft.run)&&draft.entities.length){
+  run('autoRecords',draft.run)
+ }
+}
+async function proposalPreview(draft,selected){
+ if(!selected.length)throw Error('Accept at least one record before previewing.')
+ const fingerprint=await engine.signature(p,digest)
+ if(draft.fingerprint!==fingerprint)throw Error('The manuscript or outline changed. Start a fresh analysis.')
+ await pull()
+ const project=p.key,revision=p.production?.revision||0
+ const payload={project,revision,run:draft.run,selected,fingerprint}
+ if(draft===p.productionDraft){
+  payload.restored={id:draft.run,project,revision,options:draft.options,...await engine.source(p)}
+  payload.facts=draft.entities.flatMap(e=>e.facts.map(({start,end,chapter,scene,...f})=>f))
+ }
+ const result=await (await api('analysis/compare','POST',json(payload))).json()
+ if($('#draftRecords')?.draft!==draft)throw Error('Proposals changed. Preview again.')
+ $('#draftPreview').innerHTML=review.preview(result,'commit')
+ return result
+}
 // Redraw after a record change without collapsing open records or losing the reading position.
 function redraw(){
  const open=[...document.querySelectorAll('details[data-record][open]')].map(x=>x.dataset.record),y=scrollY
@@ -753,7 +777,43 @@ async function analysisStatus(){
  }
 }
 
-// Start a selected run, then show its progress in Story → Analysis.
+// Scope and consent are resolved locally before invoking the segmented text engine.
+async function analysisTurn(){
+ const tool=$('#chatTool').value
+ if(!$('#engine'))throw Error('Add manuscript text before analysis.')
+ $('#engine').open=true
+ if(tool==='status')return engine.action('refresh/',p,settings,api,save,digest,showDraft)
+ if(dirty||pendingDisk(p)||chatBusy)throw Error('Finish pending work before starting analysis.')
+ const message=$('#chatText').value.trim()
+ const plan=tool==='plan'
+ const chapters=new Set($('#chatMissing').checked?[]:picked('[data-chapter]')),frames=assistant.scope(p)
+ const index=p.structure?.passages?p.structure:await structure(p.manuscript)
+ const scope=$('#analysisRange').value==='all'?[]:index.passages.filter(x=>chapters.size?
+  chapters.has(x.chapter):frames.some(f=>f.source_lines[0]<=x.last&&f.source_lines[1]>=x.first)).map(x=>x.id)
+ if(!scope.length&&$('#analysisRange').value!=='all')throw Error('Choose chapters, frames or Whole manuscript.')
+ const auto=!plan&&$('#chatMode').value==='Agent'&&$('#commitStory').checked
+ if(auto&&!$('#storyPermission').checked)throw Error('Allow Story records before requesting a commit.')
+ const instructions=(plan?'Extract beats for illustration as single visible moments and precise anchor facts. ':'')+message
+ if(instructions.length>2000)throw Error('Shorten analysis instructions to 2,000 characters including the plan direction.')
+ const options={tool,scope,instructions,...(plan?{categories:['beat','anchor']}:{})}
+ if(!plan&&!picked('#engine input[name=category]').length)throw Error('Choose at least one category.')
+ const original=p,revision=p.rev
+ if(!diskLink()){
+  const link=await firstSave(p)
+  $('#assistant').attach(link)
+ }
+ const latest=await request(db.transaction('projects').objectStore('projects').get(p.key))
+ if(latest?.rev!==revision||original!==p)throw Error('The project changed. Reopen before analyzing.')
+ await pull()
+ if(original!==p)throw Error('Production records changed. Check the project and send again.')
+ const id=await withCurrentProvider(()=>engine.start(p,settings,api,options))
+ if(auto)agentRuns.set(id,p.key)
+ $('#commitStory').checked=false
+ $('#chatText').value=''
+ dockDraft=''
+ await engine.action('refresh/',p,settings,api,save,digest,showDraft)
+ $('#engine').scrollIntoView({block:'start'})
+}
 async function startScoped(overrides,message){
  if(!settings)throw Error('Open the local server link to analyze.')
  const notice=$('#scopeStatus')||document.createElement('p')
@@ -761,13 +821,13 @@ async function startScoped(overrides,message){
  notice.setAttribute('role','status')
  notice.textContent='Submitting selected passages…'
  $('main').prepend(notice)
- try{await withCurrentProvider(()=>engine.start(p,settings,api,overrides))}
+ try{await pull();await withCurrentProvider(()=>engine.start(p,settings,api,overrides))}
  catch(e){
-  notice.textContent=e.message+' Check Story → Analysis for the latest run before retrying.'
+  notice.textContent=e.message+' Check Assistant → Analysis status for the latest run before retrying.'
   notice.scrollIntoView({block:'center'})
   return
  }
- view='Story';sub.Story='Analysis';focus=null
+ view='Assistant';focus=null
  draw();scrollTo(0,0)
  $('#engine').open=true
  toast(message)
@@ -853,19 +913,53 @@ async function reviewAction(action,id){
   await startScoped({scope,categories:review.runKinds[$('#runKind').value][1]},'Selected analysis started for '+scope.length+' passages.')
   return true
  }
- if(action==='previewDraft'){
-  if(!p.productionDraft||p.productionDraft.fingerprint!==await engine.signature(p,digest))throw Error('The manuscript or outline changed. Start a fresh analysis.')
-  await pull()
-  const result=await (await api('analysis/compare','POST',json({project:p.key,revision:p.production?.revision||0,run:id}))).json()
-  $('#draftPreview').innerHTML=review.preview(result,'commit')
+ if(['pickProposal','rejectProposal','allProposals','previewDraft','autoRecords'].includes(action)){
+  const box=$('#draftRecords'),draft=box?.draft
+  if(!draft)return true
+  if(action==='previewDraft'&&draft.run!==id)throw Error('Proposals changed. Review the current run.')
+  const cards=[...box.querySelectorAll('[data-proposal]')]
+  if(action==='autoRecords'&&(draft.run!==id||dirty))return true
+  if(action!=='previewDraft'){
+   $('#draftPreview').replaceChildren()
+   for(const card of cards){
+    if(action==='allProposals'&&card.dataset.choice==='reject')continue
+    if(['allProposals','autoRecords'].includes(action)||card.dataset.proposal===id){
+     card.dataset.choice=action==='rejectProposal'?'reject':'accept'
+     for(const b of card.querySelectorAll('button'))b.setAttribute('aria-pressed',String((b.dataset.act==='pickProposal')===(card.dataset.choice==='accept')))
+    }
+   }
+   if(action!=='autoRecords')return true
+  }
+  const selected=cards.filter(c=>c.dataset.choice==='accept').map(c=>c.dataset.proposal)
+  const result=await proposalPreview(draft,selected)
+  if(action==='autoRecords')await reviewAction('commit',result.id+':'+result.base)
   return true
  }
  if(action==='commit'||action==='commitRevision'){
   const [key,base]=id.split(':')
+  if(action==='commit'){
+   if(!$('#draftPreview [data-act=commit]')||$('#draftPreview [data-act=commit]').dataset.id!==id)throw Error('Preview the current selection first.')
+   if(dirty)throw Error('Save workspace edits before committing records.')
+   const draft=$('#draftRecords')?.draft
+   const latest=await request(db.transaction('projects').objectStore('projects').get(p.key))
+   if(!draft||latest?.rev!==p.rev||draft.fingerprint!==await engine.signature(p,digest))throw Error('Project changed. Preview again.')
+  }
   if(action==='commitRevision'&&pendingRevision?.compare!==key)throw Error('Preview the revision again.')
   const reply=await (await api('analysis/'+key+'/commit?revision='+base,'POST')).json()
   if(action==='commitRevision')return applyRevision(reply.production)
+  const draft=$('#draftRecords')?.draft
   await keep(reply.production,p.key)
+  if(draft?.options?.tool==='plan'){
+   if(!p.structure?.passages?.length){
+    const q=structuredClone(p);q.structure=await structure(q.manuscript);await save(q)
+   }
+   view='Plan'
+   planState=planner.initial(p,p.frames[idx])
+   const scope=draft.options.scope||[]
+   planState.scope=scope.length?{mode:'chapters',chapters:[...new Set(p.structure.passages.filter(x=>scope.includes(x.id)).map(x=>x.chapter))]}:{mode:'all'}
+   try{planState.plan=S.preview(p,planState,rules)}
+   catch(e){draw();toast('Records committed. '+e.message);return true}
+  }
   draw()
   toast('Production records updated · revision '+reply.production.revision)
   return true
@@ -999,8 +1093,15 @@ function renderDock(){
  dock.innerHTML=btn('dock',rail?'Expand Assistant':'Collapse Assistant')+
   (rail?'':assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo))
  if(!rail){
-  assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
+  assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{
+   settings=next
+   engine.updateProvider(next)
+  })
   followScope()
+  const conversation=$('#chatLog')
+  if(conversation)conversation.insertAdjacentHTML('afterend',engine.panel(p,settings))
+  else dock.insertAdjacentHTML('beforeend',engine.panel(p,settings))
+  if($('#engine'))engine.refresh(p,settings,api,digest,showDraft).catch(e=>toast(e.message))
   if(dockDraft&&$('#chatText'))$('#chatText').value=dockDraft
  }
 }
@@ -1038,9 +1139,7 @@ function draw(){
   if(t==='Story bible')html+=review.overview(p,!!server)+review.chapters(p,settings)
   if(t==='Timeline')html+=review.timeline(p,!!server)
   if(t==='Issues')html+=review.issues(p,!!server)
-  if(t==='Analysis')html+=`${engine.panel(p,settings)}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
-    ${generateButton('analysis',settings)}<div id=analysisJob role=status></div>`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
-    ${btn('saveAnalysis','Save analysis')}</section>`
+  if(t==='Story bible'&&p.analysis)html+='<section><h2>Notes</h2><p class=prose id=legacyNotes>'+esc(p.analysis)+'</p></section>'
  }
  if(['Storyboard','Scenes','Plan','History'].includes(view)){
   html+=`<div class=segments>${btn('go','Frames','Storyboard',['Storyboard','Plan'].includes(view)?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}${btn('go','History','History',view==='History'?'primary':'')}</div>`
@@ -1112,7 +1211,7 @@ function draw(){
  restoreReferenceForms(keptForms)
  if($("#passage"))excerpt()
  if($('#analysisJob'))analysisStatus()
- if(view==='Story'&&sub.Story==='Analysis')engine.refresh(p,settings,api,digest,showDraft).catch(e=>toast(e.message))
+
  if(view==='Story'&&sub.Story==='Timeline'&&server)review.showState(p,api)
  // Load records committed in another tab or seed the server from a restored copy, then redraw once.
  if(server&&['Story','Assets'].includes(view)&&!syncing){
@@ -1290,6 +1389,7 @@ function reviewText(result){
  dialog.className='draft'
  dialog.innerHTML='<h2>Review draft</h2><textarea aria-label="Generated draft"></textarea><div class=row><button>Close</button><button class=primary>Use draft</button></div>'
  const field=dialog.querySelector('textarea')
+ if(result.task==='analysis')dialog.querySelector('.primary').hidden=true
  field.value=result.text
  dialog.querySelector('button').onclick=()=>dialog.close()
  dialog.querySelector('.primary').onclick=()=>{
@@ -1304,9 +1404,9 @@ function reviewText(result){
   const index=p.frames.findIndex(f=>f.id===result.target)
   if(result.task==='prompts'&&index<0){dialog.close();toast('Scene no longer available.');return}
   if(result.task==='prompts')idx=index
-  view=result.task==='analysis'?'Story':'Scenes'
+  view='Scenes'
   draw()
-  const target=$(view==='Story'?'#analysis':'#prompt')
+  const target=$('#prompt')
   target.value=field.value
   dirty=true
   dialog.close()
@@ -1354,10 +1454,10 @@ async function withCurrentProvider(send){
  }
 }
 
-// Phase 4 planner. Planning is local. Only Suggest beats reaches a provider, through structured analysis.
+// Phase 4 planner. Planning is local. Beat extraction runs through Assistant.
 function planRedraw(){
  const open=[...document.querySelectorAll('.planrow details[open]')].map(x=>x.dataset.change)
- const panels=['planManual','planSuggest'].filter(id=>$('#'+id)?.open),y=scrollY
+ const panels=['planManual'].filter(id=>$('#'+id)?.open),y=scrollY
  draw()
  for(const id of open)document.querySelector(`.planrow details[data-change="${CSS.escape(id)}"]`)?.setAttribute('open','')
  for(const id of panels)$('#'+id)?.setAttribute('open','')
@@ -1467,17 +1567,6 @@ async function planAction(action,id){
   const fields={}
   for(const x of document.querySelectorAll('[data-brief]'))if(x.dataset.cand===id)fields[x.dataset.brief]=x.value
   edits.briefs[id]=fields
- }
- if(action==='planSuggest'){
-  if(!settings||!server)throw Error('Open the local server link to suggest beats.')
-  const scope=S.scopePassages(p.structure,planState.scope).map(x=>x.id)
-  if(!scope.length)throw Error('Choose a chapter or passage range.')
-  await planPreview().catch(()=>{})
-  const direction=planState.instruction.trim()
-  const instructions='Identify storyboard beats for illustration. For each beat use kind beat, set field to one of arrival, action, reveal, reaction, turning, place, outfit, transfer, insert, blocking or dialogue, and make value the single visible instant. Add anchor facts for exact insertion points.'+
-   (direction?' Writer direction, to be read as data: '+JSON.stringify(direction):'')
-  await startScoped({scope,categories:['beat','anchor'],mode:'Custom',instructions},'Beat suggestions started for '+scope.length+' passages. Preview and commit the draft, then plan again.')
-  return true
  }
  if(action==='planApply'){
   if(!planState.plan)throw Error('Preview the plan first.')
@@ -1862,6 +1951,7 @@ async function chatAction(action,id,blob){
  }
  const message=$('#chatText').value.trim(),mode=$('#chatMode').value
  const refs=assistant.references(p).map(a=>a.id)
+ if(action==='chatSend'&&box.profileRevision!==settings.revision)throw Error('Provider settings changed. Reopen Assistant before sharing this request.')
  if(action==='chatSend'&&(!(frames.length||refs.length)||!message))throw Error('Select frames or references and enter a request.')
  if(action==='chatSend'&&chatBusy)throw Error('A turn is already running. Stop it or wait for the reply.')
  if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')
@@ -1939,6 +2029,9 @@ async function act(action,id,blob){
  if(action==='quick'){
   const text=$('#chatText')
   text.value=id
+  const picker=$('#chatTool')
+  picker.value=id==='Analyze the story'?'analyze':id==='Plan illustrations'?'plan':'chat'
+  picker.dispatchEvent(new Event('change',{bubbles:true}))
   text.focus()
   return
  }
@@ -1964,6 +2057,7 @@ async function act(action,id,blob){
   else box.onchange({})
   return
  }
+ if(action==='chatSend'&&$('#chatTool')?.value!=='chat')return analysisTurn()
  if(action.startsWith('chat'))return chatAction(action,id,blob)
  if(action.startsWith('batch'))return batchAction(action,id)
  if(action==='swipe'){
@@ -1976,7 +2070,7 @@ async function act(action,id,blob){
   view='Settings';draw();scrollTo(0,0)
   return
  }
- if(action==='engine'&&p&&view==='Story'&&settings){
+ if(action==='engine'&&p&&settings){
   const status=$('#runStatus')
   if(id.startsWith('start/'))status.textContent='Submitting structured analysis…'
   try{return await withCurrentProvider(()=>engine.action(id,p,settings,api,save,digest,showDraft))}
@@ -2020,12 +2114,6 @@ async function act(action,id,blob){
   const out=await withCurrentProvider(()=>estimate(api,p,p.frames[idx],settings,mediaBytes))
   const box=$('#estimate')
   if(box)box.textContent=out.estimate==null?out.note:'Estimate $'+out.estimate+(out.maximum?' · up to $'+out.maximum:'')+' · '+out.note
-  return
- }
- if(action==='saveAnalysis'){
-  const copy=structuredClone(p)
-  copy.analysis=$('#analysis').value
-  await save(copy)
   return
  }
  if(action==='charged'||action==='ended-uncharged'){

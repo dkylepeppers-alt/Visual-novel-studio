@@ -66,18 +66,28 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     expect(t.locator('h1')).to_have_text('Storyboard')
 
     # The server runs the analysis. The saved draft is previewed against committed records, then committed.
-    click('Story')
-    click('Analysis')
-    t.locator('#engine > summary').click()
-    click('Start structured analysis')
+    click('Assistant')
+    click('Analyze the story')
+    t.select_option('#analysisRange','all')
+    click('Send')
     click('Save production draft')
-    for tab in ['Manuscript', 'Story bible', 'Timeline', 'Issues', 'Analysis']:
+    click('Story')
+    for tab in ['Manuscript', 'Story bible', 'Timeline', 'Issues']:
         click(tab)
         wide()
+    click('Assistant')
+    expect(t.locator('[data-proposal]')).to_have_count(4)
+    click('Reject')
+    click('Accept all eligible')
+    click('Preview changes')
+    expect(t.locator('#draftPreview')).to_contain_text('3 new records')
+    click('Accept')
+    expect(t.locator('#draftPreview')).to_be_empty()
     click('Preview changes')
     expect(t.locator('#draftPreview')).to_contain_text('4 new records')
     click('Commit to production records')
     expect(t.locator('#draftRecords')).to_contain_text('This draft is committed')
+    click('Story')
     click('Story bible')
     expect(t.locator('.counts')).to_contain_text('Open issues · 1')
     click('Characters · 2')
@@ -184,7 +194,7 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     # A sync response that arrives after switching projects is discarded.
     click('Library')
     t.set_input_files('input[data-file=import]', dict(name='other.json', mimeType='application/json',
-                      buffer=json.dumps(dict(project, title='Other copy')).encode()))
+                      buffer=json.dumps(dict(project, title='Other copy', analysis='Older notes')).encode()))
     expect(t.locator('.project small')).to_have_text('Other copy')
     click('Library')
     click('Open story', t.locator('article', has_text='Reviewed copy'))
@@ -204,7 +214,53 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
         route.continue_()
     t.unroute('**/api/entities?project=*')
     t.wait_for_timeout(1000)
+    click('Story')
+    click('Story bible')
+    expect(t.locator('#legacyNotes')).to_have_text('Older notes')
     assert 'production' not in export(), 'records leaked into another project'
+
+    # A scoped Review survives a reload. Restore the portable draft under a fresh key.
+    click('Assistant')
+    t.select_option('#chatMode','Review')
+    click('Analyze the story')
+    click('Send')
+    click('Save production draft')
+    expect(t.locator('[data-proposal]')).to_have_count(1)
+    portable = export()
+    assert 'production' not in portable
+    assert portable['productionDraft']['options']['scope'] == ['P000002']
+    click('Library')
+    t.set_input_files('input[data-file=import]',dict(name='restored.json',mimeType='application/json',
+                      buffer=json.dumps(dict(portable,title='Restored proposals')).encode()))
+    click('Assistant')
+    click('Accept all eligible')
+    click('Preview changes')
+    expect(t.locator('#draftPreview')).to_contain_text('1 new record')
+    click('Commit to production records')
+    expect(t.locator('#draftRecords')).to_contain_text('This draft is committed')
+    # Agent may only commit on a separate, explicit request with permission.
+    t.select_option('#chatMode','Agent')
+    click('Analyze the story')
+    t.select_option('#analysisRange','all')
+    t.check('#commitStory')
+    click('Send')
+    expect(t.locator('output')).to_contain_text('Allow Story records')
+    t.check('#storyPermission')
+    click('Send')
+    expect(t.locator('#draftRecords')).to_contain_text('Production revision 2',timeout=12000)
+    # Planning extracts only beats. Commit opens a preview, leaving the frame set intact.
+    FACTS.append(fact('beat','Arrival','arrival','Ada at the door','red coat','event'))
+    click('Plan illustrations…')
+    t.select_option('#analysisRange','all')
+    click('Send')
+    expect(t.locator('[data-proposal]')).to_have_count(1)
+    expect(t.locator('[data-proposal]')).to_contain_text('Ada at the door')
+    click('Accept all eligible')
+    click('Preview changes')
+    click('Commit to production records')
+    expect(t.locator('#planScope')).to_be_visible()
+    expect(t.locator('[data-act=planApply]')).to_be_visible()
+    assert len(export()['frames'])==2
 
     # Reopen offline: committed records stay readable, and review controls are disabled without the server.
     t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
