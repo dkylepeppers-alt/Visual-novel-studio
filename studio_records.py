@@ -23,6 +23,10 @@ class Span(Strict):
 
 
 class Options(Strict):
+    # Local Assistant metadata. Never included in the provider instructions.
+    tool: Literal["analyze", "plan"] = "analyze"
+    thread: str = Field(default="", max_length=64)
+    base_revision: int | None = Field(default=None, ge=0)
     mode: Literal["Quick", "Standard", "Detailed", "Custom"] = "Standard"
     gaps: Literal["Strict", "Assisted", "Automatic", "Manual"] = "Assisted"
     categories: list[Kind] = Field(default_factory=lambda:list(PREFIX), min_length=1, max_length=8)

@@ -69,6 +69,14 @@ class ProductionRoutes(unittest.TestCase):
             first = run(source(TEXT))
             self.assertEqual(call(f"analysis/{first}/conflicts")[0]["reason"], "Unexplained change")
             self.assertEqual(len(call(f"analysis/{first}/results")["entities"]), 4)
+            draft = call(f"analysis/{first}/results")
+            picked = [draft["entities"][0]["id"]]
+            call("analysis/compare", dict(project="novel", revision=0, run=first, selected=["unknown"]), 422)
+            call("analysis/compare", dict(project="novel", revision=0, run=first, selected=picked,
+                                          fingerprint="outdated"), 409)
+            subset = call("analysis/compare", dict(project="novel", revision=0, run=first, selected=picked))
+            self.assertEqual(subset["preview"]["records"]["added"], ["CHAR001"])
+            self.assertEqual(call("entities?project=novel")["records"], [])
             preview, done = commit(dict(revision=0, run=first))
             self.assertEqual(preview["preview"]["records"]["added"], ["CHAR001", "CHAR002", "OBJ001", "EVT001"])
             ws = done["production"]
