@@ -236,3 +236,8 @@ header:has(#projectBar:not([hidden]))>:is(img,strong){display:none}
 .queueSheet{max-height:calc(100dvh - 205px);overflow:auto;overscroll-behavior:contain}
 
 @media(max-width:899px){#dock>[data-act=dock]{display:none}}
+@media(max-width:420px){
+ nav button{font-size:11px;letter-spacing:-.25px;flex:1 1 0}
+ nav button[data-id=Storyboard]{flex-grow:1.32}
+ nav button[data-id=Assistant]{flex-grow:1.15}
+}
