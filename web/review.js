@@ -4,7 +4,7 @@ import * as P from './production.js'
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
 const plural=(n,word)=>n+' '+word+(n===1?'':'s')
-export const storyTabs=['Manuscript','Overview','Chapters','Timeline','Issues','Analysis']
+export const storyTabs=['Manuscript','Story bible','Timeline','Issues','Analysis']
 export const assetTabs=['Characters','Locations','Wardrobes','Objects','Reference images']
 export const tabKind={Characters:'character',Locations:'location',Wardrobes:'wardrobe',Objects:'object'}
 const tabOf=Object.fromEntries(Object.entries(tabKind).map(([t,k])=>[k,t]))
@@ -35,7 +35,7 @@ export function overview(p,connected){
  ${btn('tab','Open issues · '+open,'Story:Issues')}
  ${btn('filter','Awaiting approval · '+waiting,'Characters:draft')}
  ${btn('tab','Stale citations · '+stale,'Story:Issues')}
- ${btn('tab','Changed passages · '+ws.changed.length,'Story:Chapters')}</div>
+ ${btn('tab','Changed passages · '+ws.changed.length,'Story:Story bible')}</div>
  ${connected?'':offline}
  <section><h2>Recent changes</h2>${ws.history.slice(-5).reverse().map(h=>`<p>r${esc(h.revision)} · ${esc(h.summary)}</p>`).join('')||'None yet.'}</section>
  <section><h2>Phase 4 hand-off</h2><p>Exports reviewed records, continuity, beats, anchors, frames and reference needs. It never starts a render.</p>

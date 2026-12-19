@@ -46,7 +46,7 @@ with sync_playwright() as pw:
         expect(t.locator('.planrow')).to_have_count(3)
         expect(t.get_by_text('Visual Novel Illustrator 2.3.2', exact=False)).to_be_visible()
         assert t.locator('nav button').count() == 5
-        expect(t.locator('nav [aria-current=page]')).to_have_text('Scenes')
+        expect(t.locator('nav [aria-current=page]')).to_have_text('Storyboard')
         no_overflow(t, width)
         # Expand a row by tap. The insertion marker sits in the prose.
         tap(t.locator('.planrow summary').nth(2))
@@ -92,12 +92,13 @@ with sync_playwright() as pw:
         if width == 1280:
             # Portable export and restore keep the applied plan.
             with t.expect_download() as download:
-                t.locator('#more').click()
+                t.locator('header [data-id=Settings]').click()
                 t.get_by_role('button', name='Export project').click()
             exported = open(download.value.path(), 'rb').read()
             data = json.loads(exported)
             assert [f['id'] for f in data['frames']] == ['F001', 'F002'] and data['storyboard']['current'] == 'PLAN001'
             assert data['frames'][0]['plan']['skill']['version'] == '2.3.2'
+            t.locator('#switcher summary').click()
             t.get_by_role('button', name='Library').click()
             t.set_input_files('input[data-file=import]', dict(name='copy.studio.json', mimeType='application/json', buffer=exported))
             expect(t.locator('h1')).to_have_text('Storyboard')
@@ -157,7 +158,7 @@ with sync_playwright() as pw:
             c.set_offline(True)
             t.reload()
             t.get_by_role('button', name='Open story').click()
-            tap(t.locator('nav').get_by_role('button', name='Scenes'))
+            tap(t.locator('nav').get_by_role('button', name='Storyboard'))
             tap(t.get_by_role('button', name='Plan illustrations'))
             expect(t.get_by_text('Visual Novel Illustrator 2.3.2', exact=False)).to_be_visible()
             expect(t.locator('.planrow')).to_have_count(4)

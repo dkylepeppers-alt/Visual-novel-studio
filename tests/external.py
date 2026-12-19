@@ -166,6 +166,7 @@ def browser_checks():
             page.set_input_files("input[data-file=import]",dict(name="project.json",mimeType="application/json",
                                                                 buffer=json.dumps(project).encode()))
             expect(page.locator("#transferReport")).to_be_visible()
+            page.locator("#switcher summary").click()
             click("Library")
         copies = """async remove=>{
             const db=await new Promise(ok=>{const r=indexedDB.open('vn-studio-v1');r.onsuccess=()=>ok(r.result)})

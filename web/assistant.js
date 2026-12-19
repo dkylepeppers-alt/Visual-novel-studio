@@ -21,27 +21,29 @@ export function diagnostics(frames,jobs,problems){
  })
 }
 export function panel(p, index, link, settings, btn, esc, skill, photo){
- if(!settings)return '<p>Open the local server link to use Assistant.</p>'
- if(!link)return '<p>Save this project to disk first.</p>'+btn('go','Settings','Settings')
+ if(!settings)return '<section><h2>Assistant</h2><p>Run <code>python studio_server.py</code> and open its private link to use Assistant. Manual editing, reading and export work here.</p></section>'
+ link??={revision:0}
  const profile=settings.defaults.assistant
  return `<section id=assistant>
+ <div class=quick>${['Analyze the story','Plan illustrations','Check continuity','Write missing prompts','Generate missing references'].map(label=>btn('quick',label==='Plan illustrations'?'Plan illustrations…':label,label)).join('')}</div>
+ <p id=firstSave ${link.id?'hidden':''}>First Send saves this project and its media to local disk before contacting the model.</p>
  <div id=chatProfile>
  <label>Assistant model<select id=chatProvider>${textOptions(settings,profile.provider)}</select></label>
  <label>Model ID<input id=chatModel list=chatModels maxlength=256 value="${esc(profile.model)}" placeholder="Provider default" autocapitalize=off spellcheck=false></label>
  <datalist id=chatModels></datalist>
  <div class=row><button type=button id=chatProfileSave disabled>Use this model</button><span id=chatConnect></span></div>
  <p id=chatPick role=status></p>
- <p><small id=chatActive>${esc(providerLabel(profile.provider))} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</small></p>
+ <p><small id=chatActive>${esc(providerLabel(profile.provider))} · ${esc(profile.model||'default model')} · ${link.id?'disk revision '+link.revision:'browser copy'}</small></p>
  </div>
  <label>Conversation<select id=chatThread></select></label>
  <div class=row>${btn('chatNew','New conversation')}${btn('chatDelete','Delete conversation')}</div>
  <button id=chatOlder hidden>Load older conversations</button>
  <div id=chatRecovery></div><div id=chatLog></div>
  <label>Mode<select id=chatMode><option>Ask</option><option>Review</option><option>Agent</option></select></label>
- <fieldset id=chatFields hidden><legend>Allow Agent to edit</legend>
- ${['prompt','notes','instant','framing','camera','lighting','referencePrompt','repair','insert','move','split','merge','remove'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</fieldset>
+ <details id=chatFields hidden open><summary>Permissions · Allow Agent to edit</summary>
+ ${['prompt','notes','instant','framing','camera','lighting','referencePrompt','repair','insert','move','split','merge','remove'].map(k=>`<label><input type=checkbox data-field value="${k}"> ${k}</label>`).join('')}</details>
  <p>Ask reads. Review previews edits. Agent saves eligible changes immediately and submits checked renders.</p>
- <details><summary>Frame scope · <span id=chatCount></span></summary>
+ <details id=scopePicker><summary>Frame scope · <span id=chatCount></span></summary>
  <div class=row>${btn('chatAll','All frames')}${btn('chatNone','Clear')}</div>
  ${p.structure?.chapters?.length?`<details><summary>Select by chapter</summary>
  ${p.structure.chapters.map(c=>`<label><input type=checkbox data-chapter value="${esc(c.id)}"> ${esc(c.title)}</label>`).join('')}
@@ -108,7 +110,15 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  const box=document.querySelector('#assistant')
  if(!box)return
  const $=s=>box.querySelector(s),thread=$('#chatThread')
- const path='projects/'+link.id+'/assistant'
+ link??={revision:0}
+ let path='projects/'+link.id+'/assistant'
+ box.attach=saved=>{
+  Object.assign(link,saved)
+  path='projects/'+link.id+'/assistant'
+  current.set(link.id,thread.value)
+  $('#firstSave').hidden=true
+  $('#chatActive').textContent=providerLabel(settings.defaults.assistant.provider)+' · '+(settings.defaults.assistant.model||'default model')+ (link.id?' · disk revision '+link.revision:' · browser copy')
+ }
  const choose=id=>{current.set(link.id,id);thread.value=id}
  const count=()=>{
   const frames=scope(p),refs=references(p)
@@ -187,7 +197,7 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  async function refresh(){
   const seq=++version
   clearTimeout(timer)
-  const result=await (await api(path+'?limit='+limit)).json()
+  const result=link.id?await (await api(path+'?limit='+limit)).json():[]
   if(!box.isConnected||seq!==version)return
   rows=result
   $('#chatOlder').hidden=rows.length<limit||limit>=500
@@ -213,7 +223,7 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  box.querySelector('[data-act=chatSend]').disabled=true
  function applyCapabilities(caps){
   const profile=settings.defaults.assistant
-  $('#chatActive').textContent=providerLabel(profile.provider)+' · '+(profile.model||'default model')+' · disk revision '+link.revision
+  $('#chatActive').textContent=providerLabel(profile.provider)+' · '+(profile.model||'default model')+ (link.id?' · disk revision '+link.revision:' · browser copy')
   $('#chatDestination').textContent=cli.has(profile.provider)?'Image inspection needs an API connection. Subscription CLIs accept text only.':
    'Checked images go to '+providerLabel(profile.provider)+' · '+settings.profiles[profile.provider].base+' with each call for their segment, up to four.'
   $('#chatCapability').textContent=(caps.warning?caps.warning+' · ':'')+caps.tools+' tools · '+(caps.vision?'Vision available':
@@ -223,7 +233,7 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  }
  async function capabilities(){
   const revision=settings.revision
-  const caps=await (await api(path+'/capabilities')).json()
+  const caps=await (await api(link.id?path+'/capabilities':'assistant/capabilities')).json()
   if(revision===settings.revision)applyCapabilities(caps)
   $('#chatGuides').innerHTML=Object.entries(caps.guides).map(([k,v])=>`<label><input type=checkbox data-guide="${esc(k)}" value="${esc(v.digest)}"> ${esc(v.name)} · ${esc(v.version)}</label>`).join('')
  }

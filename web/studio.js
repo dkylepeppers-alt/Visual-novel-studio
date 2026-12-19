@@ -13,7 +13,7 @@ import {batchRequest,estimate,generateButton,monitor,receipts,submit,submitDraft
 import * as ref from './references.js'
 import * as SC from './scenes.js'
 import {mountProviders,focusConnection,unsaved,discardProviders} from './providers.js'
-import {navigation,tools,closeTools,compare,previewImage,onSceneSwipe,themeChoice} from './workspace.js'
+import {navigation,compare,previewImage,onSceneSwipe,themeChoice} from './workspace.js'
 const $=s=>document.querySelector(s)
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
@@ -467,7 +467,7 @@ function refs(f){return '<div class=strip>'+f.inputs.map(i=>{
 }).join('')+'</div>'}
 function label(f){return esc(f.id)+' · '+esc(f.title)}
 function card(f){
- return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}${f.pinned?' · Pinned':''}${f.locked?' · Locked':''}${f.status==='held'?' · Held':''}${f.plan?' · '+esc(f.plan.revision||'Planned'):''}${SC.flags(p,f).map(x=>' · '+esc(SC.FLAG_TEXT[x]||x)).join('')}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id)}${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</div></article>`
+ return `<article><small>${f.master?'Rendered':'Missing image'} · ${esc(f.id)}${f.pinned?' · Pinned':''}${f.locked?' · Locked':''}${f.status==='held'?' · Held':''}${f.plan?' · '+esc(f.plan.revision||'Planned'):''}${SC.flags(p,f).map(x=>' · '+esc(SC.FLAG_TEXT[x]||x)).join('')}</small>${photo(f.master,f.title)}<h2>${esc(f.title)}</h2>${refs(f)}<div class=row>${btn('edit','Edit scene',f.id,'primary')}<details class=actions><summary aria-label="Frame actions">⋯</summary>${btn('read','Read',f.id)}${btn('history','Takes',f.id)}</details></div></article>`
 }
 function problems(f){
  let out=[]
@@ -957,6 +957,53 @@ function restoreReferenceForms(forms){
   if(dep&&row.dep!=null)dep.value=row.dep
  }
 }
+let returnView='Assistant',collapsed=false,badgeTimer
+const wide=matchMedia('(min-width:900px)')
+wide.onchange=()=>{if(view!=='Assistant')renderDock()}
+async function updateBadge(){
+ clearTimeout(badgeTimer)
+ const badge=$('#badge')
+ try{
+  const jobs=await (await api('jobs?project='+encodeURIComponent(p.key))).json()
+  if(!badge.isConnected)return
+  badge.textContent=jobs.filter(j=>['queued','running','paused','unknown','interrupted','recoverable'].includes(j.state)).length
+ }catch{badge.textContent='?'}
+ if(badge.isConnected)badgeTimer=setTimeout(updateBadge,10000)
+}
+let scopeRef='',scopeChapters=[],dockProject=null,dockDraft=''
+function followScope(){
+ const box=$('#assistant')
+ if(!box)return
+ const frames=[...box.querySelectorAll('[data-scope]')]
+ const refs=[...box.querySelectorAll('[data-reference]')]
+ let chapter
+ for(const x of box.querySelectorAll('[data-chapter]')){
+  x.checked=scopeChapters.includes(x.value)
+  if(x.checked)chapter=x
+ }
+ for(const x of refs)x.checked=p.assets[x.value].id===scopeRef
+ for(const x of frames)x.checked=!scopeRef&&!chapter&&+x.value===idx
+ box.onchange({target:chapter})
+}
+function renderDock(){
+ const dock=$('#dock')
+ if(p?.key!==dockProject||['History','Scenes'].includes(view)){scopeRef='';scopeChapters=[]}
+ if(dockProject!==p?.key)dockDraft=''
+ else if($('#chatText'))dockDraft=$('#chatText').value
+ dockProject=p?.key
+ const show=p&&(view==='Assistant'||(wide.matches&&!['Settings','Queue'].includes(view)))
+ dock.hidden=!show
+ if(!show){dock.replaceChildren();return}
+ const rail=wide.matches&&collapsed&&view!=='Assistant'
+ dock.classList.toggle('rail',rail)
+ dock.innerHTML=btn('dock',rail?'Expand Assistant':'Collapse Assistant')+
+  (rail?'':assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo))
+ if(!rail){
+  assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
+  followScope()
+  if(dockDraft&&$('#chatText'))$('#chatText').value=dockDraft
+ }
+}
 let shown=null
 function draw(){
  // Redraws inside Settings keep unsaved provider edits. Leaving Settings drops them.
@@ -968,15 +1015,18 @@ function draw(){
  const f=p?.frames[idx]
  const nav=$('nav')
  nav.hidden=!p
- closeTools()
- $('#more').hidden=!p
- $('#tools').innerHTML=p?tools(view,btn):''
+ const bar=$('#projectBar')
+ bar.hidden=!p
+ bar.innerHTML=p?`<details id=switcher><summary>${esc(p.title)} ▾</summary><div>${btn('go','Library','Library')}${books.filter(b=>b.key!==p.key).map(b=>btn('open',b.title,b.key)).join('')}</div></details>
+ <button data-act=go data-id=Queue aria-label="Queue">Queue <span id=badge>${p.queue.length}</span></button>${btn('go','Settings','Settings')}`:''
+ if(p&&server)updateBadge()
  nav.innerHTML=p?navigation(view):''
  const count=p?.frames.filter(x=>x.master).length
  const title=view==='Scenes'?'Scene editor':view==='Plan'?'Storyboard':view
  let html=!p&&view==='Settings'?'<h1>Settings</h1>'+btn('go','Back to library','Library'):p?`<div class=project><small>${esc(p.title)}</small><span>${count} / ${p.frames.length} rendered</span>
  <progress aria-label="Rendered frames" value="${count}" max="${p.frames.length||1}"></progress></div>
  <h1>${view==='Reader'?esc(p.title):title}</h1>`:'<h1>Your library</h1>'
+ if(view==='Assistant')html+='<div class=homeBoard><h2>Storyboard</h2>'+p.frames.map(f=>btn('edit',f.id+' · '+f.title,f.id)).join('')+'</div>'
  if(view==='Story'){
   const words=p.manuscript.match(/\S+/g)?.length||0,t=sub.Story
   html+=`<p>${words.toLocaleString()} words · ${p.frames.length} scenes · ${p.assets.length} assets</p>${review.tabs(review.storyTabs,t,'Story')}`
@@ -985,16 +1035,15 @@ function draw(){
    <details id=reviseBox><summary>Edit manuscript</summary><p>Saving keeps the original and earlier revisions. Unchanged passages keep their IDs and citations. Changed passages are marked for selective reanalysis.</p>
    <label>Manuscript text<textarea id=revisionText>${esc(p.manuscript)}</textarea></label>${btn('revise','Save manuscript revision','','primary')}<div id=revisePreview></div></details>
    <div class="reader source">${source()}</div>`
-  if(t==='Overview')html+=review.overview(p,!!server)
-  if(t==='Chapters')html+=review.chapters(p,settings)
+  if(t==='Story bible')html+=review.overview(p,!!server)+review.chapters(p,settings)
   if(t==='Timeline')html+=review.timeline(p,!!server)
   if(t==='Issues')html+=review.issues(p,!!server)
   if(t==='Analysis')html+=`${engine.panel(p,settings)}<section><h2>Story analysis</h2>${settings?`<p>Send the complete manuscript to the selected text provider.</p>
     ${generateButton('analysis',settings)}<div id=analysisJob role=status></div>`:''}<label>Production notes<textarea id=analysis>${esc(p.analysis)}</textarea></label>
     ${btn('saveAnalysis','Save analysis')}</section>`
  }
- if(view==='Storyboard'||view==='Scenes'||view==='Plan'){
-  html+=`<div class=segments>${btn('go','Storyboard','Storyboard',view!=='Scenes'?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}</div>`
+ if(['Storyboard','Scenes','Plan','History'].includes(view)){
+  html+=`<div class=segments>${btn('go','Frames','Storyboard',['Storyboard','Plan'].includes(view)?'primary':'')}${btn('go','Editor','Scenes',view==='Scenes'?'primary':'')}${btn('go','History','History',view==='History'?'primary':'')}</div>`
  }
  if(view==='Storyboard')html+=batchTools('scenes')+`<div class=row>${btn('planOpen','Plan illustrations','','primary')}</div>`
  if(view==='Plan'&&planState?.reader&&planState.plan){
@@ -1016,8 +1065,8 @@ function draw(){
  <details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
  <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
  if(view==='Reader')html=`<h1 class=readingTitle>${esc(p.title)}</h1>`+reading.options(p)+reader()
- if(view==='Storyboard')html+=structPanel()+'<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div>
-  <div class=row>${btn('structMove','Move anchor',x.id)}${btn('structSplit','Split frame',x.id)}${i<p.frames.length-1?btn('structMerge','Merge with next',x.id):''}${SC.structuralBlock(x).length?btn('frameUnlock','Unlock',x.id):btn('frameLock','Lock',x.id)}</div></article>`)).join('')+'</div>'
+ if(view==='Storyboard')html+=structPanel()+'<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</details></div></article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div>
+  <div class=row>${btn('structMove','Move anchor',x.id)}${btn('structSplit','Split frame',x.id)}${i<p.frames.length-1?btn('structMerge','Merge with next',x.id):''}${SC.structuralBlock(x).length?btn('frameUnlock','Unlock',x.id):btn('frameLock','Lock',x.id)}</div></details></div></article>`)).join('')+'</div>'
  if(['Scenes','History'].includes(view)){
   html+='<select aria-label="Choose frame" id=choose>'+p.frames.map((x,i)=>`<option value="${i}" ${idx===i?'selected':''}>${label(x)}</option>`).join('')+'</select>'
   if(f)html+=`<div class=pager><button data-act="choose" data-id="${idx-1}" ${idx===0?'disabled':''}>Previous</button>
@@ -1034,11 +1083,11 @@ function draw(){
  if(view==='Assets'&&assetTab==='Reference images')html+=batchTools('references')+ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
- if(view==='Assistant')html+=assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo)
- if(view==='Diagnostics')html+=p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
+ if(view==='Queue')html='<div class=queueSheet role=region aria-label="Job queue">'+btn('go','Close queue',returnView)+html+'</div>'
+ if(view==='Story'&&sub.Story==='Issues')html+='<h2>Frame diagnostics</h2>'+p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings'&&server)html+='<div id=providerSettings>Loading provider settings…</div>'
  if(view==='Settings'&&!server)html+='<p>For connections and models, start studio_server.py and open its private link.</p>'
- if(view==='Settings'&&p)html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')}</section>`
+ if(view==='Settings'&&p)html+=`<section><h2>Project</h2><label>Render preference<select id=provider>${['SpicyAPI','NanoGPT','Custom','Manual'].map(v=>`<option ${p.provider===v?'selected':''}>${v}</option>`).join('')}</select></label><p>The command-line renderer uses this choice when you export. Server-wide provider settings are separate.</p>${btn('export','Export project','','primary')} ${btn('readingCopy','Export reading copy')}</section>`
  if(view==='Settings'&&server&&p){
   const link=diskLink()
   html+=`<section><h2>Local server</h2>
@@ -1056,7 +1105,7 @@ function draw(){
  if(view==='Settings')html+=`<section><h2>Appearance</h2>${themeChoice()}<p>Saved in this browser.</p></section>`
  $('main').innerHTML=html
  if(view==='Reader')reading.connect(p,photo)
- if(view==='Assistant')assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
+ renderDock()
  if(view==='Settings'&&server)mountProviders($('#providerSettings'),api,refreshSettings).catch(e=>toast(e.message))
  showRestoreReport()
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
@@ -1725,11 +1774,23 @@ async function chatSaved({saved,project,localRevision,link}){
   toast('Saved disk revision '+saved.revision)
  }catch{throw Error('Disk saved. Use Settings → Reopen published copy to recover separately.')}
 }
+async function firstSave(project){
+ if(pendingDisk(project)||dirty)throw Error('Finish the pending save first.')
+ const create=async()=>{
+  if(diskLink(project))throw Error('Another tab saved this project. Reopen Assistant.')
+  const saved=await publish(null,await exported(true))
+  linkDisk(saved,project)
+  return saved
+ }
+ return navigator.locks? navigator.locks.request(pendingKey(project),create):create()
+}
 async function chatAction(action,id,blob){
  if(action==='chatSaved')return chatSaved(blob)
- const box=$('#assistant'),link=diskLink(),project=p
- if(!box||!link)return
- const path='projects/'+link.id+'/assistant'
+ const box=$('#assistant'),project=p
+ if(!box)return
+ if(dirty&&['chatFrame','chatReference'].includes(action)&&!discard())return
+ let link=diskLink(),path=link&&'projects/'+link.id+'/assistant'
+ if(!link&&action==='chatDelete')throw Error('No saved conversation yet.')
  const thread=$('#chatThread').value
  if(action==='chatFrame'){
   const i=p.frames.findIndex(f=>f.id===id)
@@ -1812,6 +1873,12 @@ async function chatAction(action,id,blob){
   guides:Object.fromEntries([...box.querySelectorAll('[data-guide]:checked')].map(x=>[x.dataset.guide,x.value])),
   missing:$('#chatMissing').checked,ids:frames.map(f=>f.id),fields}
  const localRevision=project.rev
+ if(!link){
+  if(action!=='chatSend')throw Error('Send a request to start a conversation.')
+  link=await firstSave(project)
+  path='projects/'+link.id+'/assistant'
+  box.attach(link)
+ }
  const before=await api('projects/'+link.id)
  if(Number(before.headers.get('X-Studio-Revision'))!==link.revision||
     compareMap(await manifest(project),(await prepare(await before.json(),null)).parsed).length)
@@ -1829,7 +1896,10 @@ async function chatAction(action,id,blob){
   ;(async()=>{
    try{
     const result=await api(path,'POST',json({run:turn,thread,mode,message,revision:link.revision,...selection}))
-    if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+    if(dockProject===project.key){
+     if(dockDraft.trim()===message)dockDraft=''
+     if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+    }
     const saved=await result.json()
     if(saved.revision)await run('chatSaved','',{saved,project,localRevision,link})
    }catch(e){toast(e.message||'Assistant request failed.')}
@@ -1866,11 +1936,24 @@ async function chatAction(action,id,blob){
 }
 
 async function act(action,id,blob){
+ if(action==='quick'){
+  const text=$('#chatText')
+  text.value=id
+  text.focus()
+  return
+ }
+ if(action==='dock'){
+  if(view==='Assistant'){view='Storyboard';collapsed=true;draw()}
+  else{collapsed=!collapsed;renderDock()}
+  return
+ }
  const leavingSettings=action==='go'?id!=='Settings':['diskOpen','open','demo','create','import','edit','history','read'].includes(action)
  if(view==='Settings'&&leavingSettings&&unsaved()&&!confirm('Discard unsaved provider settings?'))return
  if(['openRefChat','openChapterChat','openFrameChat'].includes(action)){
   if(!discard())return
   if(server)await refreshSettings()
+  scopeRef=action==='openRefChat'?id:''
+  scopeChapters=action==='openChapterChat'?[id]:[]
   view='Assistant';draw()
   const box=$('#assistant')
   if(!box)return
@@ -2136,11 +2219,11 @@ async function act(action,id,blob){
  }else{
   if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
-  if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id
+  if(action==='go'){if(id==='Assistant')collapsed=false;if(id==='Queue'&&view!=='Queue')returnView=view;if(id==='Library'){await library();scrollTo(0,0);return}view=id
    // Pick up connection and profile changes made in Settings or another tab.
    if(id==='Assistant'&&server)await refreshSettings()}
   if(action==='open'){
-  p=books.find(b=>b.key===id);if(server)watchBatches(p.key);view='Reader';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'
+  p=await request(db.transaction('projects').objectStore('projects').get(id));if(server)watchBatches(p.key);view='Assistant';sub.Assets=null;sub.Story='Manuscript';recordFilter='all'
   const snap=q=>JSON.stringify([q.assets,(q.frames||[]).map(f=>f.inputs),(q.storyboard?.retired||[]).map(r=>r?.frame?.inputs),(q.production?.records||[]).map(r=>r?.reference)])
   const before=snap(p)
   const patches=ref.normalize(p).patches
@@ -2338,6 +2421,11 @@ document.onchange=e=>{
  if(t.id==='structOption'&&struct){
   struct.choice=+t.value;struct.preview=null;draw()
  }
+ if(t.matches('.chapterPick')){
+  scopeRef=''
+  scopeChapters=[...document.querySelectorAll('.chapterPick:checked')].map(x=>x.value)
+  followScope()
+ }
  if(t.id==='passage')excerpt()
  if(t.dataset.file&&t.files[0]){run(t.dataset.file,t.dataset.id||'',['text','import'].includes(t.dataset.file)?[...t.files]:t.files[0]);t.value=''}
  if(['choose','provider','recordFilter'].includes(t.id))run(t.id,t.value)
@@ -2353,6 +2441,11 @@ document.onchange=e=>{
 }
 // Opening a record reads its citations from GET entities/{type}/{id}/evidence.
 document.addEventListener('toggle',e=>{
+ if(e.target.open&&e.target.matches('details[data-ref]')){
+  scopeChapters=[]
+  scopeRef=e.target.querySelector('[data-act=openRefChat]')?.dataset.id||''
+  followScope()
+ }
  if(e.target.dataset?.panel){if(e.target.open)panels.add(e.target.dataset.panel);else panels.delete(e.target.dataset.panel);return}
  const box=e.target
  if(!server||!box.open||!box.dataset?.record||!p)return

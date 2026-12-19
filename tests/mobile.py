@@ -17,8 +17,7 @@ with sync_playwright() as pw:
     t.set_default_timeout(10000)
     t.goto('http://127.0.0.1:%s/'%server.server_port)
     def click(name):
-        if name in ['History','Diagnostics','Settings','Queue'] and t.locator('#more').is_visible():
-            t.locator('#more').click()
+        if name=='Library':t.locator('#switcher summary').click()
         t.get_by_role('button',name=name,exact=True).first.click()
     click('Try demo')
     expect(t.locator('article')).to_have_count(3)
@@ -49,7 +48,7 @@ with sync_playwright() as pw:
     click('Manuscript')
     t.locator('#sceneIndex summary').click()
     expect(t.locator('#sceneIndex button')).to_have_count(3)
-    click('Scenes')
+    click('Storyboard')
     click('Edit scene')
     click('Next')
     expect(t.locator('#choose')).to_have_value('1')
@@ -102,7 +101,7 @@ with sync_playwright() as pw:
     stale=c.new_page()
     stale.goto(t.url)
     stale.get_by_text('Open story',exact=True).click()
-    stale.get_by_role('button',name='Scenes',exact=True).click()
+    stale.get_by_role('button',name='Storyboard',exact=True).click()
     stale.get_by_text('Edit scene',exact=True).first.click()
     click('Queue')
     click('Queue missing')
@@ -126,7 +125,7 @@ with sync_playwright() as pw:
       tx.objectStore('media').count().onsuccess=e=>out.media=e.target.result;
       tx.oncomplete=()=>{r.result.close();ok(out)}}})''')
     assert 'data:image' not in stored['projects'] and stored['media']==4,stored['media']
-    for view in ['Assets','Diagnostics','Settings','Story','Reader','Scenes','Editor','Storyboard','History']:
+    for view in ['Assets','Story','Issues','Settings','Story','Reader','Storyboard','Editor','Storyboard','History']:
         click(view)
         assert t.evaluate('document.documentElement.scrollWidth <= innerWidth'),view
     t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
@@ -145,7 +144,7 @@ with sync_playwright() as pw:
         buttons=t.locator('nav button:visible')
         expect(buttons).to_have_count(5)
         assert [
-            x.strip() for x in buttons.all_text_contents()]==['Library','Story','Assets','Scenes','Reader']
+            x.strip() for x in buttons.all_text_contents()]==['Assistant','Story','Assets','Storyboard','Reader']
         assert buttons.evaluate_all('''buttons => buttons.every((b,i) => {
           const box=b.getBoundingClientRect()
           return b.clientWidth && b.scrollWidth <= b.clientWidth && box.right <= innerWidth &&
@@ -153,10 +152,9 @@ with sync_playwright() as pw:
             (!i || buttons[i-1].getBoundingClientRect().right <= box.left) &&
             (innerWidth>950 || box.bottom >= innerHeight-10)
         })'''), width
-        t.locator('#more').click()
-        expect(t.locator('#tools')).to_be_visible()
-        expect(t.locator('#tools button')).to_have_count(7)
-        expect(t.locator('#tools [data-id=Assistant]')).to_be_visible()
+        t.locator('#switcher summary').click()
+        expect(t.locator('#switcher button').first).to_be_visible()
+        assert t.locator('#dock').is_visible()==(width>=900)
         assert t.evaluate('document.documentElement.scrollWidth <= innerWidth'),width
         t.keyboard.press('Escape')
     t.set_viewport_size(dict(width=390,height=844))
@@ -250,12 +248,13 @@ with sync_playwright() as pw:
     m.get_by_text('Legacy library').wait_for()
     expect(m.locator('article img.shot')).to_have_count(1)
     m.get_by_role('button',name='Open story',exact=True).click()
-    m.locator('#more').click()
+    m.locator('nav [data-id=Storyboard]').click()
     m.get_by_role('button',name='History',exact=True).click()
     expect(m.locator('article img.shot')).to_have_count(2)
+    m.locator('#switcher summary').click()
     m.get_by_role('button',name='Library',exact=True).click()
     m.set_input_files('input[data-file=import]',dict(name='p.studio.json',mimeType='application/json',buffer=exported))
-    m.locator('#more').click()
+    m.locator('nav [data-id=Storyboard]').click()
     m.get_by_role('button',name='History',exact=True).click()
     expect(m.locator('article img.shot')).to_have_count(2)
     after=m.evaluate('''new Promise(ok=>{const r=indexedDB.open('vn-studio-v1');r.onsuccess=()=>{

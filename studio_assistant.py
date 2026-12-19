@@ -277,6 +277,10 @@ def install(app, store, preferences, body):
     def capabilities(key: UUID):
         with closing(store.connect()) as db:
             store.current(db, key)
+        return model_capabilities()
+
+    @app.get("/api/assistant/capabilities")
+    def model_capabilities():
         profile = preferences.read().defaults.assistant
         warning = "" if profile.model.strip() or profile.provider in inference.COMMANDS else "Set an Assistant model before sending"
         return dict(vision=context.vision(profile), warning=warning, tools="Studio JSON", guides={

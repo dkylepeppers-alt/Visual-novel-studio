@@ -27,10 +27,6 @@ header,nav{background:var(--bar);color:white;padding:8px var(--inset);z-index:4}
 header{position:sticky;top:0}
 header strong{letter-spacing:-.5px;font-size:clamp(15px,4vw,20px);line-height:1.1}
 header button,header select{background:#2a423b;color:#f4f7ef;border:none;font-size:14px;padding:8px 11px}
-#more{margin-left:auto}
-#more{flex:none}
-#tools{position:absolute;right:var(--inset);top:100%;width:min(92%,340px);display:grid;grid-template-columns:1fr 1fr;gap:7px;
- background:var(--bar);padding:12px;border-radius:0 0 16px 16px;box-shadow:0 14px 38px #0003;max-height:65dvh;overflow:auto}
 nav{position:sticky;top:60px;justify-content:center;z-index:3;padding-block:4px 9px}
 nav button{display:flex;align-items:center;justify-content:center;gap:9px;background:none;color:#cadad6;flex:1;font-size:15px}
 nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -204,3 +200,44 @@ legend{font-weight:600;padding:0 4px}
 .changes>div {min-width:0}
 .external label[hidden] {display:none}
 #changesNotice {margin:.5rem 0}
+
+/* Assistant workspace */
+header:has(#projectBar:not([hidden]))>:is(img,strong){display:none}
+#projectBar{display:flex;width:100%;align-items:center;gap:6px}
+#projectBar>button{flex:none}
+#switcher{flex:1;min-width:0;background:none;color:white;margin:0;border:0;padding:0}
+#switcher summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:10px 0}
+#switcher>div{display:grid;gap:6px;position:absolute;top:100%;left:var(--inset);width:min(90%,360px);padding:10px;background:var(--bar);max-height:65dvh;overflow:auto}
+#badge{color:var(--gold)}
+.actions{margin:0;min-width:44px}
+.actions summary{text-align:center;font-size:20px}
+.actions[open]{width:100%}
+.queueSheet{background:var(--card);border-radius:18px;padding:16px;box-shadow:0 12px 48px #0001}
+.homeBoard{display:grid;gap:8px}
+.homeBoard button{text-align:left}
+#dock{min-width:0;width:92%;margin:auto;padding-bottom:115px}
+#dock fieldset,#assistant{min-width:0}
+@media(max-width:899px){
+ .homeBoard{display:none}
+ main:has(.homeBoard){margin-bottom:8px}
+ nav button{font-size:clamp(10px,2.9vw,12px);padding-inline:0}
+}
+@media(min-width:900px){
+ #desktop:has(#dock:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) 420px;max-width:1540px;margin:auto}
+ #desktop:has(#dock.rail:not([hidden])){grid-template-columns:minmax(0,1fr) 60px}
+ #desktop main{min-width:0}
+ #dock{position:sticky;top:122px;align-self:start;height:calc(100dvh - 122px);overflow:auto;width:100%;padding:14px;border-left:1px solid var(--line);margin:0}
+ #dock.rail button{writing-mode:vertical-rl}
+}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.quick button{font-size:14px;padding:8px}
+#dock input,#dock textarea,#dock select{min-width:0}
+#dock img{max-width:100%}
+.queueSheet{max-height:calc(100dvh - 205px);overflow:auto;overscroll-behavior:contain}
+
+@media(max-width:899px){#dock>[data-act=dock]{display:none}}
+@media(max-width:420px){
+ nav button{font-size:11px;letter-spacing:-.25px;flex:1 1 0}
+ nav button[data-id=Storyboard]{flex-grow:1.32}
+ nav button[data-id=Assistant]{flex-grow:1.15}
+}

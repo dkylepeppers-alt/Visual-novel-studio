@@ -478,15 +478,31 @@ def browser():
             page.get_by_role("button", name=name, exact=True).first.click()
 
         def more(name):
-            page.locator("#more").click()
             click(name)
 
         click("Try demo")
+        click("Assistant")
+        expect(page.locator("#firstSave")).to_be_visible()
+        click("Check continuity")
+        expect(page.locator("#chatText")).to_have_value("Check continuity")
+        page.set_viewport_size({"width":1080,"height":800})
+        click("Collapse Assistant")
+        click("Expand Assistant")
+        expect(page.locator("#chatText")).to_have_value("Check continuity")
+        page.set_viewport_size({"width":360,"height":800})
+        click("Assistant")
+        expect(page.locator("#chatText")).to_have_value("Check continuity")
+        assert not model.called and not json.loads(backend.call(base+"/api/projects"))
+        model.return_value = mock(reply())
+        click("Send")
+        expect(page.locator("#chatLog")).to_contain_text("Checked F002")
+        assert model.call_count==1 and len(json.loads(backend.call(base+"/api/projects")))==1
+        expect(page.locator("#firstSave")).to_be_hidden()
+        model.reset_mock()
         more("Settings")
-        click("Save to disk")
         expect(page.locator("[data-act=diskSave]")).to_have_text("Save revision")
         # Ask Assistant keeps unsaved scene edits unless the writer discards them.
-        click("Scenes")
+        click("Storyboard")
         click("Editor")
         page.locator("#prompt").fill("Unsaved scene edit")
         page.once("dialog", lambda dialog: dialog.dismiss())
@@ -507,7 +523,8 @@ def browser():
         expect(page.get_by_role("heading", name="Planned frames")).to_be_visible()
         gate.set()
         more("Assistant")
-        expect(page.locator("#chatLog")).to_contain_text("Checked F002")
+        expect(page.locator("#chatLog article")).to_have_count(2)
+        expect(page.locator("#chatLog article").last).to_contain_text("Checked F002")
         model.side_effect = None
         model.reset_mock()
         assert page.evaluate("""async () => {
@@ -557,7 +574,6 @@ def browser():
             second = page.context.new_page()
             second.goto(base + "/#studio=" + backend.TOKEN)
             second.get_by_role("button", name="Open story", exact=True).first.click()
-            second.locator("#more").click()
             second.get_by_role("button", name="Assistant", exact=True).click()
             expect(second.locator("#chatLog")).to_contain_text("<b>note</b>")
             page.locator("#chatMode").select_option("Review")
@@ -590,7 +606,7 @@ def browser():
             expect(page.locator("#chatRecovery")).to_contain_text("Reopen published copy")
             calls = model.call_count
             click("Reopen published copy")
-            expect(page.locator("#assistant")).to_have_count(0)
+            expect(page.locator("h1")).to_have_text("Storyboard")
             more("Assistant")
             expect(page.locator("#chatLog")).to_contain_text("Interrupted edit")
             assert model.call_count == calls

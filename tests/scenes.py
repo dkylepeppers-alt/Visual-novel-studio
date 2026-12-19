@@ -390,8 +390,8 @@ def browser():
         t.goto(base + "/#studio=" + backend.TOKEN)
 
         def click(name, scope=None):
-            if name in ["History", "Queue"] and t.locator("#more").is_visible():
-                t.locator("#more").click()
+            if scope and scope.locator(".actions:not([open])").count() and name!="Edit scene":
+                scope.locator(".actions summary").click()
             (scope or t).get_by_role("button", name=name, exact=True).first.click()
 
         def wide():
@@ -601,10 +601,13 @@ def browser():
         wide()
         board()
         click("Unlock", card("F001"))
+        expect(card("F001").locator("[data-act=frameLock]")).to_have_count(1)
         click("Merge with next", card("F001"))
         expect(t.locator(".struct")).to_contain_text("Reconnect")
         expect(t.locator("[data-act=structApply]")).to_be_disabled()
         click("Undo Unlock F001")
+        expect(card("F001").locator("[data-act=frameUnlock]")).to_have_count(1)
+        card("F001").locator(".actions summary").click()
         expect(card("F001").get_by_role("button", name="Unlock", exact=True)).to_be_visible()
         assert not errors, errors
         b.close()
