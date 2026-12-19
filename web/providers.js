@@ -195,6 +195,15 @@ export async function mountProviders(container,api,onSaved=()=>{}){
    defaults[name][field]=el.type==='number'?el.valueAsNumber:el.value.trim()
   }
   defaults.prompts_same=input('prompts_same').checked
+  for(const name of ['assistant','prompts']){
+   if(name==='prompts'&&defaults.prompts_same)continue
+   const profile=defaults[name],previous=state.defaults[name]
+   const activated=name==='prompts'&&state.defaults.prompts_same
+   if(!login[profile.provider]&&!profile.model&&(activated||profile.provider!==previous.provider||previous.model.trim())){
+    input(name+'_model').focus()
+    throw Error('Enter a model ID for '+tasks[name]+'.')
+   }
+  }
   for(const name of ['face','figure'])defaults[name]=input(name).value
   for(const name of ['reference_limit','concurrency','retries'])defaults[name]=input(name).valueAsNumber
   return {revision:state.revision,defaults,keys,endpoints}

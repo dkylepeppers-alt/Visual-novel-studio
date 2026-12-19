@@ -133,6 +133,9 @@ def settings_check(base,home):
     assert b"demo-secret" not in call(api)
     put(409)
     payload.update(revision=1,keys={})
+    for task in ("assistant", "prompts"):
+        with patch.dict(payload["defaults"][task],provider="openai",model="  "):
+            put(422)
     for field,value in [("concurrency",0),("retries",999),("reference_limit",11)]:
         with patch.dict(payload["defaults"],{field:value}):
             put(422)
@@ -378,6 +381,8 @@ def browser_check():
         expect(page.locator('[name=assistant_provider]')).to_have_value("chatgpt")
         expect(page.locator('[name=prompts_model]')).to_have_value("sonnet")
         page.select_option('[name=assistant_provider]',"custom_text")
+        click("Save settings")
+        expect(status).to_contain_text("Enter a model ID")
         picker=page.locator('select#assistant_list')
         assert picker.count()==1, "Missing native model picker"
         with patch("studio_settings.catalog",return_value=dict(provider="custom_text",kind="text",models=["demo-id"],note="Catalog reached")):
@@ -445,6 +450,26 @@ def browser_check():
         expect(page.locator("output")).to_contain_text("Saved on this device")
         click("Save revision")
         expect(page.locator("output")).to_contain_text("revision 2")
+        # Simulate an interrupted disk publication and dismiss the exit confirmation.
+        page.evaluate("""() => {
+          const key=Object.keys(localStorage).find(k=>k.startsWith('vns.disk.'))
+          localStorage.setItem(key.replace('vns.disk.', 'vns.pending.'),localStorage.getItem(key))
+        }""")
+        click("More ▾")
+        click("Settings")
+        page.fill('[name=concurrency]',"6")
+        assert page.evaluate("!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
+        page.evaluate("""() => {
+          window.warnings=[]
+          window.confirm=message=>window.warnings.push(message)===2
+        }""")
+        click("Reopen published copy")
+        page.wait_for_function("window.warnings.length===1")
+        assert "unsaved provider settings" in page.evaluate("window.warnings[0]")
+        expect(page.locator('[name=concurrency]')).to_have_value("6")
+        click("Reopen published copy")
+        expect(page.locator("h1")).to_have_text("Storyboard")
+        assert page.evaluate("window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
         page = browser.new_page(viewport={"width": 360, "height": 800})
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(base + "/#studio=" + TOKEN)

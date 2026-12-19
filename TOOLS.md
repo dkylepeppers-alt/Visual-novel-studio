@@ -50,6 +50,8 @@ No account test sends a chat message. Analysis and prompt drafting invoke the se
 
 Settings store `defaults.assistant`, a text profile used by the Assistant, structured analysis, Analyze manuscript and Suggest beats. Prompt drafting and rewrites use it too while `defaults.prompts_same` is true, the default for new servers. A settings file saved before Phase 11A has no `assistant`: on load, Studio copies `analysis` into it and sets `prompts_same` to false, so existing servers keep both models. The legacy `analysis` field is kept for compatibility and is no longer read. `GET /api/settings` reports each subscription CLI as `cli` when its command is on the server PATH, otherwise `missing`, and returns `vision`, the model-ID pattern the server uses to allow image inspection. The browser uses the same pattern for its capability line. The server checks again before sending.
 
+When selecting a text API or replacing a configured model, enter a nonblank model ID. Subscription CLIs can use the account default. Studio allows unrelated settings edits while a text profile is still unconfigured. The Assistant caches successful catalog lookups by provider and settings revision. Reselect the provider after a failed lookup to retry. Saving a model clears image selections and updates the destination and image controls in place.
+
 ### API profiles
 
 | Connection | Server environment override | Catalog base URL |

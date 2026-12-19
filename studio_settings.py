@@ -213,6 +213,16 @@ class Preferences:
             old = self.read()
             if new.revision != old.revision:
                 raise HTTPException(409, "Settings changed elsewhere. Close and reopen to reload.")
+            # Allow unrelated edits on an unconfigured server, including legacy files.
+            for task in ("assistant", "prompts"):
+                if task == "prompts" and new.defaults.prompts_same:
+                    continue
+                profile = getattr(new.defaults, task)
+                previous = getattr(old.defaults, task)
+                activated = task == "prompts" and old.defaults.prompts_same
+                if (profile.provider not in COMMANDS and not profile.model.strip()
+                        and (activated or profile.provider != previous.provider or previous.model.strip())):
+                    raise HTTPException(422, "Enter a model ID for the selected text API.")
             for name in NAMES:
                 if name in new.keys:
                     if new.keys[name] and name in BUILTINS and os.getenv(BUILTINS[name][1]):

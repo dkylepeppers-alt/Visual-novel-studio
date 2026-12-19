@@ -1056,7 +1056,7 @@ function draw(){
  if(view==='Settings')html+=`<section><h2>Appearance</h2>${themeChoice()}<p>Saved in this browser.</p></section>`
  $('main').innerHTML=html
  if(view==='Reader')reading.connect(p,photo)
- if(view==='Assistant')assistant.mount(p,diskLink(),api,btn,esc,settings,async()=>{await refreshSettings();draw()})
+ if(view==='Assistant')assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
  if(view==='Settings'&&server)mountProviders($('#providerSettings'),api,refreshSettings).catch(e=>toast(e.message))
  showRestoreReport()
  for(const id of openRefs)document.querySelector(`details[data-ref="${CSS.escape(id)}"]`)?.setAttribute('open','')
@@ -1866,6 +1866,8 @@ async function chatAction(action,id,blob){
 }
 
 async function act(action,id,blob){
+ const leavingSettings=action==='go'?id!=='Settings':['diskOpen','open','demo','create','import','edit','history','read'].includes(action)
+ if(view==='Settings'&&leavingSettings&&unsaved()&&!confirm('Discard unsaved provider settings?'))return
  if(['openRefChat','openChapterChat','openFrameChat'].includes(action)){
   if(!discard())return
   if(server)await refreshSettings()
@@ -2134,7 +2136,6 @@ async function act(action,id,blob){
  }else{
   if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
-  if(action==='go'&&view==='Settings'&&id!=='Settings'&&unsaved()&&!confirm('Discard unsaved provider settings?'))return
   if(action==='go'){if(id==='Library'){await library();scrollTo(0,0);return}view=id
    // Pick up connection and profile changes made in Settings or another tab.
    if(id==='Assistant'&&server)await refreshSettings()}
@@ -2361,5 +2362,5 @@ document.addEventListener('toggle',e=>{
   if(target&&box.isConnected)target.innerHTML=review.evidence({id:data.id,facts:data.facts})
  }).catch(e=>toast(e.message))
 },true)
-window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
+window.onbeforeunload=e=>{if(dirty||unsaved()){e.preventDefault();e.returnValue=true}}
 open().catch(e=>toast(e.message))

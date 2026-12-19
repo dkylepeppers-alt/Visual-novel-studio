@@ -633,10 +633,52 @@ def browser():
             click("Connect Claude · API key…")
             expect(page.get_by_role("heading", name="Settings", exact=True)).to_be_visible()
             expect(page.locator("details.connection[open] [name=anthropic_key]")).to_be_visible()
+            # A failed catalog can be retried, and changing the endpoint invalidates it.
+            page.locator("#conn-Customendpoint summary").first.click()
+            page.fill("[name=custom_text_base]", "https://one.example/v1")
+            click("Save settings")
+            expect(page.locator(".prefFooter [role=status]")).to_have_text("Settings saved")
+            requests = []
+            def catalog(route):
+                requests.append(route.request.url)
+                if len(requests) == 1:
+                    route.fulfill(status=503, json={"detail":"Fixture outage"})
+                else:
+                    route.fulfill(json={"models":["first" if len(requests)==2 else "second"]})
+            page.route("**/api/settings/custom_text/models?*", catalog)
+            more("Assistant")
+            provider = page.locator("#chatProvider")
+            provider.select_option("custom_text")
+            expect(page.locator("#chatPick")).to_contain_text("Model list unavailable")
+            provider.select_option("nano")
+            provider.select_option("custom_text")
+            expect(page.locator("#chatModels option")).to_have_attribute("value","first")
+            page.fill("#chatModel","   ")
+            expect(page.locator("#chatProfileSave")).to_be_disabled()
+            more("Settings")
+            page.locator("#conn-Customendpoint summary").first.click()
+            page.fill("[name=custom_text_base]", "https://two.example/v1")
+            click("Save settings")
+            expect(page.locator(".prefFooter [role=status]")).to_have_text("Settings saved")
             with patch("studio_settings.shutil.which", return_value="/usr/bin/claude"), \
                  patch("studio_settings.check_account", return_value=dict(provider="claude", models=["sonnet", "opus"], note="Fixture")):
                 more("Assistant")
-                page.locator("#chatProvider").select_option("claude")
+                provider.select_option("custom_text")
+                expect(page.locator("#chatModels option")).to_have_attribute("value","second")
+                assert len(requests)==3
+                page.fill("#chatModel","gpt-4o")
+                click("Use this model")
+                expect(page.locator("#chatCapability")).to_contain_text("Vision available")
+                page.fill("#chatText","Keep this draft")
+                page.select_option("#chatMode","Agent")
+                page.locator("[data-field]").first.check()
+                click("Whole project")
+                scope = page.locator("[data-scope]:checked").count()
+                assert scope > 1
+                page.locator("[data-picture]:enabled").first.evaluate("el=>el.click()")
+                expect(page.locator("[data-picture]:checked")).to_have_count(1)
+                provider.select_option("claude")
+                expect(page.locator("#chatProfileSave")).to_be_enabled()
                 expect(page.locator("#chatModels option")).to_have_count(2)
                 page.locator("#chatModel").fill("sonnet")
                 expect(page.locator("#chatPick")).to_contain_text("subscription CLIs do not accept images")
@@ -644,6 +686,12 @@ def browser():
                 expect(page.locator("#chatProvider")).to_have_value("claude")
                 expect(page.locator("#chatCapability")).to_contain_text("subscription CLIs do not accept images")
                 expect(page.locator("#chatProfileSave")).to_be_disabled()
+            expect(page.locator("#chatText")).to_have_value("Keep this draft")
+            expect(page.locator("#chatMode")).to_have_value("Agent")
+            expect(page.locator("[data-field]").first).to_be_checked()
+            expect(page.locator("[data-scope]:checked")).to_have_count(scope)
+            expect(page.locator("[data-picture]:checked")).to_have_count(0)
+            expect(page.locator("#chatDestination")).to_contain_text("Subscription CLIs")
             saved = json.loads(backend.call(base + "/api/settings"))["defaults"]["assistant"]
             assert (saved["provider"], saved["model"]) == ("claude", "sonnet"), saved
             assert page.locator("[data-picture]:enabled").count() == 0
