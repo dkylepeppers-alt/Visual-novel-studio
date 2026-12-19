@@ -32,6 +32,7 @@ For subsequent launches only the last command is needed. Open the private link p
 - **Settings → Production directory** installs the assistant instructions and bundled skill after the first disk save. Use **Check for changes → Review** to reconcile [external changes](TOOLS.md#external-changes). External takes leave the master and approvals intact. Later visits show the path. Use **Update skill** to replace the bundle and **Preview take** to inspect incoming images before applying them.
 - **Settings → Save to disk** creates a project. Use **Save revision** after edits. **Save as new project** creates an independent copy. Each save uploads only the PNG, JPEG and WebP images the server does not already hold, then the project JSON with image digests in their place.
 - **Library → Disk projects → List disk projects → Open copy** creates a new browser copy linked to that revision on this browser and server library. The text opens first and images download into the browser as they arrive. Reopen the browser copy to continue editing. A stale revision cannot overwrite a newer one.
+- **Library → Disk projects → List disk projects → Delete** removes a disk project from the server after you confirm: every revision, its images, its readable projections and any other file in its project folder, including files added outside Studio. It cannot be undone. Studio refuses while a job for the project is queued, running, paused or unresolved, while an Assistant request on it is running, or if the project was saved again since you listed it. Browser copies stay and are unlinked on this device. Job history stays. A browser elsewhere that still links to the deleted project gets an error on Save revision. Use **Save as new project** there.
 - **Settings → Disk storage → Check disk storage** shows revisions, image files, size on disk and files changed outside Studio. **Remove unused media** first lists files no revision uses, then **Delete** removes them. Nothing is deleted automatically.
 - Each changed revision stores a JSON snapshot up to 128 MiB, without raster images. Images are stored once per project as files up to 25 MB. SVG images from older projects stay embedded unchanged. New SVG uploads are refused. Drive links remain links.
 
@@ -79,7 +80,7 @@ From the repository root, with Python 3 installed, run
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for one or more UTF-8 Markdown or text files, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin. Committed production records open read-only here. Reviewing and changing them needs the local server.
+Open [localhost](http://127.0.0.1:8080/). Choose **Import manuscript** for one or more UTF-8 Markdown or text files, **New story** to paste text, or **Try demo** for *The Last Signal*. Use **Restore project (.json)** for Studio exports or frame lists. The browser app requires no accounts, API keys, dependencies or build step. The service worker caches the application shell after the first load. Projects live in IndexedDB on that origin. **Delete story** on a Library card removes that browser copy after you confirm, together with images no other story in the browser uses. Disk copies, exported files and server job history stay. Studio refuses while the story has queued, running, paused or unresolved jobs, and offline when it has submitted work the server has not been asked about. Committed production records open read-only here. Reviewing and changing them needs the local server.
 
 ## Workspace
 
@@ -87,7 +88,7 @@ Open a project to show five tabs. They sit along the bottom on phones and the to
 
 | Destination | What you can do |
 | --- | --- |
-| Library | Import a manuscript, restore a JSON copy, reopen a story or browse connected disk projects |
+| Library | Import a manuscript, restore a JSON copy, reopen or delete a story or browse and delete connected disk projects |
 | Story | Manuscript, Story bible, Timeline, Issues and Analysis. Inspect passages, correct boundaries, revise the manuscript, resolve continuity issues and export the hand-off. Use Scene index to jump to an illustration editor. |
 | Assets | Review production records in Characters, Locations, Wardrobes and Objects. **Reference images** builds masters for the reference plan: draft a prompt, upload or generate a take, compare takes, select a master, lock it and record approval. Dependent references wait for an approved master. |
 | Storyboard | Inspect missing shots and move illustrations between manuscript anchors. **Plan illustrations** proposes frames for a chapter, passage range or the whole manuscript at Sparse, Balanced, Detailed or Custom density, with exact placements, shot briefs and reference dependencies. Apply selected changes together and undo them later. Each card’s **⋯** menu offers **Move anchor**, **Split frame**, **Merge with next** and **Lock** or **Unlock**, previewed first and undoable. Approved, locked or pinned frames need **Unlock** first. Merging frames with possible server work requires a connection. Undo keeps subsequent renders and edits. |
@@ -154,6 +155,7 @@ python tests/storyboard.py
 python tests/scenes.py
 python tests/batches.py
 python tests/reader.py
+python tests/library.py
 python tests/external.py
 npm ci --prefix assistant --ignore-scripts
 python tests/assistant.py

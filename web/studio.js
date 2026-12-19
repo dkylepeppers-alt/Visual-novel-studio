@@ -306,10 +306,33 @@ async function diskStorage(step){
   ${s.conflicts.length?`<p>Changed outside Studio and left as found:</p><ul>${s.conflicts.map(c=>`<li>${esc(c.path)} · ${esc(c.change)}</li>`).join('')}</ul>`:''}
   ${!n?'<p>No unused media.</p>':step==='list'?`<p>${files} (${mb(s.unused_bytes)}) belong to no revision:</p><ul>${s.unused.map(d=>'<li>'+esc(d.slice(0,16))+'…</li>').join('')}</ul>${btn('diskCollect','Delete '+files,'','primary')}`:btn('diskUnused','Remove unused media')}`
 }
+let diskItems=[]
 async function diskList(){
- const items=await (await api('projects')).json()
- $('#diskList').innerHTML=items.map(item=>`<div class=row>${btn('diskOpen','Open copy',item.id)}
+ diskItems=await (await api('projects')).json()
+ $('#diskList').innerHTML=diskItems.map(item=>`<div class=row>${btn('diskOpen','Open copy',item.id)}${btn('diskDelete','Delete',item.id)}
   <span>${esc(item.title)} · v${item.revision} · ${esc(item.id.slice(0,8))}</span></div>`).join('')||'No disk projects yet. Save one from Settings.'
+}
+// Disk links and pending verifications on this device that point at a disk project.
+function diskLinks(id){
+ const found=[]
+ for(const k of Object.keys(localStorage))if(/^vns\.(disk|pending)\./.test(k)){
+  try{if(JSON.parse(localStorage.getItem(k))?.id===id)found.push(k)}catch{/* Not a link. */}
+ }
+ return found
+}
+// Delete a disk project on the server. Browser copies stay, unlinked, and can be saved as new projects.
+async function diskDelete(id){
+ const item=diskItems.find(x=>x.id===id)
+ if(!item)return diskList()
+ const linked=diskLinks(id).filter(k=>k.startsWith('vns.disk.')).length
+ if(!confirm(`Delete disk project "${item.title}" (${id.slice(0,8)}) from the server? All ${item.revision} revision${item.revision===1?'':'s'}, its images and every file in its project folder, including files added outside Studio, are removed. This cannot be undone. ${linked?linked+' browser cop'+(linked===1?'y':'ies')+' on this device stay but are unlinked.':'Browser copies stay.'}`))return
+ await api('projects/'+id+'?revision='+item.revision,'DELETE')
+ for(const k of diskLinks(id))localStorage.removeItem(k)
+ for(const k of Object.keys(sessionStorage))if(k.startsWith('vns.disk.')){
+  try{if(JSON.parse(sessionStorage.getItem(k))?.id===id)sessionStorage.removeItem(k)}catch{/* Not a link. */}
+ }
+ await diskList()
+ toast('Deleted disk project '+item.title)
 }
 // Images live in the media store keyed by SHA-256. Projects hold small references only.
 const DATA=/^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$/
@@ -404,6 +427,39 @@ async function library(){
  books=await request(db.transaction('projects').objectStore('projects').getAll())
  await hydrate(books.map(b=>b.frames.find(x=>x.master)?.master))
  p=null;idx=0;view='Library';draw()
+}
+// Delete one browser copy. Disk copies, exports and server job history stay. Images another story uses stay.
+const OPEN_JOB=['queued','running','paused','pausing','cancelling','unknown','interrupted','recoverable']
+async function removeStory(key){
+ const q=await request(db.transaction('projects').objectStore('projects').get(key))
+ if(!q)return library()
+ const marked=Object.keys(localStorage).filter(k=>k.startsWith('vns-work-'+JSON.stringify([key]).slice(0,-1)+','))
+ if(server){
+  const jobs=await (await api('jobs?project='+encodeURIComponent(key))).json()
+  if(jobs.some(j=>OPEN_JOB.includes(j.state)))throw Error('Finish or cancel this story\'s jobs in Queue before deleting it.')
+ }else if(marked.length)throw Error('Reconnect to the local server to check outstanding jobs before deleting this story.')
+ const link=diskLink(q)
+ if(!confirm(`Delete "${q.title}" from this browser? Its scenes, takes and history here are removed. ${link?'The disk copy '+link.id.slice(0,8)+' stays on the server.':'Export it from Settings first to keep a copy.'}`))return
+ const tx=db.transaction(['projects','media'],'readwrite'),s=tx.objectStore('projects'),m=tx.objectStore('media')
+ const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error||Error('Delete failed'))})
+ // Check again inside the transaction so an edit in another tab is not lost silently.
+ const current=await request(s.get(key))
+ if(current&&current.rev!==q.rev){tx.abort();await done.catch(()=>{});throw Error('Changed in another tab. Try again.')}
+ s.delete(key)
+ const rest=(await request(s.getAll())).filter(b=>b.key!==key)
+ const kept=new Set(rest.flatMap(b=>images(b).map(x=>x.sha256)))
+ const gone=[...new Set(images(q).map(x=>x.sha256))].filter(d=>d&&!kept.has(d))
+ gone.forEach(d=>m.delete(d))
+ await done
+ for(const d of gone){if(urls.get(d))URL.revokeObjectURL(urls.get(d));urls.delete(d)}
+ for(const k of Object.keys(localStorage))
+  if(k==='vns-local-'+key||marked.includes(k)||/^vns\.(disk|pending)\./.test(k)&&k.endsWith('.'+key))localStorage.removeItem(k)
+ sessionStorage.removeItem('vns.disk.'+key)
+ for(const map of [drafts,continuityNote])for(const k of [...map.keys()])if(JSON.parse(k)[0]===key)map.delete(k)
+ watched.delete(key)
+ if(restoreReport?.key===key)restoreReport=null
+ await library()
+ toast('Deleted '+q.title)
 }
 function check(q){
  if(q.format!=='vns/1'||typeof q.manuscript!=='string'||typeof q.title!=='string')throw Error('Expected a Studio project')
@@ -1063,7 +1119,7 @@ function draw(){
  <span>Open a Studio backup or frame list as a new copy. Export from Settings before clearing browser data. For a disk snapshot, select its project.json together with every file in the project's media folder.</span></div>
  ${server?`<section>${btn('migration','Move library to disk')}<div id=migration></div></section>
  <details><summary>Disk projects</summary><p>Open a new browser copy. Save changes to disk from Settings.</p>${btn('diskList','List disk projects')}<div id=diskList></div></details>`:''}
- <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}</div></article>`).join('')}</div>`
+ <div class=grid>${books.map(b=>`<article>${photo(b.frames.find(x=>x.master)?.master,'Draft')}<h2>${esc(b.title)}</h2><small>${b.frames.length} scenes</small><progress value="${b.frames.filter(x=>x.master).length}" max="${b.frames.length||1}"></progress><div class=row>${btn('open','Open story',b.key)}${btn('deleteStory','Delete story',b.key)}</div></article>`).join('')}</div>`
  if(view==='Reader')html=`<h1 class=readingTitle>${esc(p.title)}</h1>`+reading.options(p)+reader()
  if(view==='Storyboard')html+=structPanel()+'<div class=grid>'+p.frames.map((x,i)=>card(x).replace('</details></div></article>',`<div class=row>${i?btn('up','Move earlier',x.id):''}${i<p.frames.length-1?btn('down','Move later',x.id):''}</div>
   <div class=row>${btn('structMove','Move anchor',x.id)}${btn('structSplit','Split frame',x.id)}${i<p.frames.length-1?btn('structMerge','Merge with next',x.id):''}${SC.structuralBlock(x).length?btn('frameUnlock','Unlock',x.id):btn('frameLock','Lock',x.id)}</div></details></div></article>`)).join('')+'</div>'
@@ -2092,6 +2148,7 @@ async function act(action,id,blob){
   return
  }
  if(action==='diskList')return diskList()
+ if(action==='diskDelete')return diskDelete(id)
  if(action==='diskStorage')return diskStorage()
  if(action==='diskUnused')return diskStorage('list')
  if(action==='diskCollect')return diskStorage('delete')
@@ -2230,6 +2287,7 @@ async function act(action,id,blob){
   if(before!==snap(p))await save(p)
   if(patches.length)await syncMirrors(patches)
  }
+  if(action==='deleteStory'){await removeStory(id);return}
   if(action==='demo')await install(await (await fetch('./example.json')).json())
   if(action==='diskOpen'){
    const response=await api('projects/'+id)
