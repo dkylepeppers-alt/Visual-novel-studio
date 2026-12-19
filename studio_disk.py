@@ -455,6 +455,8 @@ class Disk:
             raise HTTPException(422, "Invalid save token.")
         with self.store.lock(key), closing(self.store.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM deleted_projects WHERE id=?", (str(key),)).fetchone():
+                raise HTTPException(410, "This disk project was deleted. Save as a new project.")
             self.expire(db)
             if token and not db.execute("SELECT 1 FROM media_reservations WHERE token=? AND project=?",
                                         (token, str(key))).fetchone():

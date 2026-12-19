@@ -306,10 +306,33 @@ async function diskStorage(step){
   ${s.conflicts.length?`<p>Changed outside Studio and left as found:</p><ul>${s.conflicts.map(c=>`<li>${esc(c.path)} · ${esc(c.change)}</li>`).join('')}</ul>`:''}
   ${!n?'<p>No unused media.</p>':step==='list'?`<p>${files} (${mb(s.unused_bytes)}) belong to no revision:</p><ul>${s.unused.map(d=>'<li>'+esc(d.slice(0,16))+'…</li>').join('')}</ul>${btn('diskCollect','Delete '+files,'','primary')}`:btn('diskUnused','Remove unused media')}`
 }
+let diskItems=[]
 async function diskList(){
- const items=await (await api('projects')).json()
- $('#diskList').innerHTML=items.map(item=>`<div class=row>${btn('diskOpen','Open copy',item.id)}
+ diskItems=await (await api('projects')).json()
+ $('#diskList').innerHTML=diskItems.map(item=>`<div class=row>${btn('diskOpen','Open copy',item.id)}${btn('diskDelete','Delete',item.id)}
   <span>${esc(item.title)} · v${item.revision} · ${esc(item.id.slice(0,8))}</span></div>`).join('')||'No disk projects yet. Save one from Settings.'
+}
+// Disk links and pending verifications on this device that point at a disk project.
+function diskLinks(id){
+ const found=[]
+ for(const k of Object.keys(localStorage))if(/^vns\.(disk|pending)\./.test(k)){
+  try{if(JSON.parse(localStorage.getItem(k))?.id===id)found.push(k)}catch{/* Not a link. */}
+ }
+ return found
+}
+// Delete a disk project on the server. Browser copies stay, unlinked, and can be saved as new projects.
+async function diskDelete(id){
+ const item=diskItems.find(x=>x.id===id)
+ if(!item)return diskList()
+ const linked=diskLinks(id).filter(k=>k.startsWith('vns.disk.')).length
+ if(!confirm(`Delete disk project "${item.title}" (${id.slice(0,8)}) from the server? All ${item.revision} revision${item.revision===1?'':'s'}, its images and every file in its project folder, including files added outside Studio, are removed. This cannot be undone. ${linked?linked+' browser cop'+(linked===1?'y':'ies')+' on this device stay but are unlinked.':'Browser copies stay.'}`))return
+ await api('projects/'+id+'?revision='+item.revision,'DELETE')
+ for(const k of diskLinks(id))localStorage.removeItem(k)
+ for(const k of Object.keys(sessionStorage))if(k.startsWith('vns.disk.')){
+  try{if(JSON.parse(sessionStorage.getItem(k))?.id===id)sessionStorage.removeItem(k)}catch{/* Not a link. */}
+ }
+ await diskList()
+ toast('Deleted disk project '+item.title)
 }
 // Images live in the media store keyed by SHA-256. Projects hold small references only.
 const DATA=/^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)$/
@@ -2125,6 +2148,7 @@ async function act(action,id,blob){
   return
  }
  if(action==='diskList')return diskList()
+ if(action==='diskDelete')return diskDelete(id)
  if(action==='diskStorage')return diskStorage()
  if(action==='diskUnused')return diskStorage('list')
  if(action==='diskCollect')return diskStorage('delete')

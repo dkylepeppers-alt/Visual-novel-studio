@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 from typing import Literal
@@ -146,6 +147,15 @@ def sync_directory(directory):
         os.close(fd)
 
 
+# Jobs that may still write to a project or charge for it.
+OPEN_JOBS = "'queued','running','paused','unknown','interrupted','recoverable'"
+# Server records that belong to one disk project, keyed by its id.
+PROJECT_TABLES = {"media_reservations", "project_keys", "media_verified", "integrity_cache", "projection_text",
+                  "projection_files", "projection_intents", "key_scans", "projection_conflicts", "assistant_inverse",
+                  "assistant_runs", "assistant_ids", "assistant_history", "assistant_batches", "skill_updates",
+                  "template_files"}
+
+
 class Projects:
     """SQLite publishes a revision only after its immutable file is complete."""
 
@@ -164,8 +174,11 @@ class Projects:
         with closing(self.connect()) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY, title TEXT, revision INTEGER, digest TEXT)""")
+            # Deleted ids stay recorded so an old link cannot recreate the folder. done=0 marks files still to remove.
+            db.execute("CREATE TABLE IF NOT EXISTS deleted_projects(id TEXT PRIMARY KEY, done INTEGER NOT NULL DEFAULT 0)")
         self.locks, self.guard = {}, threading.Lock()
         self.disk = Disk(self)
+        self.sweep()
 
     def lock(self, key):
         """One lock per project for reservation, upload, collection, projection and the final save."""
@@ -189,6 +202,65 @@ class Projects:
 
     def folder(self, key):
         return self.home / "projects" / str(key)
+
+    def delete(self, key, expected):
+        """Remove a disk project: its revisions, media, projections and the files added to its folder.
+
+        SQLite commits the removal with a tombstone first. The folder is then renamed out of projects/
+        and removed. Startup finishes any removal a crash interrupted. The id stays recorded so a browser
+        still linked to it cannot recreate the folder. Job history stays.
+        """
+        key = str(key)
+        with self.lock(key):
+            with closing(self.connect()) as db:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    rev, _ = self.current(db, key)
+                    if expected != rev:
+                        raise HTTPException(409, "Disk copy changed. List disk projects again before deleting.")
+                    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    keys = [key, *(r[0] for r in db.execute("SELECT key FROM project_keys WHERE project=?", (key,)))]
+                    marks = ",".join("?" * len(keys))
+                    linked = "OR id IN (SELECT id FROM pending_images WHERE disk=?)" if "pending_images" in tables else ""
+                    if "jobs" in tables and db.execute(
+                            f"SELECT 1 FROM jobs WHERE state IN ({OPEN_JOBS}) AND (project IN ({marks}) {linked})",
+                            (*keys, key) if linked else keys).fetchone():
+                        raise HTTPException(409, "Finish or cancel this project's jobs in Queue before deleting it.")
+                    if "assistant_runs" in tables and db.execute(
+                            "SELECT 1 FROM assistant_runs WHERE project=? AND state='running'", (key,)).fetchone():
+                        raise HTTPException(409, "Stop the Assistant request on this project before deleting it.")
+                    db.execute("INSERT OR REPLACE INTO deleted_projects VALUES (?,0)", (key,))
+                    db.execute("DELETE FROM projects WHERE id=?", (key,))
+                    for table in PROJECT_TABLES & tables:
+                        db.execute(f"DELETE FROM {table} WHERE project=?", (key,))
+            try:
+                self.remove(key)
+            except OSError:
+                # Committed. The next startup finishes removing the files.
+                pass
+        return {"id": key, "deleted": True}
+
+    def remove(self, key):
+        folder = self.folder(key)
+        trash = self.home / "deleting" / (key + "." + uuid4().hex)
+        if folder.is_dir() and not folder.is_symlink():
+            trash.parent.mkdir(mode=0o700, exist_ok=True)
+            os.replace(folder, trash)
+            self.sync(folder.parent)
+        for leftover in (self.home / "deleting").glob(key + ".*"):
+            shutil.rmtree(leftover)
+        with closing(self.connect()) as db, db:
+            db.execute("UPDATE deleted_projects SET done=1 WHERE id=?", (key,))
+
+    def sweep(self):
+        """Finish deletions interrupted after their SQLite commit."""
+        with closing(self.connect()) as db:
+            pending = [r[0] for r in db.execute("SELECT id FROM deleted_projects WHERE done=0")]
+        for key in pending:
+            try:
+                self.remove(key)
+            except OSError:
+                continue
 
     @staticmethod
     def current(db, key):
@@ -241,7 +313,8 @@ class Projects:
                         db.execute("BEGIN IMMEDIATE")
                         if new:
                             rev = 0
-                            if db.execute("SELECT 1 FROM projects WHERE id=?", (str(key),)).fetchone():
+                            if db.execute("SELECT 1 FROM projects WHERE id=? UNION SELECT 1 FROM deleted_projects WHERE id=?",
+                                          (str(key), str(key))).fetchone():
                                 raise HTTPException(409, "Choose a new staging key.")
                         else:
                             rev, current = self.current(db, key)
@@ -363,6 +436,10 @@ def create_app(home, token, port):
     @app.put("/api/projects/{key}")
     async def update(key: UUID, revision: int, request: Request, token: str | None = None):
         return await run_in_threadpool(store.save, await body(request), key, revision, token)
+
+    @app.delete("/api/projects/{key}")
+    def delete(key: UUID, revision: int):
+        return store.delete(key, revision)
 
     @app.post("/api/projects/{key}/media/missing")
     async def missing(key: UUID, request: Request):

@@ -1,4 +1,4 @@
-"""Library delete: synthetic demo copies, shared media cleanup, job guards and storage keys."""
+"""Library delete: browser copies with shared media cleanup, job guards and storage keys, and disk projects."""
 import json
 import tempfile
 
@@ -114,6 +114,33 @@ def run():
         s.get_by_role("button", name="Delete story").click()
         settled(s)
         expect(s.locator(".grid article")).to_have_count(0)
+
+        # A disk project is deleted from the server. The browser copy stays and loses its link.
+        s.get_by_role("button", name="Try demo", exact=True).click()
+        s.locator("#projectBar").get_by_role("button", name="Settings", exact=True).click()
+        s.get_by_role("button", name="Save to disk", exact=True).click()
+        expect(s.locator("output")).to_contain_text("Saved to disk")
+        disk = json.loads(backend.call(base + "/api/projects"))
+        assert len(disk) == 1, disk
+        assert s.evaluate("id=>Object.keys(localStorage).filter(k=>k.startsWith('vns.disk.')&&JSON.parse(localStorage[k]).id===id).length", disk[0]["id"]) == 1
+        s.locator("#switcher summary").click()
+        s.locator("#switcher").get_by_role("button", name="Library", exact=True).click()
+        s.get_by_text("Disk projects", exact=True).click()
+        s.get_by_role("button", name="List disk projects").click()
+        rows = s.locator("#diskList .row")
+        expect(rows).to_have_count(1)
+        answers.append(False)
+        rows.get_by_role("button", name="Delete", exact=True).click()
+        settled(s)
+        assert len(json.loads(backend.call(base + "/api/projects"))) == 1
+        answers.append(True)
+        rows.get_by_role("button", name="Delete", exact=True).click()
+        settled(s)
+        expect(s.locator("#diskList")).to_contain_text("No disk projects yet")
+        assert "cannot be undone" in messages[-1] and "1 browser copy" in messages[-1], messages[-1]
+        assert json.loads(backend.call(base + "/api/projects")) == []
+        assert s.evaluate("Object.keys(localStorage).filter(k=>/^vns\\.(disk|pending)\\./.test(k))") == []
+        expect(s.locator(".grid article")).to_have_count(1)
         assert errors == [] and answers == [], (errors, answers)
         browser.close()
     print("library delete checks passed")

@@ -520,6 +520,58 @@ def drive_links(home):
     print("PASS Drive-linked images publish without media files")
 
 
+def deletion(home):
+    """Delete a disk project: revision and job guards, folder and records removed, old links refused, crash sweep."""
+    with running(home) as base:
+        api = base + "/api/projects"
+        first, _ = save(api, project(), blobs())
+        key = first["id"]
+        second, _ = save(api, dict(project(), title="Renamed"), blobs(), key, first["revision"])
+        assert second["revision"] == 2
+        other, _ = save(api, dict(project(), title="Kept", key="browser-key-2"), blobs())
+        store = studio.Projects(home)
+        folder = store.folder(key)
+        (folder / "notes-from-outside.md").write_text("synthetic")
+        assert (folder / "media").is_dir() and (folder / "scenes").is_dir()
+        call(f"{api}/{key}?revision=1", status=409, method="DELETE")
+        db = sqlite3.connect(Path(home) / "studio.sqlite3")
+        with db:
+            db.execute("INSERT INTO jobs(id,project,state) VALUES ('job-open','browser-key-1','paused')")
+        assert b"jobs in Queue" in call(f"{api}/{key}?revision=2", status=409, method="DELETE")
+        with db:
+            db.execute("UPDATE jobs SET state='complete' WHERE id='job-open'")
+            db.execute("INSERT INTO assistant_runs VALUES (?,?,?,?,?)", (key, "run-1", "t", "running", "{}"))
+        assert b"Assistant" in call(f"{api}/{key}?revision=2", status=409, method="DELETE")
+        with db:
+            db.execute("UPDATE assistant_runs SET state='applied' WHERE project=?", (key,))
+        assert folder.is_dir()
+        assert json.loads(call(f"{api}/{key}?revision=2", method="DELETE")) == {"id": key, "deleted": True}
+        assert not folder.exists() and not any((Path(home) / "deleting").iterdir())
+        assert [p["id"] for p in json.loads(call(api))] == [other["id"]]
+        call(f"{api}/{key}", status=404)
+        call(f"{api}/{key}?revision=2", project_raw := json.dumps(project()).encode(), 404, method="PUT")
+        assert b"was deleted" in call(f"{api}/{key}/media/missing", json.dumps({"media": []}).encode(), 410)
+        call(f"{api}?staging={key}", project_raw, 409)
+        assert not folder.exists()
+        for table in ("projection_files", "project_keys", "media_verified", "key_scans", "assistant_runs"):
+            assert not db.execute(f"SELECT 1 FROM {table} WHERE project=?", (key,)).fetchone(), table
+        assert db.execute("SELECT state FROM jobs WHERE id='job-open'").fetchone() == ("complete",)
+        # The other project is untouched and still opens with its images.
+        assert json.loads(call(f"{api}/{other['id']}"))["title"] == "Kept"
+        assert (store.folder(other["id"]) / "media" / sha(A)).is_file()
+        # A crash after the SQLite commit leaves the folder. The next start removes it.
+        doomed, _ = save(api, dict(project(), title="Doomed", key="browser-key-3"), blobs())
+        with patch.object(studio.Projects, "remove", side_effect=OSError("power cut")):
+            call(f"{api}/{doomed['id']}?revision=1", method="DELETE")
+        assert store.folder(doomed["id"]).is_dir()
+        assert db.execute("SELECT done FROM deleted_projects WHERE id=?", (doomed["id"],)).fetchone() == (0,)
+    studio.Projects(home)
+    assert not store.folder(doomed["id"]).exists()
+    assert db.execute("SELECT done FROM deleted_projects WHERE id=?", (doomed["id"],)).fetchone() == (1,)
+    db.close()
+    print("PASS disk project deletion: revision and job guards, records and folder removed, old links refused, sweep")
+
+
 def check():
     with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, VNS_KEY_FILE=str(Path(home) / "k")):
         key = media_and_reservations(home)
@@ -531,6 +583,8 @@ def check():
     with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, VNS_KEY_FILE=str(Path(home) / "k")):
         review_fixes(home)
         drive_links(home)
+    with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, VNS_KEY_FILE=str(Path(home) / "k")):
+        deletion(home)
 
 
 def browser_check():
