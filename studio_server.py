@@ -428,14 +428,41 @@ def create_app(home, token, port):
     return app
 
 
+def launch_token(path=None):
+    """Return a new token for this launch, or the persistent token kept in a private file."""
+    if not path:
+        return secrets.token_urlsafe(32)
+    file = Path(path).expanduser().resolve()
+    if file == ROOT or ROOT in file.parents:
+        raise SystemExit("The token file must be outside the checkout.")
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "w") as out:
+            out.write(secrets.token_urlsafe(32) + "\n")
+    if not file.is_file():
+        raise SystemExit(f"{file} is not a regular file.")
+    if file.stat().st_mode & 0o077:
+        raise SystemExit(f"{file} is readable by other users. Run: chmod 600 {file}")
+    token = file.read_text().strip()
+    if len(token) < 32 or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+        raise SystemExit(f"{file} does not hold a valid token. Delete it to create a new one.")
+    return token
+
+
 if __name__ == "__main__":
     import uvicorn
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--home", default=os.getenv("VNS_HOME", "~/.local/share/visual-novel-studio"))
+    parser.add_argument("--token-file", default=os.getenv("VNS_TOKEN_FILE"),
+                        help="keep the launch token in this private file so the link survives restarts")
     args = parser.parse_args()
     os.umask(0o077)
-    secret = secrets.token_urlsafe(32)
+    secret = launch_token(args.token_file)
     application = create_app(args.home, secret, args.port)
-    print(f"Open http://127.0.0.1:{args.port}/#studio={secret}", flush=True)
+    print(f"Open http://127.0.0.1:{args.port}/open.html#studio={secret}", flush=True)
     uvicorn.run(application, host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False)

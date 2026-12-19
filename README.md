@@ -26,7 +26,9 @@ python3 -m venv ~/.venvs/vns
 ~/.venvs/vns/bin/python studio_server.py
 ```
 
-For subsequent launches only the last command is needed. Open the private link printed in the terminal. The random token changes on restart. Studio removes it from the address bar and keeps it in session storage. Keep the link private. If an older cached app opens, reload after the update and reopen the link. A plain visit without a session still works in browser-only mode.
+For subsequent launches only the last command is needed. Open the private link printed in the terminal. It points to `open.html`, which removes this Studio's offline copy and then loads the current version, so an update never opens a stale cached app. Studio removes the token from the address bar and keeps it in session storage. Keep the link private. A plain visit without a session still works in browser-only mode.
+
+By default the token changes on every start. To keep one link you can bookmark, add `--token-file ~/.config/visual-novel-studio/session-token` or set `VNS_TOKEN_FILE`. The first start creates the file with a random token readable only by you. Later starts reuse it. Studio refuses a file inside the checkout, one other users can read or one without a valid token. Delete the file and restart to issue a new link, for example if the old one was shared.
 
 - **Library → Move library to disk** previews selected projects, checks images and verifies saved copies. Browser projects stay in place. Linked projects offer **Save revision**. Retrying a failed verification checks the same published copy.
 - **Settings → Production directory** installs the assistant instructions and bundled skill after the first disk save. Use **Check for changes → Review** to reconcile [external changes](TOOLS.md#external-changes). External takes leave the master and approvals intact. Later visits show the path. Use **Update skill** to replace the bundle and **Preview take** to inspect incoming images before applying them.
@@ -137,6 +139,7 @@ python "$S/repository/selftest.py"
 python -m unittest discover -s "$S/scripts"
 python -m unittest discover -s .agents/skills/manuscript-preprocessor/scripts
 python tests/check.py
+python tests/launch.py --browser
 node tests/manuscript.mjs
 python tests/providers.py
 python tests/disk.py --browser

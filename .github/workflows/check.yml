@@ -21,6 +21,7 @@ jobs:
       - run: python -m unittest discover -s .agents/skills/visual-novel-illustrator/scripts
       - run: python -m unittest discover -s .agents/skills/manuscript-preprocessor/scripts
       - run: python tests/check.py
+      - run: python tests/launch.py --browser
       - run: node tests/manuscript.mjs
       - run: node tests/production.mjs
       - run: node tests/references.mjs

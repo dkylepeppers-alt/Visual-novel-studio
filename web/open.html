@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Visual Novel Studio</title>
+<p>Opening Visual Novel Studio…</p>
+<script>
+(async()=>{
+ const scope=new URL('./',location.href).href
+ if(navigator.serviceWorker){
+  const registration=await navigator.serviceWorker.getRegistration(scope)
+  if(registration?.scope===scope)await registration.unregister()
+ }
+ if(self.caches)for(const key of await caches.keys())if(key.startsWith('vns-'+scope+'-'))await caches.delete(key)
+ location.replace('./'+location.hash)
+})().catch(error=>document.querySelector('p').textContent=error.message+' Open ./ instead.')
+</script>
