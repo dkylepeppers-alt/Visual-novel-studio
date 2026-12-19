@@ -959,7 +959,7 @@ function restoreReferenceForms(forms){
 }
 let returnView='Assistant',collapsed=false,badgeTimer
 const wide=matchMedia('(min-width:900px)')
-wide.onchange=()=>renderDock()
+wide.onchange=()=>{if(view!=='Assistant')renderDock()}
 async function updateBadge(){
  clearTimeout(badgeTimer)
  const badge=$('#badge')
@@ -970,7 +970,7 @@ async function updateBadge(){
  }catch{badge.textContent='?'}
  if(badge.isConnected)badgeTimer=setTimeout(updateBadge,10000)
 }
-let scopeRef='',scopeChapters=[],dockProject=null
+let scopeRef='',scopeChapters=[],dockProject=null,dockDraft=''
 function followScope(){
  const box=$('#assistant')
  if(!box)return
@@ -988,19 +988,20 @@ function followScope(){
 function renderDock(){
  const dock=$('#dock')
  if(p?.key!==dockProject||['History','Scenes'].includes(view)){scopeRef='';scopeChapters=[]}
- const draft=dockProject===p?.key?$('#chatText')?.value:''
+ if(dockProject!==p?.key)dockDraft=''
+ else if($('#chatText'))dockDraft=$('#chatText').value
  dockProject=p?.key
  const show=p&&(view==='Assistant'||(wide.matches&&!['Settings','Queue'].includes(view)))
  dock.hidden=!show
  if(!show){dock.replaceChildren();return}
  const rail=wide.matches&&collapsed&&view!=='Assistant'
  dock.classList.toggle('rail',rail)
- dock.innerHTML=(wide.matches?btn('dock',rail?'Expand Assistant':'Collapse Assistant'):'')+
+ dock.innerHTML=btn('dock',rail?'Expand Assistant':'Collapse Assistant')+
   (rail?'':assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo))
  if(!rail){
   assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
   followScope()
-  if(draft&&$('#chatText'))$('#chatText').value=draft
+  if(dockDraft&&$('#chatText'))$('#chatText').value=dockDraft
  }
 }
 let shown=null
@@ -1082,7 +1083,7 @@ function draw(){
  if(view==='Assets'&&assetTab==='Reference images')html+=batchTools('references')+ref.render(p,{btn,photo})
  if(view==='Queue'&&server)html+='<section><h2>Generation history</h2>'+btn('jobs','Refresh jobs')+'<div id=jobList></div></section>'
  if(view==='Queue')html+=`<h2>Planned frames</h2><p>${esc(p.provider)} · CLI export. Export the project and render with studio_render.py (offline check first, then --action submit). Adding scenes never incurs a charge.</p><div class=row>${btn('missing','Queue missing')}${btn('export','Export project')}</div>`+p.frames.filter(x=>p.queue.includes(x.id)).map(x=>`<article>${label(x)}<p>${esc(problems(x).join(' · '))}</p><div class=row>${btn('edit','Review',x.id)}${btn('remove','Remove',x.id)}</div></article>`).join('')
- if(view==='Queue')html='<div class=queueSheet>'+btn('go','Close queue',returnView)+html+'</div>'
+ if(view==='Queue')html='<div class=queueSheet role=region aria-label="Job queue">'+btn('go','Close queue',returnView)+html+'</div>'
  if(view==='Story'&&sub.Story==='Issues')html+='<h2>Frame diagnostics</h2>'+p.frames.map(x=>problems(x).length?'<p>'+btn('edit',x.id,x.id)+' '+esc(problems(x).join(' · '))+'</p>':'').join('')||'No issues detected.'
  if(view==='Settings'&&server)html+='<div id=providerSettings>Loading provider settings…</div>'
  if(view==='Settings'&&!server)html+='<p>For connections and models, start studio_server.py and open its private link.</p>'
@@ -1787,6 +1788,7 @@ async function chatAction(action,id,blob){
  if(action==='chatSaved')return chatSaved(blob)
  const box=$('#assistant'),project=p
  if(!box)return
+ if(dirty&&['chatFrame','chatReference'].includes(action)&&!discard())return
  let link=diskLink(),path=link&&'projects/'+link.id+'/assistant'
  if(!link&&action==='chatDelete')throw Error('No saved conversation yet.')
  const thread=$('#chatThread').value
@@ -1894,7 +1896,10 @@ async function chatAction(action,id,blob){
   ;(async()=>{
    try{
     const result=await api(path,'POST',json({run:turn,thread,mode,message,revision:link.revision,...selection}))
-    if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+    if(dockProject===project.key){
+     if(dockDraft.trim()===message)dockDraft=''
+     if($('#chatText')?.value.trim()===message)$('#chatText').value=''
+    }
     const saved=await result.json()
     if(saved.revision)await run('chatSaved','',{saved,project,localRevision,link})
    }catch(e){toast(e.message||'Assistant request failed.')}
@@ -2214,7 +2219,7 @@ async function act(action,id,blob){
  }else{
   if(dirty&&!confirm('Discard unsaved changes?')){if($('#choose'))$('#choose').value=idx;return}
   dirty=false
-  if(action==='go'){if(id==='Queue'&&view!=='Queue')returnView=view;if(id==='Library'){await library();scrollTo(0,0);return}view=id
+  if(action==='go'){if(id==='Assistant')collapsed=false;if(id==='Queue'&&view!=='Queue')returnView=view;if(id==='Library'){await library();scrollTo(0,0);return}view=id
    // Pick up connection and profile changes made in Settings or another tab.
    if(id==='Assistant'&&server)await refreshSettings()}
   if(action==='open'){

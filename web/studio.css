@@ -234,3 +234,5 @@ header:has(#projectBar:not([hidden]))>:is(img,strong){display:none}
 #dock input,#dock textarea,#dock select{min-width:0}
 #dock img{max-width:100%}
 .queueSheet{max-height:calc(100dvh - 205px);overflow:auto;overscroll-behavior:contain}
+
+@media(max-width:899px){#dock>[data-act=dock]{display:none}}

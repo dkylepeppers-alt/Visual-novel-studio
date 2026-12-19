@@ -25,7 +25,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  link??={revision:0}
  const profile=settings.defaults.assistant
  return `<section id=assistant>
- <div class=quick>${['Analyze the story','Plan illustrations','Check continuity','Write missing prompts','Generate missing references'].map(label=>btn('quick',label,label)).join('')}</div>
+ <div class=quick>${['Analyze the story','Plan illustrations','Check continuity','Write missing prompts','Generate missing references'].map(label=>btn('quick',label==='Plan illustrations'?'Plan illustrations…':label,label)).join('')}</div>
  <p id=firstSave ${link.id?'hidden':''}>First Send saves this project and its media to local disk before contacting the model.</p>
  <div id=chatProfile>
  <label>Assistant model<select id=chatProvider>${textOptions(settings,profile.provider)}</select></label>
@@ -33,7 +33,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <datalist id=chatModels></datalist>
  <div class=row><button type=button id=chatProfileSave disabled>Use this model</button><span id=chatConnect></span></div>
  <p id=chatPick role=status></p>
- <p><small id=chatActive>${esc(providerLabel(profile.provider))} · ${esc(profile.model||'default model')} · disk revision ${link.revision}</small></p>
+ <p><small id=chatActive>${esc(providerLabel(profile.provider))} · ${esc(profile.model||'default model')} · ${link.id?'disk revision '+link.revision:'browser copy'}</small></p>
  </div>
  <label>Conversation<select id=chatThread></select></label>
  <div class=row>${btn('chatNew','New conversation')}${btn('chatDelete','Delete conversation')}</div>
@@ -117,7 +117,7 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
   path='projects/'+link.id+'/assistant'
   current.set(link.id,thread.value)
   $('#firstSave').hidden=true
-  $('#chatActive').textContent=providerLabel(settings.defaults.assistant.provider)+' · '+(settings.defaults.assistant.model||'default model')+' · disk revision '+link.revision
+  $('#chatActive').textContent=providerLabel(settings.defaults.assistant.provider)+' · '+(settings.defaults.assistant.model||'default model')+ (link.id?' · disk revision '+link.revision:' · browser copy')
  }
  const choose=id=>{current.set(link.id,id);thread.value=id}
  const count=()=>{
@@ -223,7 +223,7 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  box.querySelector('[data-act=chatSend]').disabled=true
  function applyCapabilities(caps){
   const profile=settings.defaults.assistant
-  $('#chatActive').textContent=providerLabel(profile.provider)+' · '+(profile.model||'default model')+' · disk revision '+link.revision
+  $('#chatActive').textContent=providerLabel(profile.provider)+' · '+(profile.model||'default model')+ (link.id?' · disk revision '+link.revision:' · browser copy')
   $('#chatDestination').textContent=cli.has(profile.provider)?'Image inspection needs an API connection. Subscription CLIs accept text only.':
    'Checked images go to '+providerLabel(profile.provider)+' · '+settings.profiles[profile.provider].base+' with each call for their segment, up to four.'
   $('#chatCapability').textContent=(caps.warning?caps.warning+' · ':'')+caps.tools+' tools · '+(caps.vision?'Vision available':
