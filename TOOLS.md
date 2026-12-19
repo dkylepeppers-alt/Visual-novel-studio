@@ -48,7 +48,7 @@ No account test sends a chat message. Analysis and prompt drafting invoke the se
 
 ### Assistant profile
 
-Settings store `defaults.assistant`, a text profile used by the Assistant, structured analysis, Analyze manuscript and Suggest beats. Prompt drafting and rewrites use it too while `defaults.prompts_same` is true, the default for new servers. A settings file saved before Phase 11A has no `assistant`: on load, Studio copies `analysis` into it and sets `prompts_same` to false, so existing servers keep both models. The legacy `analysis` field is kept for compatibility and is no longer read. `GET /api/settings` reports each subscription CLI as `cli` when its command is on the server PATH, otherwise `missing`, and returns `vision`, the model-ID pattern the server uses to allow image inspection. The browser uses the same pattern for its capability line. The server checks again before sending.
+Settings store `defaults.assistant`, a text profile used by the Assistant, analysis and illustration planning. Prompt drafting and rewrites use it too while `defaults.prompts_same` is true, the default for new servers. A settings file saved before Phase 11A has no `assistant`: on load, Studio copies `analysis` into it and sets `prompts_same` to false, so existing servers keep both models. The legacy `analysis` field is kept for compatibility and is no longer read. `GET /api/settings` reports each subscription CLI as `cli` when its command is on the server PATH, otherwise `missing`, and returns `vision`, the model-ID pattern the server uses to allow image inspection. The browser uses the same pattern for its capability line. The server checks again before sending.
 
 When selecting a text API or replacing a configured model, enter a nonblank model ID. Subscription CLIs can use the account default. Studio allows unrelated settings edits while a text profile is still unconfigured. The Assistant caches successful catalog lookups by provider and settings revision. Reselect the provider after a failed lookup to retry. Saving a model clears image selections and updates the destination and image controls in place.
 
@@ -73,11 +73,15 @@ Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private 
 
 ### Structured analysis
 
+Assistant uses `POST /api/assistant/analyze` and `GET /api/assistant/analysis-status?project=…`. Both use the existing durable analysis engine. The latest run is project-wide. Model context, segment target and format live in server preferences. Loading models in Settings uses reported context length when available.
+
+A selected preview sends proposal IDs and the manuscript fingerprint to `POST /api/analysis/compare`. The server checks the run, production revision and selection, preserves evidence on omitted records and stores the proposed state for a single commit. Portable drafts without a matching local run must pass source and quotation validation. Automatic commits require an explicit Agent request plus Story records permission and expire on page reload.
+
 GET `/api/jobs?project=…&task=analysis` filters by project and task before returning the latest 100 receipts. Omit `task` for the mixed queue. Structured analysis counts provider-reported tokens even when the response reaches the output limit.
 
 POST `/api/jobs/{id}/cancel` cancels a running manuscript analysis locally. Structured runs use `/api/analysis/{id}/cancel`. Late responses cannot publish results. Provider billing may continue.
 
-**Story → Structured analysis** uses the Assistant profile, its sampling settings and output limit. The default model window is an estimate of 32,768 tokens. Set the actual window for the selected model. Studio conservatively budgets a token per serialized UTF-8 byte, targets 8,000 units per segment (512–16,000), reserves space for the prompt, schema and response and includes up to 400 bytes of prior context. It starts a segment at each chapter and prefers scene and passage breaks, then sentences and character boundaries. The maximum run is 2 million source characters, 100,000 passages and 10,000 initial segments. No tokenizer or provider lookup runs at import.
+**Assistant → Analyze the story** uses the Assistant profile, its sampling settings and output limit. The default model window is an estimate of 32,768 tokens. Set the actual window for the selected model. Studio conservatively budgets a token per serialized UTF-8 byte, targets 8,000 units per segment (512–16,000), reserves space for the prompt, schema and response and includes up to 400 bytes of prior context. It starts a segment at each chapter and prefers scene and passage breaks, then sentences and character boundaries. The maximum run is 2 million source characters, 100,000 passages and 10,000 initial segments. No tokenizer or provider lookup runs at import.
 
 Auto requests a JSON schema on OpenAI and xAI and falls back to JSON mode and prompted JSON on explicit unsupported-format errors. Other profiles use prompted JSON by default. Schema and JSON settings let compatible endpoints opt in. Anthropic and CLIs use prompted JSON. All paths validate records locally. Rejected context sizes can split a segment. HTTP 429 has two delayed retries. A malformed answer or invalid evidence permits two repair requests per attempt. Each can incur usage. Valid facts survive retries. Timeouts and unknown outcomes stop the run. When all invalid passage IDs can be located in a short list, repairs resend just those passages with prior context. Reported costs and token totals include only usage returned by the provider.
 
@@ -113,7 +117,7 @@ New frames take lettered IDs after the preceding frame (F013A, F013B) or the nex
 
 `python studio_skill.py` rebuilds `web/illustrator-rules.json` from `.agents/skills/visual-novel-illustrator/SKILL.md`. It holds text only: beat selection, binding order, expressions, manifest and lean-prompt sections and five templates, with the skill version, source checksum and a content digest. `python studio_skill.py --check` fails when the file has drifted from the skill. The browser loads only the copy served from web/ and caches it offline. A missing or incompatible file turns automatic selection off and leaves manual planning available. Projects never supply rules.
 
-**Suggest beats** starts a Structured analysis run limited to the passages in the planner scope and the beat and anchor categories, in Custom mode with the planner instruction quoted as data. It uses the analysis routes, profile, checkpoints, repairs and recovery described above. Its draft goes through Preview changes and Commit like any other run before planning uses it.
+**Assistant → Plan illustrations…** limits analysis to beats and anchors. The production preview commits accepted records. The resulting storyboard remains a preview until the writer applies it.
 
 ### Running jobs
 

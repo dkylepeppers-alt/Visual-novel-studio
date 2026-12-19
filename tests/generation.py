@@ -289,12 +289,6 @@ def browser_check():
         click("New story")
         page.fill("#story","The pond was quiet.")
         click("Plan scenes")
-        click("Story")
-        click("Analysis")
-        click("Analyze manuscript")
-        expect(page.locator("#analysis")).to_have_value("A synthetic chapter.",timeout=8500)
-        expect(page.locator("#analysisJob")).to_contain_text("complete")
-        click("Save analysis")
         click("Assets")
         page.fill("#refname","Pond")
         click("New manual reference")
@@ -350,7 +344,7 @@ def browser_check():
         expect(page.locator("article img")).to_have_count(1)
         expect(page.get_by_text("Select master",exact=True)).to_have_count(1)
         click("Queue")
-        expect(page.locator("#jobList article")).to_have_count(4)
+        expect(page.locator("#jobList article")).to_have_count(3)
         expect(page.locator("#jobList summary").first).to_contain_text("$0.07 reported")
         page.locator("#jobList summary").first.click()
         expect(page.locator("#jobList")).to_contain_text("Cost not reported")
@@ -358,28 +352,29 @@ def browser_check():
             page.set_viewport_size({"width":width,"height":800})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.set_viewport_size({"width":360,"height":800})
-        assert len(calls)==4 and not errors,errors
-        click("Story")
-        page.locator("#engine > summary").click()
-        page.fill("#analysis","Preserve these notes")
+        assert len(calls)==3 and not errors,errors
+        click("Assistant")
+        click("Analyze the story")
+        page.select_option("#analysisRange","all")
+        page.fill("#chatText","Preserve these notes")
         page.select_option("#depth","Detailed")
         current=json.loads(backend.call(base+"/api/settings"))
         current["defaults"]["assistant"].update(model="new-fiction-model",tokens=3072)
         backend.call(base+"/api/settings",json.dumps(dict(revision=current["revision"],defaults=current["defaults"],
                      endpoints={"custom_text":endpoint,"custom_image":endpoint},keys={})).encode(),method="PUT")
-        click("Start structured analysis")
+        click("Send")
         expect(page.locator("#engineProvider")).to_contain_text("new-fiction-model")
         expect(page.locator("#engineReserve")).to_have_text("3072")
-        expect(page.locator(".generate")).to_contain_text("new-fiction-model")
-        expect(page.locator("#analysis")).to_have_value("Preserve these notes")
+
+        expect(page.locator("#chatText")).to_have_value("Preserve these notes")
         expect(page.locator("#depth")).to_have_value("Detailed")
-        assert len(calls)==4
-        click("Start structured analysis")
+        assert len(calls)==3
+        click("Send")
         click("Save production draft")
         assert calls[-1][1]["model"]=="new-fiction-model"
         # The saved draft is previewed by the server against committed records, then committed explicitly.
-        expect(page.locator("#analysis")).to_have_value("Preserve these notes")
-        click("Save analysis")
+        expect(page.locator("#chatText")).to_have_value("")
+        click("Accept all eligible")
         click("Preview changes")
         expect(page.locator("#draftPreview")).to_contain_text("1 new record")
         click("Commit to production records")
@@ -394,7 +389,7 @@ def browser_check():
         click("Timeline")
         expect(page.locator("#state")).to_contain_text("quiet")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        assert len(calls)==5 and not errors,errors
+        assert len(calls)==4 and not errors,errors
         # Targeted regeneration sends only the cited passage and the record's name.
         click("Assets")
         click("Locations")
@@ -406,20 +401,24 @@ def browser_check():
         sent=json.loads(calls[-1][1]["messages"][-1]["content"])
         assert [x["id"] for x in sent["passages"]]==["P000001"]
         assert '["Pond"]' in calls[-1][1]["messages"][0]["content"]
+        click("Accept all eligible")
         click("Preview changes")
         expect(page.locator("#draftPreview")).to_contain_text("0 new records")
         click("Commit to production records")
         # A selected chapter run from Chapters, limited to one category.
+        click("Story")
         click("Story bible")
         page.locator(".chapterPick").first.check()
         page.select_option("#runKind","location")
         click("Analyze selected chapters")
         expect(page.locator("#runStatus")).to_be_visible()
         click("Save production draft")
+        click("Accept all eligible")
         click("Preview changes")
         click("Commit to production records")
+        click("Story")
         click("Story bible")
         expect(page.locator(".counts")).to_contain_text("Locations · 1")
-        assert len(calls)==7 and not errors,errors
+        assert len(calls)==6 and not errors,errors
         browser.close()
     print("PASS browser to local HTTPS provider, analysis, prompt, asset, take, receipts")

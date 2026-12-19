@@ -78,6 +78,9 @@ class Defaults(Strict):
     analysis: Text = Text()
     prompts: Text = Text(temperature=0.7)
     prompts_same: bool = True
+    analysis_context: int = Field(default=32768, ge=4096, le=2000000)
+    analysis_target: int = Field(default=8000, ge=512, le=16000)
+    analysis_format: Literal["Auto","Schema","JSON","Prompt"] = "Auto"
     references: Image = Image(model=SEEDREAM+"text-to-image", aspect="3:4", resolution="2k")
     scenes: Image = Image(model=SEEDREAM+"edit", aspect="16:9", resolution="3k")
     face: Literal["head and bare shoulders", "head and shoulders", "close-up"] = "head and bare shoulders"
@@ -312,7 +315,7 @@ def catalog(name, base, key, kind="text"):
             rows = rows.get("items", rows.get("models"))
         if not isinstance(rows, list):
             raise ValueError
-        models = set()
+        models, contexts = set(), {}
         for row in rows:
             if not isinstance(row,dict):
                 continue
@@ -322,7 +325,10 @@ def catalog(name, base, key, kind="text"):
             if (isinstance(model,str) and 0<len(model)<=256 and model.isprintable() and not (key and key in model)
                     and matches(name, row, model, kind)):
                 models.add(model)
-        return {"models": sorted(models), "provider": name, "kind": kind,
+                size = row.get("context_length", row.get("context_window"))
+                if kind == "text" and type(size) is int and 4096 <= size <= 2000000:
+                    contexts[model] = size
+        return {**({"contexts": contexts} if contexts else {}), "models": sorted(models), "provider": name, "kind": kind,
                 "note": "Catalog reached. A public listing does not verify billing or generation access."}
     except (OSError, TransportError, ValueError, TypeError, RecursionError):
         raise HTTPException(502, "Could not read model list. Check HTTPS, network and provider format.") from None

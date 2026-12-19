@@ -4,7 +4,7 @@ import * as P from './production.js'
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
 const plural=(n,word)=>n+' '+word+(n===1?'':'s')
-export const storyTabs=['Manuscript','Story bible','Timeline','Issues','Analysis']
+export const storyTabs=['Manuscript','Story bible','Timeline','Issues']
 export const assetTabs=['Characters','Locations','Wardrobes','Objects','Reference images']
 export const tabKind={Characters:'character',Locations:'location',Wardrobes:'wardrobe',Objects:'object'}
 const tabOf=Object.fromEntries(Object.entries(tabKind).map(([t,k])=>[k,t]))
@@ -16,7 +16,7 @@ export function tabs(list,current,view){
  return `<div class=tabs role=group aria-label="${esc(view)} sections">${list.map(t=>
   `<button class="${t===current?'primary':''}" data-act=tab data-id="${esc(view+':'+t)}" aria-pressed="${t===current}">${esc(t)}</button>`).join('')}</div>`
 }
-const none=`<p>No production records yet. Run structured analysis, preview the changes, then commit them.</p>${btn('tab','Open Analysis','Story:Analysis')}`
+const none=`<p>No production records yet. Run structured analysis, preview the changes, then commit them.</p>${btn('go','Open Assistant','Assistant')}`
 const offline='<p>Read only. Open the local server link to review and change records.</p>'
 const cite=f=>btn('cite','Open in text',f.start+':'+f.end)
 
@@ -112,12 +112,21 @@ export function issues(p,connected){
 }
 
 // The saved draft goes to POST analysis/compare. The preview commits with POST analysis/{id}/commit.
-export function draftPanel(p,connected){
- const draft=p.productionDraft,ws=p.production
- if(ws?.runs.includes(draft.run))return `<p>This draft is committed. Production revision ${esc(ws.revision)}.</p>`
- const o=draft.options||{}
- return `<h3>Analysis draft</h3><p>${esc(draft.profile?.model)} · ${o.scope?.length?plural(o.scope.length,'selected passage'):'Whole manuscript'}${o.focus?.length?' · '+esc(o.focus.join(', ')):''}</p>
- ${connected?btn('previewDraft','Preview changes',draft.run,'primary'):'<p>Open the local server link to preview and commit this draft.</p>'}<div id=draftPreview></div>`
+export function draftPanel(p,connected,draft=p.productionDraft){
+ if(p.production?.runs.includes(draft.run))return `<p>This draft is committed. Production revision ${esc(p.production.revision)}.</p>`
+ const groups=new Map()
+ for(const e of draft.entities||[]){
+  if(!groups.has(e.kind))groups.set(e.kind,[])
+  groups.get(e.kind).push(e)
+ }
+ const cards=[...groups].map(([kind,items])=>`<h3>${esc(kind)}</h3>`+items.map(e=>
+  `<article data-proposal="${esc(e.id)}"><b>${esc(e.name)}</b>
+  ${e.facts.map(f=>`<p>${esc(f.field)} · ${esc(f.value)} <small>${esc(f.provenance)} · ${esc(f.passage)}</small><br>“${esc(f.quote)}”</p>`).join('')}
+  <div class=row>${btn('pickProposal','Accept',e.id)}${btn('rejectProposal','Reject',e.id)}</div></article>`).join('')).join('')
+ return `<h3>Analysis proposals</h3><small>${esc(draft.profile?.model)} · ${draft.options?.scope?.length||'All'} passages</small>
+ ${cards||'<p>No records proposed.</p>'}
+ ${(draft.conflicts||[]).map(c=>`<p>Continuity · ${esc(c.name)} · ${esc(c.reason)} · ${esc(c.passage)}</p>`).join('')}
+ ${connected&&cards?btn('allProposals','Accept all eligible')+btn('previewDraft','Preview changes',draft.run,'primary'):''}<div id=draftPreview></div>`
 }
 export function preview(result,action){
  const d=result.preview

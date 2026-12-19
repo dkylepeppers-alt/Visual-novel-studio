@@ -241,3 +241,7 @@ header:has(#projectBar:not([hidden]))>:is(img,strong){display:none}
  nav button[data-id=Storyboard]{flex-grow:1.32}
  nav button[data-id=Assistant]{flex-grow:1.15}
 }
+[data-proposal] p{white-space:pre-wrap}
+[data-proposal] [aria-pressed=true]{background:var(--accent);color:var(--paper)}
+[data-proposal][data-choice=reject]{border-style:dashed}
+#engine{scroll-margin-top:16px}

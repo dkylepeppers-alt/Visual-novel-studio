@@ -66,18 +66,28 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     expect(t.locator('h1')).to_have_text('Storyboard')
 
     # The server runs the analysis. The saved draft is previewed against committed records, then committed.
-    click('Story')
-    click('Analysis')
-    t.locator('#engine > summary').click()
-    click('Start structured analysis')
+    click('Assistant')
+    click('Analyze the story')
+    t.select_option('#analysisRange','all')
+    click('Send')
     click('Save production draft')
-    for tab in ['Manuscript', 'Story bible', 'Timeline', 'Issues', 'Analysis']:
+    click('Story')
+    for tab in ['Manuscript', 'Story bible', 'Timeline', 'Issues']:
         click(tab)
         wide()
+    click('Assistant')
+    expect(t.locator('[data-proposal]')).to_have_count(4)
+    click('Reject')
+    click('Accept all eligible')
+    click('Preview changes')
+    expect(t.locator('#draftPreview')).to_contain_text('3 new records')
+    click('Accept')
+    expect(t.locator('#draftPreview')).to_be_empty()
     click('Preview changes')
     expect(t.locator('#draftPreview')).to_contain_text('4 new records')
     click('Commit to production records')
     expect(t.locator('#draftRecords')).to_contain_text('This draft is committed')
+    click('Story')
     click('Story bible')
     expect(t.locator('.counts')).to_contain_text('Open issues · 1')
     click('Characters · 2')
@@ -184,7 +194,7 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     # A sync response that arrives after switching projects is discarded.
     click('Library')
     t.set_input_files('input[data-file=import]', dict(name='other.json', mimeType='application/json',
-                      buffer=json.dumps(dict(project, title='Other copy')).encode()))
+                      buffer=json.dumps(dict(project, title='Other copy', analysis='Older notes')).encode()))
     expect(t.locator('.project small')).to_have_text('Other copy')
     click('Library')
     click('Open story', t.locator('article', has_text='Reviewed copy'))
@@ -204,6 +214,9 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
         route.continue_()
     t.unroute('**/api/entities?project=*')
     t.wait_for_timeout(1000)
+    click('Story')
+    click('Story bible')
+    expect(t.locator('#legacyNotes')).to_have_text('Older notes')
     assert 'production' not in export(), 'records leaked into another project'
 
     # Reopen offline: committed records stay readable, and review controls are disabled without the server.

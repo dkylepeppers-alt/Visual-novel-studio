@@ -109,6 +109,8 @@ def instruction(options):
             "Standard":"Cover every relevant entity and change.",
             "Detailed":"Include minor details, spatial layout, presence and individual clothing components.",
             "Custom":options.instructions}[options.mode]
+    if options.instructions and options.mode != "Custom":
+        detail += "\nWriter direction: " + options.instructions
     gaps={"Strict":"Explicit evidence only.", "Manual":"Leave gaps for the writer. No inferences.",
           "Assisted":"Label plausible deductions inferred. Leave other gaps unknown.",
           "Automatic":"Suggest missing visual details as proposed, never explicit."}[options.gaps]

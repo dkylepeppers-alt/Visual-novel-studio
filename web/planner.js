@@ -1,6 +1,6 @@
 // Phase 4 planner screen. Markup only. studio.js runs the actions and storyboard.js does the planning.
 import * as S from './storyboard.js'
-import {providerLabel} from './providers.js'
+
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(action,label,id='',cls='')=>`<button class="${cls}" data-act="${action}" data-id="${esc(id)}">${esc(label)}</button>`
 const plural=(n,word)=>n+' '+word+(n===1?'':'s')
@@ -58,14 +58,6 @@ function manual(p,state){
  <label>Exact quote from the passage · the frame goes after it<input id=manQuote maxlength=600></label>
  <label>Shot purpose<select id=manType>${Object.entries(S.TYPES).filter(([k])=>k!=='dialogue').map(([k,t])=>`<option value="${k}">${esc(t.label)}</option>`).join('')}</select></label>
  <label>Visible instant<input id=manValue maxlength=600></label>${btn('planAdd','Add frame')}</details>`
-}
-
-function suggest(settings,connected,instruction){
- return `<details id=planSuggest><summary>Suggest beats</summary>
- <p>Opening, previewing and applying a plan make no provider calls. This action sends the passages in this scope and your instruction to ${esc(settings?providerLabel(settings.defaults.assistant.provider)+' · '+(settings.defaults.assistant.model||'default'):'the Assistant model')}.
- Results arrive in Story → Analysis as a production draft. Preview and commit it, then preview this plan again.</p>
- <label>Instruction · optional<textarea id=planInstruction maxlength=1200 placeholder="For example: fewer frames during the dinner conversation">${esc(instruction)}</textarea></label>
- ${connected&&settings?btn('planSuggest','Suggest beats'):'<p>Open the local server link to suggest beats.</p>'}</details>`
 }
 
 function deps(p,d){
@@ -137,7 +129,7 @@ export function panel(p,state,rules,settings,connected,frame){
  ${ws?'':'<p>No production records yet. Plan by hand, or run structured analysis in Story and commit it for automatic proposals.</p>'}
  ${check.ok?`<small>Visual Novel Illustrator ${esc(rules.version)} · ${esc(rules.digest.slice(0,12))}</small>`:
   `<p role=alert>Illustrator rules are unavailable (${esc(check.problems.slice(0,2).join(', '))}). Automatic selection is off. Add frames by hand here, or keep editing in Storyboard and the scene editor.</p>`}
- ${controls(p,state)}</section>${manual(p,state)}${suggest(settings,connected,state.instruction)}`
+ ${controls(p,state)}</section>${manual(p,state)}`
  if(state.result)html+=`<section role=status><h2>Applied ${esc(state.result.plan)}</h2><p>${plural(state.result.changed,'change')} saved together. Undo restores the previous plan.</p>
   ${state.result.firstUnresolved?`<p>First unresolved dependency · ${esc(state.result.firstUnresolved.frame)} · ${esc(state.result.firstUnresolved.missing?.purpose||state.result.firstUnresolved.missing?.reason||'')} ${esc(state.result.firstUnresolved.missing?.name||'')}</p>
   <div class=row>${btn('tab','Open Assets','Assets:Reference images')}${btn('edit','Open '+state.result.firstUnresolved.frame+' in the editor',state.result.firstUnresolved.frame)}</div>`:'<p>Every applied frame has its references.</p>'}</section>`

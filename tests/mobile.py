@@ -37,14 +37,9 @@ with sync_playwright() as pw:
     expect(t.locator('#preview')).to_be_visible()
     click('Close')
     click('Story')
-    click('Analysis')
-    # Production notes are project data, editable without a server or provider settings.
+    click('Story bible')
     expect(t.locator('[data-act=generate]')).to_have_count(0)
-    t.fill('#analysis','Browser-only notes')
-    click('Save analysis')
-    click('Reader')
-    click('Story')
-    expect(t.locator('#analysis')).to_have_value('Browser-only notes')
+    expect(t.locator('#analysis')).to_have_count(0)
     click('Manuscript')
     t.locator('#sceneIndex summary').click()
     expect(t.locator('#sceneIndex button')).to_have_count(3)
@@ -206,9 +201,6 @@ with sync_playwright() as pw:
     expect(t.locator('#story')).to_have_value('\ufeff# Dawn\nBlue 🌊\n\nLast.')
     click('Plan scenes')
     click('Story')
-    click('Analysis')
-    t.fill('#analysis','Unsaved draft')
-    click('Save analysis')
     click('Manuscript')
     t.locator('#manuscriptOutline summary').click()
     t.select_option('#passage','P000003')
@@ -227,7 +219,7 @@ with sync_playwright() as pw:
     assert len(ordered['structure']['chapters'])==1
     assert len(ordered['structure']['scenes'])==2
     assert [f['source_lines'] for f in ordered['frames']]==[[2,2],[4,4]]
-    assert ordered['analysis']=='Unsaved draft'
+    assert not ordered.get('analysis')
     # Fresh origin storage: a version 1 library migrates, and an export imports back with every take.
     c2=b.new_context(viewport={'width':390,'height':844})
     m=c2.new_page()

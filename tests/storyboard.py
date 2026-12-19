@@ -120,11 +120,8 @@ with sync_playwright() as pw:
             q.onsuccess = () => ok(q.result[0].manuscript)}})''')
         assert manuscript == json.loads(fixture)['manuscript']
         if width == 1280:
-            # The suggestion instruction survives a redraw.
-            tap(t.locator('#planSuggest summary'))
-            t.fill('#planInstruction', 'Fewer frames at the table')
+            expect(t.locator('#planSuggest')).to_have_count(0)
             tap(t.get_by_role('button', name='Preview plan'))
-            expect(t.locator('#planInstruction')).to_have_value('Fewer frames at the table')
             # Manual IDs stay unique after the draft is applied and the planner reopens.
             tap(t.get_by_role('button', name='Apply selected changes', exact=False))
             expect(t.get_by_text('Applied PLAN002')).to_be_visible()
