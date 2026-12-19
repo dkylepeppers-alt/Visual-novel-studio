@@ -219,6 +219,49 @@ with tempfile.TemporaryDirectory() as home, backend.running(home) as base, \
     expect(t.locator('#legacyNotes')).to_have_text('Older notes')
     assert 'production' not in export(), 'records leaked into another project'
 
+    # A scoped Review survives a reload. Restore the portable draft under a fresh key.
+    click('Assistant')
+    t.select_option('#chatMode','Review')
+    click('Analyze the story')
+    click('Send')
+    click('Save production draft')
+    expect(t.locator('[data-proposal]')).to_have_count(1)
+    portable = export()
+    assert 'production' not in portable
+    assert portable['productionDraft']['options']['scope'] == ['P000002']
+    click('Library')
+    t.set_input_files('input[data-file=import]',dict(name='restored.json',mimeType='application/json',
+                      buffer=json.dumps(dict(portable,title='Restored proposals')).encode()))
+    click('Assistant')
+    click('Accept all eligible')
+    click('Preview changes')
+    expect(t.locator('#draftPreview')).to_contain_text('1 new record')
+    click('Commit to production records')
+    expect(t.locator('#draftRecords')).to_contain_text('This draft is committed')
+    # Agent may only commit on a separate, explicit request with permission.
+    t.select_option('#chatMode','Agent')
+    click('Analyze the story')
+    t.select_option('#analysisRange','all')
+    t.check('#commitStory')
+    click('Send')
+    expect(t.locator('output')).to_contain_text('Allow Story records')
+    t.check('#storyPermission')
+    click('Send')
+    expect(t.locator('#draftRecords')).to_contain_text('Production revision 2',timeout=12000)
+    # Planning extracts only beats. Commit opens a preview, leaving the frame set intact.
+    FACTS.append(fact('beat','Arrival','arrival','Ada at the door','red coat','event'))
+    click('Plan illustrations…')
+    t.select_option('#analysisRange','all')
+    click('Send')
+    expect(t.locator('[data-proposal]')).to_have_count(1)
+    expect(t.locator('[data-proposal]')).to_contain_text('Ada at the door')
+    click('Accept all eligible')
+    click('Preview changes')
+    click('Commit to production records')
+    expect(t.locator('#planScope')).to_be_visible()
+    expect(t.locator('[data-act=planApply]')).to_be_visible()
+    assert len(export()['frames'])==2
+
     # Reopen offline: committed records stay readable, and review controls are disabled without the server.
     t.evaluate('navigator.serviceWorker.ready.then(()=>true)')
     c.set_offline(True)

@@ -80,7 +80,9 @@ export async function refresh(project,settings,api,digest,review=()=>{}){
    status.dataset.loaded='true'
    $('engine').querySelector('summary').textContent='Analysis · '+state
    const retry=['interrupted','failed'].includes(state)
-   status.innerHTML=`<p>${esc(state)} · ${esc(scopeLabel(job.options))} · ${done} / ${total} segments · ${cost==null?'Cost not reported':'Reported $'+esc(cost)}</p>
+   const request=job.options?.instructions||''
+   status.innerHTML=`<p><b>${job.options?.tool==='plan'?'Plan illustrations':'Analyze the story'}</b> · ${job.options?.thread===document.getElementById('chatThread')?.value?'This conversation':'Project run'}</p>
+    ${request?'<p class=prose>'+esc(request)+'</p>':''}<p>${esc(state)} · ${esc(scopeLabel(job.options))} · ${done} / ${total} segments · ${cost==null?'Cost not reported':'Reported $'+esc(cost)}</p>
     ${job.tokens==null?'':`<small>${job.tokens.toLocaleString()} reported tokens</small>`}
     <progress aria-label="Analysis progress"  value="${done}" max="${total}"></progress>
     ${error?`<p>${esc(error)}</p>`:''}<div class=row>
@@ -89,10 +91,19 @@ export async function refresh(project,settings,api,digest,review=()=>{}){
     ${retry?button('retry','Retry unfinished segment',id):''}
     ${(active&&state!=='cancelling')||state==='paused'||retry?button('cancel','Cancel analysis',id):''}
     ${state==='complete'&&project.productionDraft?.run!==id?button('save','Save production draft',id):''}</div>`
-   if(active)setTimeout(poll,1500)
+   if(active){
+    box.replaceChildren()
+    box.draft=null
+    setTimeout(poll,1500)
+   }
    if(state==='complete'&&job.id!==project.productionDraft?.run){
     const draft=await (await api('analysis/'+job.id+'/results')).json()
-    if(draft.fingerprint!==await signature(project,digest)||!status.isConnected)return
+    const current=await signature(project,digest)
+    if(!status.isConnected)return
+    if(draft.fingerprint!==current){
+     status.append(' Source has changed. Start a fresh analysis.')
+     return
+    }
     $('engine').open=true
     review(box,draft)
    }
@@ -103,7 +114,7 @@ export async function refresh(project,settings,api,digest,review=()=>{}){
  await poll()
 }
 
-// Options come from the Analysis controls when shown, else from the last draft. Overrides select a scope.
+// Detail belongs to the request. Context, segment budget and format come from Settings.
 export async function start(project,settings,api,overrides={}){
  const d=settings.defaults
  const options={mode:$('depth')?.value||'Standard',gaps:$('gaps')?.value||'Assisted',

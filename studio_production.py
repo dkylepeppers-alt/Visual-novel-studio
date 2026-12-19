@@ -145,6 +145,7 @@ def adopt(ws, draft, selected=None):
 
     carried = {(t["entity"], t["start"], t["field"], t["value"]) for t in draft.get("timeline", [])}
     incoming, ids = {}, {}
+    partial = selected is not None and len(selected) < len(draft.get("entities", []))
     if selected is not None:
         wanted = set(selected)
         entities = [e for e in draft["entities"] if e["id"] in wanted]
@@ -220,9 +221,9 @@ def adopt(ws, draft, selected=None):
                          first["passage"], first["name"], first["field"])
     for c in draft.get("conflicts", []):
         flag(c["reason"], c["passage"], c["name"], c["field"], c.get("previous"))
-    if scope or focus or categories != set(KINDS):
+    if partial or scope or focus or categories != set(KINDS):
         recheck(out, flag)
-    if selected is None:
+    if not partial:
         out["changed"] = [p for p in out["changed"] if scope and p not in scope]
     out["runs"] = ([x for x in out["runs"] if x != draft.get("run")] + [draft.get("run")])[-50:]
     out["fingerprint"] = draft.get("fingerprint")

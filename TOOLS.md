@@ -73,7 +73,7 @@ Keep the key at `~/.config/visual-novel-studio/master.key` or specify a private 
 
 ### Structured analysis
 
-Assistant uses `POST /api/assistant/analyze` and `GET /api/assistant/analysis-status?project=…`. Both use the existing durable analysis engine. The latest run is project-wide. Model context, segment target and format live in server preferences. Loading models in Settings uses reported context length when available.
+Assistant uses `POST /api/assistant/analyze` and `GET /api/assistant/analysis-status?project=…`. Both use the existing durable analysis engine. The latest run is project-wide. Its status card identifies whether it belongs to the current conversation. Analysis sends text only. Switching to an analysis tool clears image and render selections. Model context, segment target and format live in server preferences. Loading models in Settings uses reported context length when available.
 
 A selected preview sends proposal IDs and the manuscript fingerprint to `POST /api/analysis/compare`. The server checks the run, production revision and selection, preserves evidence on omitted records and stores the proposed state for a single commit. Portable drafts without a matching local run must pass source and quotation validation. Automatic commits require an explicit Agent request plus Story records permission and expire on page reload.
 

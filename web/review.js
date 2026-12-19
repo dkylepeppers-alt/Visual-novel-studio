@@ -121,7 +121,7 @@ export function draftPanel(p,connected,draft=p.productionDraft){
  }
  const cards=[...groups].map(([kind,items])=>`<h3>${esc(kind)}</h3>`+items.map(e=>
   `<article data-proposal="${esc(e.id)}"><b>${esc(e.name)}</b>
-  ${e.facts.map(f=>`<p>${esc(f.field)} · ${esc(f.value)} <small>${esc(f.provenance)} · ${esc(f.passage)}</small><br>“${esc(f.quote)}”</p>`).join('')}
+  ${e.facts.map(f=>`<p>${esc(f.field)} · ${esc(f.value)} <small>${esc(f.provenance)} · ${esc(f.passage)}</small><br>“${esc(f.quote)}” ${cite(f)}</p>`).join('')}
   <div class=row>${btn('pickProposal','Accept',e.id)}${btn('rejectProposal','Reject',e.id)}</div></article>`).join('')).join('')
  return `<h3>Analysis proposals</h3><small>${esc(draft.profile?.model)} · ${draft.options?.scope?.length||'All'} passages</small>
  ${cards||'<p>No records proposed.</p>'}

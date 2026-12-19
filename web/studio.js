@@ -663,12 +663,12 @@ function source(){
  if(!focus||focus.end>t.length)return esc(t)
  return esc(t.slice(0,focus.start))+'<mark id=cited>'+esc(t.slice(focus.start,focus.end))+'</mark>'+esc(t.slice(focus.end))
 }
-const agentRuns=new Set()
+const agentRuns=new Map()
 function showDraft(box,draft){
  if(!box.isConnected)return
  box.draft=draft
  box.innerHTML=review.draftPanel(p,!!server,draft)
- if(agentRuns.delete(draft.run)&&draft.entities.length){
+ if(agentRuns.get(draft.run)===p.key&&agentRuns.delete(draft.run)&&draft.entities.length){
   run('autoRecords',draft.run)
  }
 }
@@ -684,6 +684,7 @@ async function proposalPreview(draft,selected){
   payload.facts=draft.entities.flatMap(e=>e.facts.map(({start,end,chapter,scene,...f})=>f))
  }
  const result=await (await api('analysis/compare','POST',json(payload))).json()
+ if($('#draftRecords')?.draft!==draft)throw Error('Proposals changed. Preview again.')
  $('#draftPreview').innerHTML=review.preview(result,'commit')
  return result
 }
@@ -776,7 +777,7 @@ async function analysisStatus(){
  }
 }
 
-// Start a selected run, then show its progress in Story → Analysis.
+// Scope and consent are resolved locally before invoking the segmented text engine.
 async function analysisTurn(){
  const tool=$('#chatTool').value
  if(!$('#engine'))throw Error('Add manuscript text before analysis.')
@@ -785,7 +786,7 @@ async function analysisTurn(){
  if(dirty||pendingDisk(p)||chatBusy)throw Error('Finish pending work before starting analysis.')
  const message=$('#chatText').value.trim()
  const plan=tool==='plan'
- const chapters=new Set(picked('[data-chapter]')),frames=assistant.scope(p)
+ const chapters=new Set($('#chatMissing').checked?[]:picked('[data-chapter]')),frames=assistant.scope(p)
  const index=p.structure?.passages?p.structure:await structure(p.manuscript)
  const scope=$('#analysisRange').value==='all'?[]:index.passages.filter(x=>chapters.size?
   chapters.has(x.chapter):frames.some(f=>f.source_lines[0]<=x.last&&f.source_lines[1]>=x.first)).map(x=>x.id)
@@ -795,13 +796,18 @@ async function analysisTurn(){
  const instructions=(plan?'Extract beats for illustration as single visible moments and precise anchor facts. ':'')+message
  if(instructions.length>2000)throw Error('Shorten analysis instructions to 2,000 characters including the plan direction.')
  const options={tool,scope,instructions,...(plan?{categories:['beat','anchor']}:{})}
+ if(!plan&&!picked('#engine input[name=category]').length)throw Error('Choose at least one category.')
+ const original=p,revision=p.rev
  if(!diskLink()){
   const link=await firstSave(p)
   $('#assistant').attach(link)
  }
+ const latest=await request(db.transaction('projects').objectStore('projects').get(p.key))
+ if(latest?.rev!==revision||original!==p)throw Error('The project changed. Reopen before analyzing.')
  await pull()
+ if(original!==p)throw Error('Production records changed. Check the project and send again.')
  const id=await withCurrentProvider(()=>engine.start(p,settings,api,options))
- if(auto)agentRuns.add(id)
+ if(auto)agentRuns.set(id,p.key)
  $('#commitStory').checked=false
  $('#chatText').value=''
  dockDraft=''
@@ -910,8 +916,9 @@ async function reviewAction(action,id){
  if(['pickProposal','rejectProposal','allProposals','previewDraft','autoRecords'].includes(action)){
   const box=$('#draftRecords'),draft=box?.draft
   if(!draft)return true
+  if(action==='previewDraft'&&draft.run!==id)throw Error('Proposals changed. Review the current run.')
   const cards=[...box.querySelectorAll('[data-proposal]')]
-  if(action==='autoRecords'&&draft.run!==id)return true
+  if(action==='autoRecords'&&(draft.run!==id||dirty))return true
   if(action!=='previewDraft'){
    $('#draftPreview').replaceChildren()
    for(const card of cards){
@@ -931,6 +938,8 @@ async function reviewAction(action,id){
  if(action==='commit'||action==='commitRevision'){
   const [key,base]=id.split(':')
   if(action==='commit'){
+   if(!$('#draftPreview [data-act=commit]')||$('#draftPreview [data-act=commit]').dataset.id!==id)throw Error('Preview the current selection first.')
+   if(dirty)throw Error('Save workspace edits before committing records.')
    const draft=$('#draftRecords')?.draft
    const latest=await request(db.transaction('projects').objectStore('projects').get(p.key))
    if(!draft||latest?.rev!==p.rev||draft.fingerprint!==await engine.signature(p,digest))throw Error('Project changed. Preview again.')
@@ -948,7 +957,8 @@ async function reviewAction(action,id){
    planState=planner.initial(p,p.frames[idx])
    const scope=draft.options.scope||[]
    planState.scope=scope.length?{mode:'chapters',chapters:[...new Set(p.structure.passages.filter(x=>scope.includes(x.id)).map(x=>x.chapter))]}:{mode:'all'}
-   planState.plan=S.preview(p,planState,rules)
+   try{planState.plan=S.preview(p,planState,rules)}
+   catch(e){draw();toast('Records committed. '+e.message);return true}
   }
   draw()
   toast('Production records updated · revision '+reply.production.revision)
@@ -1083,9 +1093,14 @@ function renderDock(){
  dock.innerHTML=btn('dock',rail?'Expand Assistant':'Collapse Assistant')+
   (rail?'':assistant.panel(p,idx,diskLink(),settings,btn,esc,S.checkRules(rules).provenance,photo))
  if(!rail){
-  assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{settings=next})
+  assistant.mount(p,diskLink(),api,btn,esc,settings,next=>{
+   settings=next
+   engine.updateProvider(next)
+  })
   followScope()
-  dock.insertAdjacentHTML('beforeend',engine.panel(p,settings))
+  const conversation=$('#chatLog')
+  if(conversation)conversation.insertAdjacentHTML('afterend',engine.panel(p,settings))
+  else dock.insertAdjacentHTML('beforeend',engine.panel(p,settings))
   if($('#engine'))engine.refresh(p,settings,api,digest,showDraft).catch(e=>toast(e.message))
   if(dockDraft&&$('#chatText'))$('#chatText').value=dockDraft
  }
@@ -1936,6 +1951,7 @@ async function chatAction(action,id,blob){
  }
  const message=$('#chatText').value.trim(),mode=$('#chatMode').value
  const refs=assistant.references(p).map(a=>a.id)
+ if(action==='chatSend'&&box.profileRevision!==settings.revision)throw Error('Provider settings changed. Reopen Assistant before sharing this request.')
  if(action==='chatSend'&&(!(frames.length||refs.length)||!message))throw Error('Select frames or references and enter a request.')
  if(action==='chatSend'&&chatBusy)throw Error('A turn is already running. Stop it or wait for the reply.')
  if(pendingDisk(p)||dirty)throw Error('Finish the pending save first.')

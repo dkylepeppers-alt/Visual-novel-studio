@@ -58,7 +58,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  ${skill?`<label><input id=chatSkill type=checkbox value="${esc(skill.digest)}"> Include Illustrator v${esc(skill.version)} rules for bindings, expressions and concise prompts</label>`:''}
  <div id=chatGuides></div>
  <p id=chatCapability>Checking model capabilities…</p>
- <details><summary>Inspect images this turn</summary>
+ <details id=inspectImages><summary>Inspect images this turn</summary>
  <p id=chatDestination></p>
  ${[['scenes',p.frames],['references',p.assets]].flatMap(([task,items])=>items.map((item,i)=>{
   const shots=[['master',item.master||item],...(item.takes||[]).map(t=>[t.version,t.image])]
@@ -80,7 +80,7 @@ export function panel(p, index, link, settings, btn, esc, skill, photo){
  <p>Text only. Choose detail and categories under Analysis status and proposals. Review proposals before committing. Planning opens a storyboard preview.</p>
  <label id=commitRequest hidden><input type=checkbox id=commitStory> Request automatic commit of these story records</label></div>
  <label>Request<textarea id=chatText rows=4 maxlength=6000 placeholder="Check continuity across these frames"></textarea></label>
- <p>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the Assistant model. Up to four model calls per segment of 12 frames or 25 references.</p>
+ <p id=chatDisclosure>Send shares selected reference facts, frame text, source lines, bindings and matching conversation context with the Assistant model. Up to four model calls per segment of 12 frames or 25 references.</p>
  <div class=row>${btn('chatSend','Send','','primary')}${btn('chatRefresh','Refresh')}</div>
  <p role=status id=chatStatus></p>
  ${btn('chatCheck','Check production locally')}<div id=chatChecks role=status></div>
@@ -128,7 +128,9 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  const count=()=>{
   const frames=scope(p),refs=references(p)
   $('#chatCount').textContent=frames.length+' frames · '+refs.length+' references'
-  $('#chatRenders').hidden=$('#chatMode').value==='Ask'
+  const conversation=$('#chatTool').value==='chat'
+  $('#chatDisclosure').hidden=$('#inspectImages').hidden=$('#chatAccess').hidden=!conversation
+  $('#chatRenders').hidden=!conversation||$('#chatMode').value==='Ask'
   for(const row of box.querySelectorAll('[data-owner]')){
    const scene=row.dataset.owner==='scenes'
    row.hidden=($('#chatRenders').hidden&&row.closest('#chatRenders')!==null)||!(scene?frames:refs).includes((scene?p.frames:p.assets)[row.dataset.index])
@@ -146,7 +148,11 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
    $('#analysisScope').hidden=!['analyze','plan'].includes(tool)
    $('#commitRequest').hidden=tool!=='analyze'||$('#chatMode').value!=='Agent'
    $('#commitStory').checked=false
-   if(tool!=='chat'&&document.getElementById('engine'))document.getElementById('engine').open=true
+   if(tool!=='chat'){
+    box.querySelectorAll('[data-picture],[data-render]').forEach(x=>x.checked=false)
+   }
+   const engine=document.getElementById('engine')
+   if(tool!=='chat'&&engine)engine.open=true
   }
   if(e.target?.matches('[data-chapter]')){
    const mask=chapterFrames(p,[...box.querySelectorAll('[data-chapter]:checked')].map(x=>x.value))
@@ -235,6 +241,7 @@ export function mount(p,link,api,btn,esc,settings,saved=()=>{}){
  box.querySelector('[data-act=chatSend]').disabled=true
  function applyCapabilities(caps){
   const profile=settings.defaults.assistant
+  box.profileRevision=settings.revision
   $('#chatActive').textContent=providerLabel(profile.provider)+' · '+(profile.model||'default model')+ (link.id?' · disk revision '+link.revision:' · browser copy')
   $('#chatDestination').textContent=cli.has(profile.provider)?'Image inspection needs an API connection. Subscription CLIs accept text only.':
    'Checked images go to '+providerLabel(profile.provider)+' · '+settings.profiles[profile.provider].base+' with each call for their segment, up to four.'

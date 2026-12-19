@@ -152,8 +152,9 @@ def settings_check(base,home):
         connection=https.return_value
         response=connection.getresponse.return_value
         response.status=200
-        response.read.return_value=b'{"data":[{"id":"demo-secret"},{"id":"fiction-model"}]}'
+        response.read.return_value=b'{"data":[{"id":"demo-secret"},{"id":"fiction-model","context_length":65536}]}'
         assert check("custom_text")["models"]==["fiction-model"]
+        assert check("custom_text")["contexts"]=={"fiction-model":65536}
         connection.request.assert_called_with("GET","/v1/models",headers={
             "Accept":"application/json","Authorization":"Bearer demo-secret"})
         # Unsupported output types differ from missing or unrecognized type metadata.
